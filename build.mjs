@@ -1,0 +1,29 @@
+// Joins the source files into one readable plugin file. Run: node build.mjs
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+
+const read = (name) => readFileSync(new URL(`src/${name}.luau`, import.meta.url), "utf8").replaceAll("\r\n", "\n");
+// Inside the plugin there is one script, so each file becomes a block, and "require" becomes its result.
+const inline = (source) => source.replace(/^--!optimize 2\n/, "").replace(/require\("\.\/(\w+)"\)/g, "$1Module").replace(/^export type/gm, "type").replace(/\b(Checker|Analysis|Follow)\.(Finding|Context|Step|Call|Record|File|Listener|Reader|Func)\b/g, "any");
+
+let bundle = "--!optimize 2\n-- Chat Rule Checker. Free and open source (MIT). It only changes a script when you press Apply.\n\n";
+for (const name of ["Tokenizer", "Rules", "Follow", "Analysis", "Hidden", "Bugs", "Links", "Checker", "Fixer", "Report"]) {
+	bundle += `local ${name}Module = (function()\n${inline(read(name)).trimEnd()}\nend)()\n\n`;
+}
+bundle += inline(read("Plugin"));
+if (bundle.includes("]]>")) throw new Error("source contains ]]>, which would break the plugin file");
+
+mkdirSync(new URL("dist/", import.meta.url), { recursive: true });
+writeFileSync(new URL("dist/ChatRuleChecker.luau", import.meta.url), bundle);
+writeFileSync(
+	new URL("dist/ChatRuleChecker.rbxmx", import.meta.url),
+	`<roblox version="4">
+	<Item class="Script" referent="RBX0">
+		<Properties>
+			<string name="Name">ChatRuleChecker</string>
+			<ProtectedString name="Source"><![CDATA[${bundle}]]></ProtectedString>
+		</Properties>
+	</Item>
+</roblox>
+`,
+);
+console.log(`Built dist/ChatRuleChecker.rbxmx (${Math.round(bundle.length / 1024)} KB)`);

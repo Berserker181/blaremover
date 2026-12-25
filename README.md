@@ -1,0 +1,82 @@
+# Chat Rule Checker
+
+A free Roblox Studio plugin that checks your whole game for chat rule problems, hackable code, hidden code and serious bugs, and explains them in plain English.
+
+It can fix some problems for you. It always shows you the change first, and you can undo it. It never changes anything without asking you, and it doesn't use the internet or AI.
+
+## Install
+
+1. Download [`ChatRuleChecker.rbxmx`](dist/ChatRuleChecker.rbxmx) (open the link, then click the download button).
+2. In Roblox Studio, open the **Plugins** tab and click **Plugins Folder**.
+3. Put the file in that folder and restart Studio.
+4. Open your game, click **Check chat rules** in the Plugins tab, then **Check my game**.
+
+## What the labels mean
+
+| Label | Meaning |
+|---|---|
+| **Fix this** | Looks like something Roblox's written chat rules don't allow |
+| **Hackable** | A cheater could probably abuse this |
+| **Hidden code** | Code that is hard to see or loads from somewhere else, which back doors often do |
+| **Bug** | Likely to break your game or lose players' progress |
+| **Check this** | Might be a problem. You need to look |
+| **February 2027** | May break when Roblox changes R15 avatars on February 18, 2027 |
+| **May 2027** | Roblox lists it as unsupported in the new chat system |
+
+Click a place to open the script at the right line. Under it you'll find:
+
+- **Fix it:** shows the change, then applies it if you agree. It only appears when the fix is simple enough to make reliably.
+- **Ask your AI:** writes a message about the problem that you can paste into any AI. It includes about 30 lines of your code.
+- **Ignore:** hides something you've looked at and know is fine. You can show ignored items again at any time.
+
+Playtest after every fix.
+
+## What it checks
+
+- **Chat rules:** player text shown without a filter, missing or short one-minute limits, the old chat system, admin tools that can send messages, and every box where players can type
+- **Hackable code:** coins, damage or prices decided by the player, fake items, free items, hitting or kicking anyone, deleting anything, and paid items given out in the wrong place
+- **Hidden code:** scripts that load other code (even when it's disguised), scripts that copy themselves, code pushed out of sight, scrambled code, and scripts with blank or known virus names
+- **Bugs:** progress lost when saving or loading fails or a server closes, loops that freeze the game or pile up, stats changed on the wrong side, and an old text filter that now returns nothing
+- **Broken connections:** functions that don't exist in the module they're called from, `.` and `:` mixed up, modules that wait for each other forever, remotes that nobody listens to, and the player sent twice
+- **2027 changes:** chat code and avatar code that Roblox says will stop working
+
+## Big games
+
+In a big game, the mistake is often in a different script from the damage. A remote takes a number, hands it to a service, which stores it, and another script pays it out. Each script looks fine when you read it alone.
+
+So the plugin reads every script first and learns how they're connected. Then it follows what players send, step by step, until something bad happens. The result shows you the whole route:
+
+```text
+ShopRemote:12 > ShopService:40 > Wallet:18
+```
+
+It understands many ways of building a game: modules and classes, classes that extend other classes, signals, action tables, Knit, commands, stores with reducers and middleware, tags, components, attributes, value objects, queues and shared tables. When several problems come from the same function, it tells you where they meet, so one fix can solve them all.
+
+It checks a game with 2,000 scripts and 277,000 lines in about 15 seconds.
+
+## What it can't do
+
+- **It can't promise that your game won't be taken down or hacked.** Roblox doesn't publish how its detection works.
+- It can miss things. Every big game is built differently, and some code passes data around in ways it can't follow. On two sets of complete games it had never seen, it found 27 of 62 planted problems on the first try, with 21 false alarms. After learning from them it finds 60 of 62, but your game will be new to it too, so expect it to miss some.
+- It isn't a virus scanner. A well-hidden back door can get past it.
+- It can't see code that loads while the game is running, or other places in the same game.
+- It can be wrong. Read the code before you change it.
+
+Based on Roblox's own docs: [Chat system guidelines](https://create.roblox.com/docs/chat/guidelines), [Text filtering](https://create.roblox.com/docs/ui/text-filtering), [Security](https://create.roblox.com/docs/scripting/security/security-tactics) and the [May 2027 change](https://devforum.roblox.com/t/4948433).
+
+This is a community project. It isn't made or approved by Roblox.
+
+## For developers
+
+You need [Node.js](https://nodejs.org) and [Luau](https://github.com/luau-lang/luau/releases).
+
+```sh
+node build.mjs                      # builds dist/ChatRuleChecker.rbxmx
+node tests/run-all.mjs path/to/luau # builds, then runs every test
+```
+
+The checks are in `src/Checker.luau`, and their wording is in `src/Rules.luau`. When you report a false alarm, please include the few lines of code that caused it.
+
+## License
+
+MIT
