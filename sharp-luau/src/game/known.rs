@@ -46,6 +46,9 @@ struct Graph {
     groups: Vec<Group>,
     /// Which groups each function is in.
     member_of: Vec<Vec<u32>>,
+    calls: usize,
+    /// How many calls were taken out again. Their groups stay, so there can be too many of them.
+    gone: usize,
 }
 
 #[derive(Default)]
@@ -74,7 +77,7 @@ pub fn call_does(fact: Facts, yes: usize, size: usize, any: bool, each: bool, ex
 
 weighs_nothing!(From);
 weigh!(Group { calls } size, exact, each);
-weigh!(Graph { groups, member_of });
+weigh!(Graph { groups, member_of } calls, gone);
 
 impl Weigh for Known {
     fn inside(&self, seen: &mut Seen) -> usize {
@@ -84,6 +87,13 @@ impl Weigh for Known {
 }
 
 impl Known {
+    /// What is still true when only the calls in these scripts are different, and every script has the same functions
+    /// as before: which functions each other call means.
+    pub fn after_new_calls(self, game: &Game, scripts: &[usize]) -> Self {
+        let graph = self.graph.into_inner().and_then(|graph| graph.with_new_calls(game, scripts));
+        Self { graph: graph.map_or_else(OnceLock::new, OnceLock::from), ..Self::default() }
+    }
+
     pub fn has(&self, game: &Game, id: Id, fact: Facts, exact_only: bool) -> bool {
         self.answers(game, 2 * fact.trailing_zeros() + u32::from(exact_only))[game.place(id)]
     }
@@ -124,10 +134,36 @@ impl Known {
 impl Graph {
     fn new(game: &Game) -> Self {
         let mut graph = Self { member_of: vec![Vec::new(); game.size()], ..Self::default() };
-        let own = facts::File::default();
         // Looking up what a call means takes most of the time, and that can happen on all cores.
         let asker = Asker::new(&KNOWN);
         let records: Vec<_> = game.ask(&asker).all_records().zip(0u32..).collect();
+        graph.add_calls(game, &records);
+        graph
+    }
+
+    /// Nothing if it is better to start again.
+    fn with_new_calls(mut self, game: &Game, scripts: &[usize]) -> Option<Self> {
+        let places: Vec<_> = scripts.iter().map(|script| game.places(*script)).collect();
+        let is_old = |call: &From| places.iter().any(|places| places.contains(&(call.record as usize)));
+        for group in &mut self.groups {
+            group.calls.retain(|call| !is_old(call));
+        }
+        let left: usize = self.groups.iter().map(|group| group.calls.len()).sum();
+        self.gone += self.calls - left;
+        self.calls = left;
+        if self.gone > left / 4 {
+            return None;
+        }
+        let asker = Asker::new(&KNOWN);
+        let records = game.ask(&asker).all_records().zip(0u32..);
+        let records: Vec<_> =
+            records.filter(|(_, at)| places.iter().any(|all| all.contains(&(*at as usize)))).collect();
+        self.add_calls(game, &records);
+        Some(self)
+    }
+
+    fn add_calls<'g, 'a: 'g>(&mut self, game: &'g Game<'a>, records: &[((FileId, &'g Record<'a>), u32)]) {
+        let own = facts::File::default();
         let parts = records.chunks((records.len() / 32).max(1000));
         let mut askers: Vec<Asker> = parts.clone().map(|_| Asker::new(&KNOWN)).collect();
         let found = on_all_cores(askers.iter_mut().zip(parts).collect(), |(asker, part)| {
@@ -141,9 +177,8 @@ impl Graph {
         // Most calls mean the same functions as many others.
         let mut known = Map::default();
         for (index, call, found) in found.iter().flatten() {
-            graph.add_call(game, call, found, *index, &mut known);
+            self.add_call(game, call, found, *index, &mut known);
         }
-        graph
     }
 
     fn add_call<'f>(
@@ -168,6 +203,7 @@ impl Graph {
         let group = *known.entry((same, found.exact, found.each)).or_insert_with(add);
         let filter = sounds_like_filter(call);
         self.groups[group as usize].calls.push(From { record, any: call.any, filter });
+        self.calls += 1;
     }
 
     /// Which functions do this, themselves or through what they call.

@@ -42,7 +42,7 @@ use rules::{rule, Rule};
 use side::Runs;
 use timings::Part;
 use util::{Map, Set};
-use whole::{Asker, Game, CHECK};
+use whole::{Asker, Game, Old, CHECK};
 
 use crate::diag::LineMap;
 use crate::lexer;
@@ -193,7 +193,7 @@ fn learn<'a>(scripts: &[Script<'a>], numbers: &[&str], keeps: bool) -> (Vec<Opti
     });
     let (reads, learned): (Vec<_>, Vec<Arc<Learned>>) = all.into_iter().unzip();
     let numbers: Set<String> = numbers.iter().map(|name| (*name).to_owned()).collect();
-    (reads, Game::new(learned, (0..scripts.len()).collect(), numbers.into(), None))
+    (reads, Game::new(learned, (0..scripts.len()).collect(), numbers.into(), Old::Nothing))
 }
 
 /// A mistake that stops a script. It only depends on the text of that script.

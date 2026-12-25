@@ -59,6 +59,26 @@ function Paths.of(object: Instance): string
 	return table.concat(names, ".")
 end
 
+-- The same for many objects at once: what is in one folder shares the name of it. Only good for as long as nothing gets
+-- another name or place.
+function Paths.finder(): (Instance) -> string
+	local known: { [Instance]: string } = {}
+	local function find(object: Instance): string
+		local name = if string.find(object.Name, "%S") then Paths.clean(object.Name) else "(blank name)"
+		local parent = object.Parent
+		if not parent or parent == game then
+			return name
+		end
+		local path = known[parent]
+		if not path then
+			path = find(parent)
+			known[parent] = path
+		end
+		return `{path}.{name}`
+	end
+	return find
+end
+
 -- While the game runs, a player has copies of what is in the Starter folders. This gives the original's path.
 function Paths.original(path: string): string
 	for from, to in {
@@ -1188,9 +1208,8 @@ function Scanner.isWorthALook(object: Instance): boolean
 end
 
 function Scanner.read(target: any): string?
-	local ok, source = pcall(function()
-		return ScriptEditorService:GetEditorSource(target)
-	end)
+	-- This runs for every script after each change, so it doesn't make a function each time.
+	local ok, source = pcall(ScriptEditorService.GetEditorSource, ScriptEditorService, target)
 	return if ok and type(source) == "string" then source else nil
 end
 
@@ -1740,9 +1759,10 @@ function Session.update(self: Session, changed: { [Instance]: boolean }, step: (
 	for target in changed do
 		self.changed[target] = true
 	end
+	local pathOf = Paths.finder()
 	for _, item in self.known do
 		pause()
-		if not item.target:IsDescendantOf(game) or Scanner.pathOf(item.target) ~= item.path or Scanner.read(item.target) ~= item.source then
+		if not item.target:IsDescendantOf(game) or pathOf(item.target) ~= item.path or Scanner.read(item.target) ~= item.source then
 			self.changed[item.target] = true
 		end
 	end

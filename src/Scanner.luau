@@ -47,9 +47,8 @@ function Scanner.isWorthALook(object: Instance): boolean
 end
 
 function Scanner.read(target: any): string?
-	local ok, source = pcall(function()
-		return ScriptEditorService:GetEditorSource(target)
-	end)
+	-- This runs for every script after each change, so it doesn't make a function each time.
+	local ok, source = pcall(ScriptEditorService.GetEditorSource, ScriptEditorService, target)
 	return if ok and type(source) == "string" then source else nil
 end
 

@@ -18,6 +18,26 @@ function Paths.of(object: Instance): string
 	return table.concat(names, ".")
 end
 
+-- The same for many objects at once: what is in one folder shares the name of it. Only good for as long as nothing gets
+-- another name or place.
+function Paths.finder(): (Instance) -> string
+	local known: { [Instance]: string } = {}
+	local function find(object: Instance): string
+		local name = if string.find(object.Name, "%S") then Paths.clean(object.Name) else "(blank name)"
+		local parent = object.Parent
+		if not parent or parent == game then
+			return name
+		end
+		local path = known[parent]
+		if not path then
+			path = find(parent)
+			known[parent] = path
+		end
+		return `{path}.{name}`
+	end
+	return find
+end
+
 -- While the game runs, a player has copies of what is in the Starter folders. This gives the original's path.
 function Paths.original(path: string): string
 	for from, to in {

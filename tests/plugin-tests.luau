@@ -74,6 +74,18 @@ do
 		equal({ studio.writes, studio.marks }, { 0, 0 }, "changes to the game")
 		finish(studio)
 	end)
+	test("regression", "the quick way to the full names gives the same ones", function()
+		local studio = startSample()
+		local find, count = studio.modules.Paths.finder(), 0
+		for _, name in studio.modules.Scanner.PLACES do
+			for _, object in studio.services[name] and studio.services[name]:GetDescendants() or {} do
+				equal(find(object), studio.modules.Paths.of(object))
+				count += 1
+			end
+		end
+		assert(count > 10, "only " .. count .. " things")
+		finish(studio)
+	end)
 	test("end to end", "checking twice gives exactly the same page", function()
 		local studio = startSample()
 		local function page()

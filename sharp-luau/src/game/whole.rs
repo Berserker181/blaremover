@@ -212,7 +212,7 @@ weigh!(Methods<'_> { owners, lower_owners } has_other, most);
 weigh!(Derived<'_> { known, safe, knots });
 weigh!(Game<'_> { scripts, numbers, starts, by_name, methods, by_module, modules, lower_names, listeners, readers,
     protected, before, asset_numbers, registrars, required, needed_by, dispatch, children, reducers, cleaned, patched,
-    heard, mentioned, derived } size, closes, hears_any);
+    heard, derived } size, closes, hears_any);
 
 impl<'a> Methods<'a> {
     fn add(&mut self, record: &Record<'a>) {
@@ -240,6 +240,15 @@ pub struct Derived<'a> {
     knots: Map<&'a str, (u32, u64)>,
 }
 
+/// What can stay of the game before.
+pub enum Old<'a> {
+    Nothing,
+    /// The scripts at these places have other calls, but every script has the same functions as before.
+    Functions(Derived<'a>, Vec<usize>),
+    /// Only lines are different.
+    All(Derived<'a>),
+}
+
 #[derive(Default)]
 pub struct Game<'a> {
     scripts: Vec<Arc<Learned<'a>>>,
@@ -254,7 +263,8 @@ pub struct Game<'a> {
     modules: Map<&'a str, Vec<FileId>>,
     lower_names: Map<String, &'a str>,
     listeners: Map<Key, Vec<(FileId, Listener<'a>)>>,
-    readers: Map<Key, Vec<(FileId, Arc<Reader<'a>>)>>,
+    /// The scripts that read each stored value.
+    readers: Map<Key, Vec<FileId>>,
     protected: Set<&'a str>,
     before: Map<&'a str, Vec<(FileId, Given<'a>)>>,
     asset_numbers: Arc<Set<String>>,
@@ -271,7 +281,6 @@ pub struct Game<'a> {
     /// The script, and the position in its list.
     heard: Map<&'a str, (FileId, usize)>,
     hears_any: bool,
-    mentioned: Set<&'a str>,
     derived: Derived<'a>,
 }
 
@@ -285,12 +294,11 @@ fn is_shared(record: &Record) -> bool {
 
 impl<'a> Game<'a> {
     /// Puts together what was learned about every script. They must be in order, and `numbers` are theirs.
-    /// `derived` is from the game before, if only lines are different.
     pub fn new(
         scripts: Vec<Arc<Learned<'a>>>,
         numbers: Vec<usize>,
         asset_numbers: Arc<Set<String>>,
-        derived: Option<Derived<'a>>,
+        old: Old<'a>,
     ) -> Self {
         let _timer = timings::part(Part::Join);
         let mut game = Self { numbers, asset_numbers, ..Self::default() };
@@ -298,10 +306,13 @@ impl<'a> Game<'a> {
             game.add(script, id);
         }
         game.scripts = scripts;
-        if let Some(derived) = derived {
+        if let Old::All(derived) = old {
             game.derived = derived;
         } else {
             let _timer = timings::part(Part::Connect);
+            if let Old::Functions(derived, scripts) = old {
+                game.derived.known = derived.known.after_new_calls(&game, &scripts);
+            }
             game.derived.knots = knots(game.ask(&Asker::new(&TIE)));
             game.derived.safe = super::follow::find_safe(game.ask(&Asker::new(&PROTECT)));
         }
@@ -341,9 +352,12 @@ impl<'a> Game<'a> {
             let list = self.listeners.entry(key.clone()).or_default();
             list.extend(listeners.iter().map(|listener| (id, listener.clone())));
         }
-        for (key, readers) in &file.readers.items {
-            let list = self.readers.entry(key.clone()).or_default();
-            list.extend(readers.iter().map(|reader| (id, reader.clone())));
+        for (key, _) in &file.readers.items {
+            // Most keys are there already, and a copy of one costs more than to look for it twice.
+            match self.readers.get_mut(key) {
+                Some(files) => files.push(id),
+                None => _ = self.readers.insert(key.clone(), vec![id]),
+            }
         }
         self.required.extend(&file.requires);
         for (part, how) in &file.cleans {
@@ -366,7 +380,6 @@ impl<'a> Game<'a> {
         self.patched.extend(&script.links.patched);
         self.heard.extend(script.links.heard.iter().enumerate().map(|(index, (name, _))| (*name, (id, index))));
         self.hears_any |= script.links.hears_any;
-        self.mentioned.extend(&script.links.mentioned);
     }
 
     pub fn ask<'w>(&'w self, asker: &'w Asker) -> Ask<'w, 'a> {
@@ -375,6 +388,11 @@ impl<'a> Game<'a> {
 
     pub fn place(&self, id: Id) -> usize {
         self.starts[id.file as usize] as usize + id.index
+    }
+    /// Where the functions of a script are among all functions.
+    pub fn places(&self, script: usize) -> std::ops::Range<usize> {
+        let end = self.starts.get(script + 1).map_or(self.size, |start| *start as usize);
+        self.starts[script] as usize..end
     }
     pub fn size(&self) -> usize {
         self.size
@@ -554,23 +572,13 @@ impl<'w, 'a> Ask<'w, 'a> {
             let to = Head::new(self.file(id));
             (from.module.is_none() || to.module != from.module) && related(from, to, key, closely)
         };
-        let mut found = Vec::new();
-        let mut take = |readers: &'w [(FileId, Arc<Reader<'a>>)]| {
-            if readers.first().is_some_and(|(id, _)| is_shared(*id)) {
-                found.extend(readers.iter().map(|(id, reader)| (*id, &**reader)));
-            }
+        let near = self.may_share(from, key, closely, all.len());
+        let files = near.as_ref().unwrap_or(all).iter().copied().filter(|file| is_shared(*file));
+        let readers = |file: FileId| {
+            let own = self.file(file).readers.get(key).map_or(&[][..], Vec::as_slice);
+            own.iter().map(move |reader| (file, &**reader))
         };
-        match self.may_share(from, key, closely, all.len()) {
-            Some(files) => {
-                for file in files {
-                    let first = all.partition_point(|(id, _)| *id < file);
-                    let count = all[first..].partition_point(|(id, _)| *id == file);
-                    take(&all[first..first + count]);
-                }
-            }
-            None => all.chunk_by(|(id, _), (other, _)| id == other).for_each(take),
-        }
-        found
+        files.flat_map(readers).collect()
     }
 
     /// The scripts that can be [`related`], in order. Nothing if that takes longer than to look at `most` of them.
@@ -688,7 +696,8 @@ impl<'w, 'a> Ask<'w, 'a> {
     }
     pub fn is_mentioned(self, name: &str) -> bool {
         self.asker.note(MENTIONED, name);
-        self.game.mentioned.contains(name)
+        // Few scripts ask this, and one set with all names of the game takes longer than the rest of the game.
+        self.game.scripts.iter().any(|script| script.links.mentioned.contains(name))
     }
     /// The group of modules that can't be loaded without this one, and the other way round.
     pub fn knot(self, module: &str) -> Option<u32> {
@@ -892,6 +901,17 @@ pub fn changed(old: Option<(&Learned, &[u32])>, new: Option<(&Learned, &[u32])>,
         }
         (old, new) = (before.1, after.1);
     }
+}
+
+/// Would every call, in any script, still mean the same functions? This is everything that
+/// [`candidates`](super::follow::World::candidates) looks at, except the call.
+pub fn has_same_names(old: &Learned, new: &Learned) -> bool {
+    let (old, new) = (&old.file, &new.file);
+    let is_same = |(old, new): (&Record, &Record)| (old.name, old.owner) == (new.name, new.owner);
+    (old.module, old.whole, &old.extends) == (new.module, new.whole, &new.extends)
+        && old.siblings == new.siblings
+        && old.records.len() == new.records.len()
+        && old.records.iter().zip(&new.records).all(is_same)
 }
 
 /// Do two versions of a script have the same functions in the same order, apart from the lines?

@@ -392,9 +392,10 @@ function Session.update(self: Session, changed: { [Instance]: boolean }, step: (
 	for target in changed do
 		self.changed[target] = true
 	end
+	local pathOf = Paths.finder()
 	for _, item in self.known do
 		pause()
-		if not item.target:IsDescendantOf(game) or Scanner.pathOf(item.target) ~= item.path or Scanner.read(item.target) ~= item.source then
+		if not item.target:IsDescendantOf(game) or pathOf(item.target) ~= item.path or Scanner.read(item.target) ~= item.source then
 			self.changed[item.target] = true
 		end
 	end

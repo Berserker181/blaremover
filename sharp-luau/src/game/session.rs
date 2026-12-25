@@ -25,7 +25,9 @@ use super::side::Runs;
 use super::timings::{self, Part};
 use super::util::Set;
 use super::weigh::{Seen, Weigh};
-use super::whole::{changed, has_same_functions, kinds, number_cell, text_cell, Asker, Cell, Game, CHECK, FOLLOWS};
+use super::whole::{
+    changed, has_same_functions, has_same_names, kinds, number_cell, text_cell, Asker, Cell, Game, Old, CHECK, FOLLOWS,
+};
 use super::{
     check_fix, check_one, may_stay, mistakes, on_all_cores, parse, read, Finding, Mistake, Read, Script, STACK,
 };
@@ -433,16 +435,16 @@ impl<'a> Index<'a> {
             self.asset_numbers = asset_numbers.into();
         }
         let old = self.game.take();
-        let make = |derived| {
+        let make = |old| {
             let scripts = self.entries.iter().map(|entry| entry.learned.clone()).collect();
             let numbers = self.entries.iter().map(|entry| entry.item.number).collect();
-            Game::new(scripts, numbers, self.asset_numbers.clone(), derived)
+            Game::new(scripts, numbers, self.asset_numbers.clone(), old)
         };
         let old = match old {
             Some(old) if (told.len() + gone.len()) * 2 <= self.entries.len() => old,
             old => {
                 drop(old);
-                self.game = Some(make(None));
+                self.game = Some(make(Old::Nothing));
                 (counts.is_complete, counts.is_connected) = (true, true);
                 self.entries.iter_mut().for_each(|entry| entry.is_due = true);
                 return;
@@ -464,22 +466,26 @@ impl<'a> Index<'a> {
             }
             let has_same_scripts = gone.is_empty() && was_at.iter().all(Option::is_some);
             // What follows from the game is kept by the position of each function.
-            let has_same_functions = || {
+            let has_same = |what: fn(&Learned, &Learned) -> bool| {
                 let is_same = |told: &Told| {
                     let was = told.was.as_ref().map(|(_, was)| was);
-                    was.is_some_and(|was| has_same_functions(was, &self.entries[told.is].learned))
+                    was.is_some_and(|was| what(was, &self.entries[told.is].learned))
                 };
-                told.iter().all(is_same)
+                has_same_scripts && told.iter().all(is_same)
             };
-            if kinds(&own) & FOLLOWS == 0 && has_same_scripts && has_same_functions() {
+            if kinds(&own) & FOLLOWS == 0 && has_same(has_same_functions) {
                 cells.extend(own);
-                make(Some(old.into_derived()))
+                make(Old::All(old.into_derived()))
             } else {
                 counts.is_connected = true;
                 let solved = old.solved();
                 let before = old.marks(solved);
-                drop(old);
-                let game = make(None);
+                let game = make(if has_same(has_same_names) {
+                    Old::Functions(old.into_derived(), told.iter().map(|told| told.is).collect())
+                } else {
+                    drop(old);
+                    Old::Nothing
+                });
                 let after = game.marks(solved);
                 let mut told = told.into_iter().peekable();
                 for (is, was_at) in was_at.iter().enumerate() {
