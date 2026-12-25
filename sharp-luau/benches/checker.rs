@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use sharp_luau::budget::Budget;
 use sharp_luau::game::session::{Item, Session};
 use sharp_luau::game::side::Runs;
+use sharp_luau::game::timings;
 use sharp_luau::game::{check, check_fixes, Script};
 use sharp_luau::json::{map, Json};
 use sharp_luau::server::Server;
@@ -217,6 +218,9 @@ fn lost_lines(list: &str, project: &str) {
     let mut ask = |items: &[Item]| session.check(items.to_vec(), Vec::new(), Arc::new(Budget::default())).ok();
     let (first, answer) = measure(1, |_| ask(&items));
     let found = answer.expect("an answer").findings.len();
+    if timings::is_on() {
+        eprintln!("The first check\n{}\nAll others together", timings::take());
+    }
     // The same places every time. The numbers are primes, so that they don't come back to the same script soon.
     let (times, _) = measure_all(200, |round| {
         let at = round * 7919 % items.len();
@@ -227,6 +231,9 @@ fn lost_lines(list: &str, project: &str) {
         items[at].source = lines.join("\n").into();
         ask(&items)
     });
+    if timings::is_on() {
+        eprintln!("{}", timings::take());
+    }
     let of = |part: usize| times[times.len() * part / 100];
     println!(
         "{{\"name\":\"a lost line in {project}\",\"n\":{},\"ms\":{:.1},\"p95_ms\":{:.1},\"first_ms\":{first:.1},\"findings\":{found},\"peak_mb\":{}}}",
@@ -415,7 +422,11 @@ fn soak(seconds: u64) {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).filter(|arg| arg != "--bench").collect();
+    let mut args: Vec<String> = std::env::args().skip(1).filter(|arg| arg != "--bench").collect();
+    if args.last().is_some_and(|arg| arg == "--timings") {
+        args.pop();
+        timings::turn_on();
+    }
     let work = move || {
         let number = || args.get(1).and_then(|n| n.parse().ok()).expect("a number");
         match args.first().map(String::as_str) {
@@ -430,7 +441,7 @@ fn main() {
             Some("soak") => soak(number() as u64),
             _ => {
                 eprintln!(
-                    "Usage: size N | edit N [KIND] | copies N | lost-lines LIST PROJECT | fix N | fix-now N | shape N WHICH | growth N WHAT | soak SECONDS"
+                    "Usage: size N | edit N [KIND] | copies N | lost-lines LIST PROJECT | fix N | fix-now N | shape N WHICH | growth N WHAT | soak SECONDS, and --timings after `lost-lines`"
                 );
                 std::process::exit(2);
             }
