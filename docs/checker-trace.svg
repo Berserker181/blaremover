@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 960 440" width="960" height="440" role="img" aria-label="A hacker sends a made-up price of 999999999. It passes from ShopRemote line 4 to ShopService line 5 to Wallet line 4, which adds it to their coins. Each script looks fine alone. Chat Rule Checker follows the whole route and reports: Hackable, the player decides the amount. What to do: let the server decide the amount.">
+  <title>A hacker caught across three scripts</title>
+  <!-- README diagram. Animated with SMIL and CSS only, no script. Colours follow
+       prefers-color-scheme; prefers-reduced-motion stops the motion. -->
+  <style>
+    svg {
+      --bg: #ffffff; --panel: #f6f8fa; --line: #d1d9e0; --text: #1f2328; --muted: #59636e;
+      --hub: #fff4ee; --hub-line: #e2441b; --hi: #ffd6c4;
+      --a: #2563eb; --b: #0f766e; --ok: #16a34a;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      svg {
+        --bg: #0d1117; --panel: #161b22; --line: #30363d; --text: #e6edf3; --muted: #9198a1;
+        --hub: #26150f; --hub-line: #ff8a5c; --hi: #5c2b19;
+        --a: #60a5fa; --b: #2dd4bf; --ok: #4ade80;
+      }
+    }
+    .bg { fill: var(--bg); stroke: var(--line); }
+    .node { fill: var(--panel); stroke: var(--line); stroke-width: 1.2; }
+    .hub { fill: var(--hub); stroke: var(--hub-line); stroke-width: 1.6; }
+    .t { fill: var(--text); font-size: 13px; }
+    .title { fill: var(--text); font-size: 15px; font-weight: 600; }
+    .m { fill: var(--muted); font-size: 12px; }
+    .cap { fill: var(--muted); font-size: 11.5px; letter-spacing: 1.2px; }
+    .tag { fill: #ffffff; font-size: 11px; font-weight: 600; }
+    .pill { fill: var(--bg); stroke-width: 1.2; }
+    .wire { fill: none; stroke: var(--line); stroke-width: 1.6; }
+    .flow { fill: none; stroke-width: 1.6; stroke-dasharray: 5 7; animation: dash 1.2s linear infinite; }
+    .fh { fill: var(--hub-line); }
+    @keyframes dash { to { stroke-dashoffset: -24; } }
+    svg { --bad: #cf222e; --bad-bg: #ffd9d6; }
+    @media (prefers-color-scheme: dark) { svg { --bad: #ff7b72; --bad-bg: #5a1e1e; } }
+    .sr { stroke: var(--bad); } .fr { fill: var(--bad); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+    .code { fill: var(--text); } .dim { fill: var(--muted); }
+    .coins { font-size: 19px; font-weight: 700; }
+    .hit { fill: var(--bad-bg); stroke: var(--bad); }
+    .route { fill: none; stroke: var(--hub-line); stroke-width: 2.4; stroke-dasharray: 1; }
+    .first { opacity: 0; }
+    .late { animation-duration: 12s; animation-iteration-count: infinite; animation-timing-function: linear; }
+    .hita { animation-name: hita; } .hitb { animation-name: hitb; } .hitc { animation-name: hitc; }
+    .rich { animation-name: rich; } .found { animation-name: found; } .draw { animation-name: draw; }
+    @media (prefers-reduced-motion: no-preference) { text.first { animation: before 12s linear infinite; } text.wait { animation-name: wait; } }
+    @keyframes wait { 0%, 51% { opacity: 1; } 53%, 97% { opacity: 0; } 100% { opacity: 1; } }
+    @keyframes draw { 0%, 44% { stroke-dashoffset: 1; opacity: 0; } 45% { opacity: 1; } 53%, 97% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+    @keyframes hita { 0%, 6% { opacity: 0; } 8%, 97% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes hitb { 0%, 18% { opacity: 0; } 20%, 97% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes hitc { 0%, 30% { opacity: 0; } 32%, 97% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes rich { 0%, 40% { opacity: 0; } 42%, 97% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes found { 0%, 53% { opacity: 0; } 55%, 97% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes before { 0%, 40% { opacity: 1; } 42%, 97% { opacity: 0; } 100% { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) {
+      .dot { display: none; }
+      .flow, .late { animation: none; }
+    }
+  </style>
+  <rect class="bg" x="0.5" y="0.5" width="959" height="439" rx="14"/>
+  <defs>
+    <marker id="arrow-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="fr" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+  <path class="flow sr" d="M214,122 L246,122" marker-end="url(#arrow-r)"/>
+  <path class="flow sr" d="M250,122 C222,122 222,238 246,238" marker-end="url(#arrow-r)"/>
+  <path class="flow sr" d="M250,238 C222,238 222,354 246,354" marker-end="url(#arrow-r)"/>
+  <path class="flow sr" d="M250,370 L218,370" marker-end="url(#arrow-r)"/>
+  <path id="run" d="M214,122 L250,122 C222,122 222,238 250,238 C222,238 222,354 250,354 L250,370 L214,370" fill="none"/>
+  <text class="cap" x="119" y="38" text-anchor="middle">THE ATTACK</text>
+  <text class="cap" x="425" y="38" text-anchor="middle">THREE SCRIPTS THAT EACH LOOK FINE</text>
+  <text class="cap" x="792" y="38" text-anchor="middle">THE CATCH</text>
+  <rect class="node" x="24" y="56" width="190" height="96" rx="12"/>
+  <text class="title" x="119" y="84" text-anchor="middle">A hacker sends</text>
+  <text class="m" x="119" y="102" text-anchor="middle">a price they made up</text>
+  <rect class="pill sr" x="40" y="113" width="158" height="26" rx="13"/>
+  <text class="mono fr" x="119" y="130" text-anchor="middle">price = 999999999</text>
+  <rect class="node" x="24" y="288" width="190" height="96" rx="12"/>
+  <text class="title" x="119" y="316" text-anchor="middle">Their coins</text>
+  <text class="coins code first" x="119" y="352" text-anchor="middle">250</text>
+  <text class="coins fr late rich" x="119" y="352" text-anchor="middle">1,000,000,249</text>
+  <rect class="node" x="250" y="56" width="350" height="96" rx="12"/>
+  <text class="title" x="266" y="80">ShopRemote</text>
+  <rect class="hit late hita" x="258" y="110" width="334" height="25" rx="6"/>
+  <text class="mono dim" x="266" y="102">3</text>
+  <text class="mono dim" x="286" y="102">Sell.OnServerEvent, player, price</text>
+  <text class="mono dim" x="266" y="127">4</text>
+  <text class="mono code" x="286" y="127">ShopService.sell(player, price)</text>
+  <rect class="node" x="250" y="172" width="350" height="96" rx="12"/>
+  <text class="title" x="266" y="196">ShopService</text>
+  <rect class="hit late hitb" x="258" y="226" width="334" height="25" rx="6"/>
+  <text class="mono dim" x="266" y="218">4</text>
+  <text class="mono dim" x="286" y="218">function ShopService.sell(player, price)</text>
+  <text class="mono dim" x="266" y="243">5</text>
+  <text class="mono code" x="286" y="243">Wallet.add(player, price)</text>
+  <rect class="node" x="250" y="288" width="350" height="96" rx="12"/>
+  <text class="title" x="266" y="312">Wallet</text>
+  <rect class="hit late hitc" x="258" y="342" width="334" height="25" rx="6"/>
+  <text class="mono dim" x="266" y="334">3</text>
+  <text class="mono dim" x="286" y="334">function Wallet.add(player, amount)</text>
+  <text class="mono dim" x="266" y="359">4</text>
+  <text class="mono code" x="286" y="359">player.leaderstats.Coins.Value += amount</text>
+  <path class="route late draw" pathLength="1" d="M600,122 C628,122 624,220 648,220"/>
+  <path class="route late draw" pathLength="1" d="M600,238 C628,238 624,220 648,220"/>
+  <path class="route late draw" pathLength="1" d="M600,354 C628,354 624,220 648,220"/>
+  <rect class="hub" x="648" y="56" width="288" height="328" rx="14"/>
+  <defs>
+    <linearGradient id="logo-line" x1="0" y1="30" x2="0" y2="482" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#e3132c"/><stop offset=".5" stop-color="#f4511e"/><stop offset="1" stop-color="#ff9d0a"/></linearGradient>
+    <linearGradient id="logo-fill" x1="0" y1="60" x2="0" y2="450" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ff8a80"/><stop offset="1" stop-color="#ffd58a"/></linearGradient>
+    <mask id="logo-cut"><rect width="512" height="512" fill="#fff"/><path d="M150,262 L232,344 L420,130" transform="rotate(-4 256 256)" fill="none" stroke="#000" stroke-width="104" stroke-linecap="round" stroke-linejoin="round"/></mask>
+  </defs>
+  <g transform="translate(662 66) scale(0.0585938)">
+    <g mask="url(#logo-cut)"><g transform="rotate(12 256 256)"><rect x="76" y="76" width="360" height="360" rx="52" fill="#fff" stroke="url(#logo-line)" stroke-width="30"/><rect x="112" y="112" width="288" height="288" rx="24" fill="url(#logo-fill)"/></g></g>
+    <path d="M150,262 L232,344 L420,130" transform="rotate(-4 256 256)" fill="none" stroke="url(#logo-line)" stroke-width="52" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text class="title" x="700" y="87">Chat Rule Checker</text>
+  <text class="t first wait" x="792" y="222" text-anchor="middle">Reading the code...</text>
+  <g class="late found">
+  <rect x="664" y="112" width="76" height="21" rx="5" fill="#962d82"/>
+  <text class="tag" x="702" y="126.5" text-anchor="middle">Hackable</text>
+  <text class="title" x="664" y="157">The player decides the amount</text>
+  <text class="m" x="664" y="178">A hacker can change it and give</text>
+  <text class="m" x="664" y="194">themselves any amount they like.</text>
+  <text class="t" x="664" y="222"><tspan font-weight="600">The route</tspan></text>
+  <circle class="fh" cx="670" cy="239" r="3.5"/>
+  <text class="t" x="682" y="243.5">ShopRemote, line 4</text>
+  <circle class="fh" cx="670" cy="259" r="3.5"/>
+  <text class="t" x="682" y="263.5">then ShopService, line 5</text>
+  <circle class="fh" cx="670" cy="279" r="3.5"/>
+  <text class="t" x="682" y="283.5">then Wallet, line 4</text>
+  <path class="wire" d="M664,300 L920,300"/>
+  <text class="t" x="664" y="324"><tspan font-weight="600">What to do</tspan></text>
+  <text class="t" x="664" y="344">Let the server decide the amount.</text>
+  </g>
+  <circle class="dot fr" r="6" opacity="0"><animateMotion dur="12s" begin="0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0.111;0.111;0.471;0.471;0.889;0.889;1;1" keyTimes="0;0.06;0.1;0.18;0.22;0.3;0.34;0.4;1"><mpath xlink:href="#run"/></animateMotion><animate attributeName="opacity" dur="12s" begin="0s" repeatCount="indefinite" values="0;1;1;0;0" keyTimes="0;0.02;0.38;0.4;1"/></circle>
+  <text class="m" x="480" y="418" text-anchor="middle">The checker sees this by reading the code. Nobody has to play your game, or lose any coins.</text>
+</svg>

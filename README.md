@@ -22,6 +22,8 @@
 - **Private.** Your code stays on your computer. The checker doesn't use AI.
 - **It looks at your whole game.** It follows a value from script to script, and shows you the route.
 
+<p align="center"><img src="docs/checker-trace.svg" alt="A hacker sends a made-up price through three scripts. Chat Rule Checker finds the whole route and says what to do"></p>
+
 ## Download
 
 1. Click [**Download ChatRuleChecker.exe**](https://github.com/Berserker181/blaremover/raw/main/dist/ChatRuleChecker.exe). It is one file, for Windows. On a Mac, [see below](#on-a-mac).
@@ -31,6 +33,8 @@
 Windows may warn that it doesn't know who made the program, because it isn't signed. If a warning names a virus or a threat, don't run the file, and [tell us](https://github.com/Berserker181/blaremover/issues).
 
 ## Tutorial: check your first game
+
+<p align="center"><img src="docs/checker-steps.svg" alt="Seven steps: click, read, send, check, read the list, fix, then playtest and check again"></p>
 
 **1. Open your game.** If Studio was open while you installed, close it and open it again first. The plugin only appears once a game is open, not on Studio's start page.
 
@@ -51,6 +55,8 @@ Windows may warn that it doesn't know who made the program, because it isn't sig
 **6. Playtest, then check again.** Do this after every fix. After you restart your computer, open `ChatRuleChecker.exe` again first.
 
 ## What it can do
+
+<p align="center"><img src="docs/checker-flow.svg" alt="Your scripts, text boxes and chat settings go into Chat Rule Checker, and you get problems in plain English and simple fixes"></p>
 
 | It finds | For example |
 |---|---|
@@ -159,6 +165,10 @@ ShopRemote:12 > ShopService:40 > Wallet:18
 It understands many ways of building a game: modules and classes, classes that extend other classes, signals, action tables, Knit, commands, stores with reducers and middleware, tags, components, attributes, value objects, queues and shared tables. When several problems come from the same function, it tells you where they meet, so one fix can solve them all.
 
 It checks a game with 2,000 scripts and 277,000 lines in about a second.
+
+This is how the parts work together:
+
+<p align="center"><img src="docs/checker-map.svg" alt="The plugin in Roblox Studio, the checker program in Rust, and what it knows about your game and Roblox"></p>
 
 ## What it can't do
 
