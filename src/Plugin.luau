@@ -1,12 +1,11 @@
--- The Studio window. The only thing here that changes the game is replaceSource, which runs when the
+-- The Studio window. It sends the scripts to the checker program on this computer, and shows the answer. The only thing here that changes the game is replaceSource, which runs when the
 -- person presses "Apply this fix" or "Undo last fix".
 
 local ScriptEditorService = game:GetService("ScriptEditorService")
 local TextChatService = game:GetService("TextChatService")
 local RunService = game:GetService("RunService")
 
-local Checker = require("./Checker")
-local Fixer = require("./Fixer")
+local Program = require("./Program")
 local Report = require("./Report")
 
 local PLACES_TO_SCAN = {
@@ -15,6 +14,9 @@ local PLACES_TO_SCAN = {
 	-- Nobody normally puts scripts in these, which makes them good places to hide one.
 	"MaterialService", "JointsService", "LocalizationService", "TestService", "InsertService", "Players",
 }
+-- Things that are noticed by their name.
+local ADMIN_TOOLS = { "adonis", "kohl's admin", "kohls admin", "hd admin", "hdadmin" }
+local VIRUS_NAMES = { "vaccine", "anti-lag", "anti lag", "antilag", "infected", "infection", "virus", "4d being", "spread", "wildfire" }
 local SECONDS_PER_STEP = 0.03
 local PLACES_SHOWN = 20
 local LABEL_COLORS = {
@@ -118,9 +120,19 @@ addList(results, 10)
 
 type Change = { target: any, before: string, after: string }
 local changes: { Change } = {}
--- `known` is what we remember about one script, so it can be learned again after a fix.
-type Known = { target: any, source: string, path: string, file: any }
-local current = { findings = {} :: { any }, scripts = 0, unread = 0, context = Checker.newContext(), known = {} :: { [any]: Known } }
+-- One script, as the checker program knows it. Its number is its place in `known`.
+type Known = { target: any, source: string, path: string }
+local current = {
+	check = "", -- The program's name for this check.
+	known = {} :: { Known },
+	numbers = {} :: { string },
+	items = {} :: { Program.Item }, -- Things other than lines of code that a person should look at.
+	targets = {} :: { [string]: Instance }, -- Where those things are.
+	findings = {} :: { any },
+	scripts = 0,
+	unread = 0,
+}
+local busy = false
 local showResults
 
 -- Findings the person said to ignore, kept for each game in Studio's own settings, not in the game.
@@ -149,62 +161,66 @@ local function replaceSource(target: any, expected: string, text: string): boole
 	return ok and matched
 end
 
-local function checkOne(item: Known): { any }
-	local found = Checker.checkScript(item.source, current.context, item.target.Name, item.path, item.target)
-	for _, finding in found do
-		(finding :: any).where = item.path;
-		(finding :: any).target = item.target
-	end
-	return found
-end
-local function learn(item: Known)
-	item.file = Checker.collect(item.source, current.context, item.target.Name, item.path, item.target)
+local function toSend(id: number): Program.Script
+	local item = current.known[id]
+	return { id = id, name = Program.clean(item.target.Name), path = item.path, source = Program.clean(item.source) }
 end
 
--- Learns and checks one script again after its text changed, along with every script whose problem
--- passes through it, and keeps all other results.
-local function refresh(target: any, source: string, message: string)
-	local changed = current.known[target]
-	changed.source = source
-	if changed.file then
-		Checker.forget(current.context, changed.file)
-	end
-	learn(changed)
-	local again = { [target] = changed }
-	for _, finding in current.findings do
+-- Asks the program to check everything that was sent, and keeps the answer.
+local function check()
+	local answer = Program.check(current.check, current.numbers, current.items)
+	for _, finding in answer.findings do
+		local item = current.known[finding.script]
+		finding.target = if item then item.target else current.targets[finding.where]
 		for _, step in finding.path or {} do
-			if step.target == target then
-				again[finding.target] = current.known[finding.target]
-			end
+			step.target = current.known[step.script].target
 		end
 	end
-	local kept = {}
-	for _, finding in current.findings do
-		if not again[finding.target] or not finding.line then
-			table.insert(kept, finding)
+	current.findings, current.scripts = answer.findings, answer.scripts
+end
+
+-- Runs something that takes a while, one thing at a time. An error ends up on screen.
+local function run(work: () -> ())
+	if busy then
+		return
+	end
+	busy = true
+	local ok, problem = pcall(work)
+	if not ok then
+		status.Text = tostring(problem)
+	end
+	busy = false
+end
+
+-- Changes one script in the game, then checks the whole game again with the new text.
+local function change(target: any, before: string, after: string): boolean
+	if not replaceSource(target, before, after) then
+		return false
+	end
+	for id, item in current.known do
+		if item.target == target then
+			item.source = after
+			Program.send(current.check, { toSend(id) })
+			check()
 		end
 	end
-	for _, item in again do
-		for _, finding in checkOne(item) do
-			table.insert(kept, finding)
-		end
-	end
-	current.findings = kept
-	showResults()
-	status.Text = message .. " " .. status.Text
+	return true
 end
 
 undoButton.Activated:Connect(function()
-	local change = table.remove(changes)
-	undoButton.Visible = #changes > 0
-	if not change then
-		return
-	end
-	if replaceSource(change.target, change.after, change.before) then
-		refresh(change.target, change.before, "Undone.")
-	else
-		status.Text = "Couldn't undo: that script was edited after the fix. Your edits are still there."
-	end
+	run(function()
+		local last = table.remove(changes)
+		undoButton.Visible = #changes > 0
+		if not last then
+			return
+		end
+		if change(last.target, last.after, last.before) then
+			showResults()
+			status.Text = "Undone. " .. status.Text
+		else
+			status.Text = "Couldn't undo: that script was edited after the fix. Your edits are still there."
+		end
+	end)
 end)
 
 local function openPlace(place)
@@ -282,6 +298,9 @@ local function addHelp(place, parent: Instance, order: number)
 	area.LayoutOrder = order
 	area.Parent = parent
 	addList(area, 4)
+	if finding.note then
+		newText("TextLabel", finding.note, 16, area, -101)
+	end
 	if finding.code then
 		newText("TextLabel", finding.code, 14, area, -100).Font = Enum.Font.Code
 	end
@@ -303,27 +322,37 @@ local function addHelp(place, parent: Instance, order: number)
 		return
 	end
 	local box
-	if finding.edits then
+	-- A script with odd bytes was sent with question marks instead, so its fix must not be used.
+	local item = current.known[finding.script]
+	if finding.fix and Program.clean(item.source) == item.source then
 		local apply, cancel
 		local function setOpen(open: boolean)
 			box.Visible, apply.Visible, cancel.Visible = open, open, open
 		end
 		newLink("    Fix it", area, 1, function()
-			box.Text = Fixer.preview(finding)
+			box.Text = finding.fix
 			setOpen(true)
 		end)
 		box = newBox(area, 3)
 		apply = newLink("    Apply this fix", area, 4, function()
-			local source = readSource(target)
-			local fixed = if source then Fixer.apply(source, finding, current.context) else nil
-			if source and fixed and replaceSource(target, source, fixed) then
-				table.insert(changes, { target = target, before = source, after = fixed })
-				undoButton.Visible = true
-				refresh(target, fixed, "Fixed. Playtest it to make sure it works.")
-			else
-				setOpen(false)
-				status.Text = "Nothing was changed: the script may have changed since the check. Check your game again."
-			end
+			run(function()
+				local before = item.source
+				local fixed = Program.fix(current.check, finding.id)
+				if not fixed or readSource(target) ~= before then
+					setOpen(false)
+					status.Text = "Nothing was changed: the script may have changed since the check. Check your game again."
+					return
+				end
+				table.insert(changes, { target = target, before = before, after = fixed })
+				if change(target, before, fixed) then
+					showResults()
+					status.Text = "Fixed. Playtest it to make sure it works. " .. status.Text
+				else
+					table.remove(changes)
+					status.Text = "Nothing was changed: Studio didn't let the plugin edit that script."
+				end
+				undoButton.Visible = #changes > 0
+			end)
 		end)
 		cancel = newLink("    Cancel", area, 5, function()
 			setOpen(false)
@@ -335,7 +364,9 @@ local function addHelp(place, parent: Instance, order: number)
 	newLink("    Ask your AI", area, 2, function()
 		local source = readSource(target)
 		if source then
-			selectAll(box, Fixer.askAI(source, finding))
+			selectAll(box, Report.askAI(source, finding, function(step)
+				return readSource(step.target)
+			end))
 			status.Text = "Press Ctrl+C (Cmd+C on Mac), then paste it into your AI."
 		end
 	end)
@@ -409,12 +440,27 @@ end
 
 -- Scan ------------------------------------------------------------------------
 
+local function isAdminTool(name: string): boolean
+	local lower = string.lower(name)
+	for _, tool in ADMIN_TOOLS do
+		if string.find(lower, tool, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function isSuspiciousName(name: string): boolean
+	return not string.find(name, "%S") or table.find(VIRUS_NAMES, string.lower(name)) ~= nil
+end
+
 local function scan()
-	local place = { chatVersion = TextChatService.ChatVersion.Name, adminTools = {}, textBoxes = {}, oddNames = {}, unread = {} }
-	local targets: { [string]: Instance } = { TextChatService = TextChatService }
-	local sources: { Known } = {}
-	local numbers: { [string]: boolean } = {}
 	ignored = plugin:GetSetting(IGNORED) or {}
+	-- Ask this first, so that nobody waits for the reading if the program isn't there.
+	local name = Program.start()
+	local known: { Known }, targets: { [string]: Instance } = {}, {}
+	local numbers: { [string]: boolean } = {}
+	local found = { ["odd-name"] = {}, ["admin-tool"] = {}, ["unread-script"] = {}, ["text-box"] = {} } :: { [string]: { string } }
 	local started = os.clock()
 	-- Big games take a while, so let Studio breathe between small pieces of work.
 	local function breathe(message: string)
@@ -424,9 +470,9 @@ local function scan()
 			started = os.clock()
 		end
 	end
-	local function note(list: { string }, object: Instance)
-		local path = pathOf(object)
-		table.insert(list, path)
+	local function note(rule: string, object: Instance)
+		local path = Program.clean(pathOf(object))
+		table.insert(found[rule], path)
 		targets[path] = object
 	end
 
@@ -435,78 +481,69 @@ local function scan()
 			return game:GetService(serviceName)
 		end)
 		for _, object in if ok then service:GetDescendants() else {} do
-			breathe(`Reading... {#sources} scripts so far`)
+			breathe(`Reading... {#known} scripts so far`)
 			if object:IsA("ValueBase") and (object:IsA("IntValue") or object:IsA("NumberValue") or object:IsA("StringValue")) then
 				-- A back door can keep its asset number in a value object instead of in the code.
 				if string.find(tostring((object :: any).Value), "^%d%d%d%d%d%d+$") then
-					numbers[object.Name] = true
+					numbers[Program.clean(object.Name)] = true
 				end
 			elseif object:IsA("TextBox") then
-				note(place.textBoxes, object)
-			elseif Checker.isAdminTool(object.Name) and not (object.Parent and Checker.isAdminTool(object.Parent:GetFullName())) then
-				note(place.adminTools, object)
+				note("text-box", object)
+			elseif isAdminTool(object.Name) and not (object.Parent and isAdminTool(object.Parent:GetFullName())) then
+				note("admin-tool", object)
 			end
 			if object:IsA("LuaSourceContainer") then
-				if Checker.isSuspiciousName(object.Name) then
-					note(place.oddNames, object)
+				if isSuspiciousName(object.Name) then
+					note("odd-name", object)
 				end
 				local source = readSource(object)
 				if source then
-					table.insert(sources, { target = object, source = source, path = pathOf(object), file = nil })
+					table.insert(known, { target = object, source = source, path = Program.clean(pathOf(object)) })
 				else
-					note(place.unread, object)
+					note("unread-script", object)
 				end
 			end
 		end
 	end
 
-	-- First learn what every function does, then check each script knowing that.
-	local context = Checker.newContext()
-	context.numbers = numbers
-	current = { findings = {}, scripts = 0, unread = 0, context = context, known = {} }
-	for index, item in sources do
-		breathe(`Learning how your scripts connect... {index} of {#sources}`)
-		pcall(learn, item)
-		current.known[item.target] = item
+	current = { check = name, known = known, numbers = {}, items = {}, targets = targets, findings = {}, scripts = 0, unread = 0 }
+	for number in numbers do
+		table.insert(current.numbers, number)
 	end
-	for index, item in sources do
-		breathe(`Checking... {index} of {#sources}`)
-		local ok, found = pcall(checkOne, item)
-		if ok then
-			current.scripts += 1
-			for _, finding in found do
-				table.insert(current.findings, finding)
-			end
-		else
-			note(place.unread, item.target)
+	local scripts = {}
+	for id in known do
+		table.insert(scripts, toSend(id))
+	end
+	local refused = Program.send(name, scripts, function(sent)
+		status.Text = `Checking... {sent} of {#scripts} scripts sent`
+	end)
+	for _, item in refused do
+		note("unread-script", known[item.id].target)
+	end
+	if TextChatService.ChatVersion == Enum.ChatVersion.LegacyChatService then
+		table.insert(current.items, { rule = "old-chat-system", where = "TextChatService" })
+		targets.TextChatService = TextChatService
+	end
+	for _, rule in { "odd-name", "admin-tool", "unread-script", "text-box" } do
+		for _, path in found[rule] do
+			table.insert(current.items, { rule = rule, where = path })
 		end
 	end
-	current.unread = #place.unread
-	for _, finding in Checker.checkPlace(place) do
-		(finding :: any).target = targets[finding.where :: string]
-		table.insert(current.findings, finding)
-	end
+	current.unread = #found["unread-script"]
+	check()
 end
 
-local busy = false
 checkButton.Activated:Connect(function()
-	if busy then
-		return
-	end
-	if RunService:IsRunning() then
-		status.Text = "Stop the playtest first, then check again."
-		return
-	end
-	busy = true
-	clearResults()
-	status.Text = "Checking..."
-	local ok, problem = pcall(scan)
-	if ok then
+	run(function()
+		if RunService:IsRunning() then
+			status.Text = "Stop the playtest first, then check again."
+			return
+		end
+		clearResults()
+		status.Text = "Checking..."
+		scan()
 		showResults()
-	else
-		status.Text = "The check stopped because of an error: " .. tostring(problem)
-	end
-	busy = false
+	end)
 end)
 
 openButton.Click:Connect(function()

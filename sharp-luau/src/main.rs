@@ -1,23 +1,29 @@
 //! The command-line program.
 
 use std::fmt::Write as _;
-use std::io::{Read, Write as _};
+use std::io::{IsTerminal as _, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use sharp_luau::diag::{render, Diagnostic, LineMap, Severity};
+use sharp_luau::json::{map, Json};
 use sharp_luau::lint;
+use sharp_luau::server::{self, Server};
 use sharp_luau::stdlib::enable_require;
 use sharp_luau::vm::{Limits, LuaError, Vm};
 
 const USAGE: &str = "\
-Finds errors in Roblox Luau scripts, and runs plain Luau scripts.
+Checks Roblox games for the Studio plugin, finds errors in Luau scripts, and
+runs plain Luau scripts.
 
 Usage:
   sharp-luau check [--json] [--strict] [--errors] PATH...
   sharp-luau run [--steps N] [--memory MEGABYTES] FILE [ARGUMENT...]
   sharp-luau rules
+  sharp-luau [serve]
 
+serve   Checks games for the Studio plugin, until it is closed. This is also what
+        it does without a command, so it can be started with a double click.
 check   Looks for mistakes without running anything. PATH is a script, a folder
         (searched for .luau and .lua files), or - for standard input.
           --json     print one JSON object per problem and line
@@ -42,11 +48,12 @@ fn main() -> ExitCode {
                 "check" => check(rest),
                 "run" => run(rest),
                 "rules" => rules(),
+                "serve" => serve(),
                 "help" | "-h" | "--help" => print(USAGE),
                 "-V" | "--version" => print(concat!("sharp-luau ", env!("CARGO_PKG_VERSION"), "\n")),
                 _ => Err(format!("unknown command '{command}'\n\n{USAGE}")),
             },
-            None => Err(USAGE.into()),
+            None => serve(),
         }
     });
     match run.map(std::thread::JoinHandle::join) {
@@ -77,6 +84,33 @@ fn rules() -> Outcome {
         let _ = writeln!(out, "{rule:22}{about}");
     }
     print(&out)
+}
+
+// ------------------------------------------------------------------ serving
+
+fn serve() -> Outcome {
+    let listener = match server::listen(server::PORT) {
+        Ok(listener) => listener,
+        Err(error) => {
+            let reason = if error.kind() == std::io::ErrorKind::AddrInUse {
+                "It is already running, probably in another window. You can close this one.".into()
+            } else {
+                format!("It could not start: {error}")
+            };
+            // After a double click, the window closes as soon as the program ends.
+            if std::io::stdin().is_terminal() {
+                eprintln!("{reason}\nPress Enter to close.");
+                let _ = std::io::stdin().read_line(&mut String::new());
+                return Ok(false);
+            }
+            return Err(reason);
+        }
+    };
+    print("Ready. In Roblox Studio, press \"Check my game\".\nKeep this window open while you use the plugin.\n")?;
+    Server::default().run(&listener, |line| {
+        let _ = print(&format!("{line}\n"));
+    });
+    Ok(true)
 }
 
 // ----------------------------------------------------------------- checking
@@ -178,28 +212,18 @@ fn to_json(file: &str, lines: &LineMap, diagnostic: &Diagnostic) -> String {
         Severity::Error => "error",
         Severity::Warning => "warning",
     };
-    format!(
-        "{{\"file\":{},\"line\":{line},\"column\":{column},\"endLine\":{end_line},\"endColumn\":{end_column},\
-         \"severity\":\"{severity}\",\"rule\":\"{}\",\"message\":{}}}",
-        json_string(file),
-        diagnostic.rule,
-        json_string(&diagnostic.message)
-    )
-}
-
-fn json_string(text: &str) -> String {
-    let mut out = String::from("\"");
-    for c in text.chars() {
-        match c {
-            '"' | '\\' => out.extend(['\\', c]),
-            c if c < ' ' => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
+    let number = |n: u32| Json::Number(n.into());
+    let problem = map([
+        ("file", file.into()),
+        ("line", number(line)),
+        ("column", number(column)),
+        ("endLine", number(end_line)),
+        ("endColumn", number(end_column)),
+        ("severity", severity.into()),
+        ("rule", diagnostic.rule.into()),
+        ("message", diagnostic.message.as_str().into()),
+    ]);
+    problem.to_string()
 }
 
 // ------------------------------------------------------------------ running

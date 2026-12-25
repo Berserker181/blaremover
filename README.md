@@ -2,14 +2,24 @@
 
 A free Roblox Studio plugin that checks your whole game for chat rule problems, hackable code, hidden code and serious bugs, and explains them in plain English.
 
-It can fix some problems for you. It always shows you the change first, and you can undo it. It never changes anything without asking you, and it doesn't use the internet or AI.
+It can fix some problems for you. It always shows you the change first, and you can undo it. It never changes anything without asking you, and it doesn't use AI. Your code stays on your computer.
+
+It has two parts: a small plugin with the button and the list of problems, and **sharp-luau**, a fast program written in Rust that does the checking.
 
 ## Install
+
+First the program:
+
+1. Install [Rust](https://rustup.rs). There is no ready-made download of the program yet.
+2. Download this repository, open its `sharp-luau` folder in a terminal, and run `cargo build --release`.
+3. Start `target/release/sharp-luau` (`sharp-luau.exe` on Windows), for example with a double click. Keep its window open while you use the plugin.
+
+Then the plugin:
 
 1. Download [`ChatRuleChecker.rbxmx`](dist/ChatRuleChecker.rbxmx) (open the link, then click the download button).
 2. In Roblox Studio, open the **Plugins** tab and click **Plugins Folder**.
 3. Put the file in that folder and restart Studio.
-4. Open your game, click **Check chat rules** in the Plugins tab, then **Check my game**.
+4. Open your game, click **Check chat rules** in the Plugins tab, then **Check my game**. The first time, Studio asks if the plugin may connect to `127.0.0.1`. That is your own computer: it's how the plugin reaches the program.
 
 ## What the labels mean
 
@@ -36,6 +46,7 @@ Playtest after every fix.
 - **Chat rules:** player text shown without a filter, missing or short one-minute limits, the old chat system, admin tools that can send messages, and every box where players can type
 - **Hackable code:** coins, damage or prices decided by the player, fake items, free items, hitting or kicking anyone, deleting anything, and paid items given out in the wrong place
 - **Hidden code:** scripts that load other code (even when it's disguised), scripts that copy themselves, code pushed out of sight, scrambled code, and scripts with blank or known virus names
+- **Broken scripts:** code that Roblox can't read, so nothing in it runs, and lines that always stop with an error, such as a misspelled name
 - **Bugs:** progress lost when saving or loading fails or a server closes, loops that freeze the game or pile up, stats changed on the wrong side, and an old text filter that now returns nothing
 - **Broken connections:** functions that don't exist in the module they're called from, `.` and `:` mixed up, modules that wait for each other forever, remotes that nobody listens to, and the player sent twice
 - **2027 changes:** chat code and avatar code that Roblox says will stop working
@@ -52,7 +63,7 @@ ShopRemote:12 > ShopService:40 > Wallet:18
 
 It understands many ways of building a game: modules and classes, classes that extend other classes, signals, action tables, Knit, commands, stores with reducers and middleware, tags, components, attributes, value objects, queues and shared tables. When several problems come from the same function, it tells you where they meet, so one fix can solve them all.
 
-It checks a game with 2,000 scripts and 277,000 lines in about 15 seconds.
+It checks a game with 2,000 scripts and 277,000 lines in about 2 seconds. Reading the scripts out of Studio comes on top of that.
 
 ## What it can't do
 
@@ -68,16 +79,16 @@ This is a community project. It isn't made or approved by Roblox.
 
 ## For developers
 
-You need [Node.js](https://nodejs.org) and [Luau](https://github.com/luau-lang/luau/releases).
+You need [Node.js](https://nodejs.org) and [Rust](https://rustup.rs).
 
 ```sh
-node build.mjs                      # builds dist/ChatRuleChecker.rbxmx
-node tests/run-all.mjs path/to/luau # builds, then runs every test
+node build.mjs         # builds dist/ChatRuleChecker.rbxmx
+node tests/run-all.mjs # builds, then runs every test
 ```
 
-The checks are in `src/Checker.luau`, and their wording is in `src/Rules.luau`. When you report a false alarm, please include the few lines of code that caused it.
+The checks are in `sharp-luau/src/game`, and their wording is in `rules.rs` there. When you report a false alarm, please include the few lines of code that caused it.
 
-[`sharp-luau`](sharp-luau) is a separate program written in Rust: it finds mistakes in Luau files and runs them outside Studio. The plugin doesn't need it.
+[`sharp-luau`](sharp-luau) also works without the plugin: it finds mistakes in Luau files, and runs them outside Studio.
 
 ## License
 

@@ -30,7 +30,7 @@ if marker then
 			local before = os.clock()
 			scan()
 			showResults()
-			check("scan", true, status.Text)
+			check("scan", current.scripts > 0, status.Text)
 			print(`CRC INFO took {math.round((os.clock() - before) * 1000)}ms`)
 		end)
 		task.wait(1)
@@ -71,16 +71,18 @@ if marker then
 		end)
 		step("fixes and undoes", function()
 			for _, finding in current.findings do
-				if finding.edits then
-					local source = readSource(finding.target) :: string
-					local fixed = Fixer.apply(source, finding, current.context)
-					check("makes a fix", fixed ~= nil, finding.rule)
-					check("writes the fix", replaceSource(finding.target, source, fixed :: string))
-					check("the script really changed", readSource(finding.target) == fixed)
-					refresh(finding.target, fixed :: string, "Fixed.")
-					check("refreshes the list", string.find(status.Text, "^Fixed.") ~= nil, status.Text)
-					check("puts it back", replaceSource(finding.target, fixed :: string, source) and readSource(finding.target) == source)
-					refresh(finding.target, source, "Undone.")
+				if finding.fix then
+					local target, rule = finding.target, finding.rule
+					local source = readSource(target) :: string
+					local count = #current.findings
+					local fixed = Program.fix(current.check, finding.id)
+					check("makes a fix", fixed ~= nil, rule)
+					check("writes the fix", change(target, source, fixed :: string))
+					check("the script really changed", readSource(target) == fixed)
+					check("the problem is gone", #current.findings == count - 1, `{count} before, {#current.findings} after`)
+					check("puts it back", change(target, fixed :: string, source) and readSource(target) == source)
+					check("the problem is back", #current.findings == count)
+					showResults()
 					return
 				end
 			end
@@ -91,6 +93,16 @@ if marker then
 			local kept = plugin:GetSetting("ChatRuleChecker_SelfTest")
 			plugin:SetSetting("ChatRuleChecker_SelfTest", nil)
 			check("remembers what is ignored", type(kept) == "table" and kept["a|b"] == true)
+		end)
+		step("sends as much as Studio allows", function()
+			local text = string.rep("-- a comment that fills the script\n", 25_000)
+			local scripts = {}
+			for id = 1, 12 do
+				scripts[id] = { id = id, name = "Big" .. id, path = "Big" .. id, source = text }
+			end
+			local before = os.clock()
+			local refused = Program.send(Program.start(), scripts)
+			check("sends as much as Studio allows", #refused == 0, `{#text * #scripts // 1024} KB in {math.round((os.clock() - before) * 1000)}ms`)
 		end)
 		step("report", function()
 			check("report", #Report.toText(current.findings, current.scripts, current.unread) > 200)

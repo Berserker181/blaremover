@@ -100,24 +100,33 @@ These replace anything above that says otherwise.
 - **Stores with reducers:** a dispatched action goes through the middleware and then to every `function(state, action)`. Filtering is tracked for each field, so cleaning `action.text` doesn't make `action.name` safe.
 - **Blind tests.** Complete games were written by someone who couldn't see the checker, and scored before any code was changed. First try on set 1 (155 scripts): 17 of 34 found, 18 false alarms. First try on set 2 (118 scripts): 10 of 28 found, 3 false alarms. After learning from both: 32 of 34 and 28 of 28, with no false alarms left. The first-try numbers are the honest ones for a new game.
 
+## Version 4 changes (2026-12-25)
+
+- **The checking moved to a Rust program.** The owner wanted the whole tool in Rust, because it is quicker. Studio only runs Luau, and a plugin can't start programs, so there are two parts: a thin plugin, and `sharp-luau` running next to Studio. The owner chose this over a plugin on its own, knowing that it is an extra install.
+- **They talk over HTTP on this computer.** `sharp-luau/src/server.rs` describes the requests. The program only listens on 127.0.0.1, and refuses everything that a web page could send.
+- **Nothing is learned again in pieces.** After a fix the plugin sends the one changed script and the whole game is checked again.
+- **The checks are the same.** The Rust version was compared with the Luau version on the tests and on about 4,000 open source scripts: the same findings, words, paths and fixes.
+- **Broken scripts are new.** The error finder reads every script too, and its errors (not its warnings) are shown.
+- **The goal is wider than chat.** The owner wants a tool that points out anything wrong with a game while it's being made. Next: free models as they are added, players spawning in the wrong place during a playtest, and watching all the time instead of after a button.
+
 ## Files
 
-- `src/Tokenizer.luau`: splits code into tokens
-- `src/Analysis.luau`: works out what each function does, and follows player input
-- `src/Follow.luau`: connects those facts between scripts, and follows a value to where it does harm
-- `src/Checker.luau`: chat and hacking checks, and the 2027 changes
-- `src/Links.luau`: broken connections between scripts
-- `src/Hidden.luau`: hidden code checks
-- `src/Bugs.luau`: saving, loop and client/server checks
-- `src/Rules.luau`: all the words people see
-- `src/Fixer.luau`: applies a fix to a copy of the text and checks the result
-- `src/Report.luau`: grouping, summary and the copied report
-- `src/Plugin.luau`: the Studio window, and the only file that uses Roblox features
-- `tests/run.luau`: one test per behaviour. Write a failing test here before changing a check.
-- `tests/tricky.luau`: realistic code meant to fool the checker, including clean code it must not flag
-- `tests/complex.luau`: small games of several connected scripts, each with a clean twin where possible, then the same scripts damaged at random to make sure nothing stops the checker
-- `tests/big-game.luau`: speed, and problems buried in 2,000 scripts
-- `tests/fake-studio.luau` and `tests/plugin-check.luau`: run the finished plugin in a stand-in for Studio
+- `src/Plugin.luau`: the Studio window, and what reads and changes the game
+- `src/Program.luau`: talks to the checker program
+- `src/Report.luau`: grouping, summary, the copied report and the question for an AI
+- `sharp-luau/src/server.rs`: answers the plugin
+- `sharp-luau/src/game/`: the checks
+  - `token.rs`, `parse.rs`: read one script, also when it's damaged
+  - `trace.rs`: follows player input inside a script
+  - `learn.rs`, `facts.rs`: what each function does, as the other scripts need to know it
+  - `follow.rs`, `known.rs`: connect those facts between scripts, and follow a value to where it does harm
+  - `checker.rs`, `checks.rs`: chat and hacking checks, and the 2027 changes
+  - `links.rs`, `hidden.rs`, `bugs.rs`: broken connections, hidden code, and saving, loops and client/server mistakes
+  - `rules.rs`: all the words people see
+- `sharp-luau/tests/game/single.luau`: one test per behaviour. Write a failing test here before changing a check.
+- `sharp-luau/tests/game/tricky.luau`: realistic code meant to fool the checker, including clean code it must not flag
+- `sharp-luau/tests/game/complex.luau`: small games of several connected scripts, each with a clean twin where possible, then the same scripts damaged at random to make sure nothing stops the checker
+- `sharp-luau/tests/big_game.rs`: speed, and problems buried in 2,000 scripts
+- `sharp-luau/tests/server.rs`: the connection, and who may use it
+- `tests/fake-studio.luau` and `tests/plugin-check.luau`: run the finished plugin in a stand-in for Studio, with the real checker (`sharp-luau/tests/plugin.rs`)
 - `tests/studio-check.luau` and `tests/studio-test.mjs`: build a test place and a small helper plugin, to try the finished plugin in the real Studio
-
-An earlier build passed the test in the real Studio. The current build has only been run in the stand-in so far.

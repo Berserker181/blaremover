@@ -151,3 +151,11 @@ fn damaged_scripts_do_no_harm() {
         }
     });
 }
+
+/// The parser gives up on the innermost piece, and has to get past it.
+#[test]
+fn deep_nesting_ends() {
+    for piece in ["do ", "while a do ", "repeat ", "if a then ", "f(function() ", "x = function() ", "(", "{", "not "] {
+        assert!(!sharp_luau::lint::check(piece.repeat(5000).as_bytes()).is_empty(), "{piece}");
+    }
+}

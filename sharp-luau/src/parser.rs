@@ -250,7 +250,8 @@ impl Parser {
 
     /// Skips to a place where a new statement can plausibly start.
     fn synchronize(&mut self, failed_at: usize) {
-        if self.index == failed_at && !self.starts_statement() {
+        // Even a keyword that starts a statement has to go, if it was refused for being too deep.
+        if self.index == failed_at {
             self.advance();
         }
         while self.peek() != &Tok::Eof

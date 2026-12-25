@@ -1,0 +1,1535 @@
+//! Reads one script: its functions, its names, and simple facts about them.
+
+use std::cell::RefCell;
+use std::sync::Arc;
+
+use super::facts::{self, At, Call, File, Key, Listener, Need, Record};
+use super::token::{tokenize, Kind, Token};
+use super::util::{self, has_any, is_money, is_player_name, starts_can, starts_has, Map, Set, Words};
+
+/// The first and last token of a value.
+#[derive(Clone, Copy, Debug)]
+pub struct Range {
+    pub first: At,
+    pub last: At,
+}
+
+pub struct Func<'a> {
+    pub name: Option<&'a str>,
+    pub owner: Option<&'a str>,
+    pub method: bool,
+    pub params: Vec<&'a str>,
+    /// The first word of each parameter's type, or "".
+    pub types: Vec<&'a str>,
+    /// The word "function", the first token after the parameters, and "end".
+    pub start: At,
+    pub first: At,
+    pub last: At,
+    pub line: u32,
+}
+
+impl<'a> Func<'a> {
+    /// The name of a parameter, counted from 1, or "".
+    pub fn param(&self, number: At) -> &'a str {
+        usize::try_from(number - 1).ok().and_then(|at| self.params.get(at)).copied().unwrap_or("")
+    }
+    pub fn has_param(&self, name: &str) -> Option<At> {
+        self.params.iter().position(|param| *param == name).map(|at| at as At + 1)
+    }
+    pub fn holds(&self, index: At) -> bool {
+        index >= self.first && index <= self.last
+    }
+}
+
+/// A function that is given to another one, such as retry(3, load).
+pub struct Handed {
+    /// The function that gets it.
+    pub index: At,
+    pub range: Range,
+    /// How many arguments there are.
+    pub count: usize,
+    /// The function that is given, unless it is in another script.
+    pub func: Option<usize>,
+}
+
+pub struct Parsed<'a> {
+    pub source: &'a str,
+    pub module: Option<&'a str>,
+    /// Its code was left out, because nobody writes code like that and it would take for ever.
+    pub too_deep: bool,
+    tokens: Vec<Token<'a>>,
+    words: Vec<Words>,
+    ends: Vec<u32>,
+    opens: Vec<u32>,
+    in_table: Vec<bool>,
+    in_function: Vec<bool>,
+    owner_at: Map<At, &'a str>,
+    pub mentions: Set<&'a str>,
+    /// The functions in order. The last one stands for the code outside every function.
+    pub functions: Vec<Func<'a>>,
+    function_at: Vec<u32>,
+    function_named: Map<&'a str, usize>,
+    /// Which function each "return" belongs to.
+    pub returns_from: Map<At, usize>,
+    pub return_at: Option<At>,
+    /// What "local x = a.b.C" is really called.
+    pub paths: Map<&'a str, &'a str>,
+    /// Which module each "local X = require(...)" name stands for, and which one made each object.
+    pub aliases: Map<&'a str, &'a str>,
+    made_by: Map<&'a str, &'a str>,
+    loop_names: Set<&'a str>,
+    /// "for name, handler in handlers do": both names stand for everything in that table.
+    pub loop_table: Map<&'a str, &'a str>,
+    pub top_locals: Set<&'a str>,
+    /// Names of tables that values are put into.
+    pub fills: Set<&'a str>,
+    pub assigned: Map<&'a str, Range>,
+    /// "local move = Moves[name]" and "routes = { Buy = Shop.buy }": which table a function comes out of.
+    pub picked_from: Map<&'a str, &'a str>,
+    pub refs: Map<&'a str, Vec<At>>,
+    /// The modules that are loaded right away, and where.
+    pub loads: Vec<(&'a str, u32)>,
+    pub loads_in_loop: bool,
+    /// Short names for a player's stats: "local c = player.leaderstats.Coins".
+    money_names: Set<&'a str>,
+    calls: RefCell<Vec<Option<Arc<Call<'a>>>>>,
+}
+
+fn keeps_text(name: &str) -> bool {
+    matches!(
+        name,
+        "tostring"
+            | "format"
+            | "select"
+            | "unpack"
+            | "pack"
+            | "sub"
+            | "gsub"
+            | "upper"
+            | "lower"
+            | "concat"
+            | "pcall"
+            | "split"
+            | "match"
+            | "remove"
+            | "clone"
+            | "pairs"
+            | "ipairs"
+            | "setmetatable"
+    )
+}
+pub fn is_clock(name: &str) -> bool {
+    matches!(name, "clock" | "tick" | "time" | "GetServerTimeNow")
+}
+pub fn is_connect(name: &str) -> bool {
+    matches!(name, "Connect" | "Once" | "connect" | "ConnectParallel")
+}
+pub fn is_store_call(name: &str) -> bool {
+    matches!(name, "GetAsync" | "SetAsync" | "UpdateAsync" | "IncrementAsync" | "RemoveAsync" | "GetSortedAsync")
+}
+pub fn is_frame_event(name: &str) -> bool {
+    matches!(
+        name,
+        "Heartbeat" | "Stepped" | "RenderStepped" | "PreSimulation" | "PostSimulation" | "PreRender" | "PreAnimation"
+    )
+}
+/// Words and symbols that must be followed by a value.
+fn before_value(code: &str) -> bool {
+    matches!(
+        code,
+        "=" | "("
+            | ","
+            | "{"
+            | "["
+            | "+"
+            | "-"
+            | "*"
+            | "/"
+            | "//"
+            | "%"
+            | "^"
+            | ".."
+            | "=="
+            | "~="
+            | "<"
+            | ">"
+            | "<="
+            | ">="
+            | "+="
+            | "-="
+            | "*="
+            | "/="
+            | "//="
+            | "%="
+            | "^="
+            | "..="
+            | "return"
+            | "and"
+            | "or"
+            | "not"
+            | "#"
+    )
+}
+pub fn not_operand(name: &str) -> bool {
+    matches!(
+        name,
+        "then" | "else" | "elseif" | "and" | "or" | "not" | "if" | "return" | "in" | "do" | "local" | "function"
+    )
+}
+fn is_opener(code: &str) -> bool {
+    matches!(code, "(" | "[" | "{")
+}
+fn is_closer(code: &str) -> bool {
+    matches!(code, ")" | "]" | "}")
+}
+
+/// Leaves out the types in "local a: Type = value :: Type" and "for a: Type in", which say nothing about
+/// what the code does. The types of a function's parameters stay, because they tell what a player can send.
+fn without_types(all: Vec<Token<'_>>) -> Vec<Token<'_>> {
+    let symbol = |index: usize| -> &str {
+        match all.get(index) {
+            Some(token) if token.kind != Kind::Text => token.value,
+            _ => "",
+        }
+    };
+    // First token after the type that starts at `index`.
+    let type_end = |mut index: usize| -> usize {
+        while index < all.len() {
+            let value = symbol(index);
+            if value == "|" || value == "&" {
+                index += 1;
+                continue;
+            }
+            let mut opener = if value == "typeof" { index + 1 } else { index };
+            if is_opener(symbol(opener)) {
+                let mut depth = 0;
+                loop {
+                    let inner = symbol(opener);
+                    depth += i32::from(is_opener(inner)) - i32::from(is_closer(inner));
+                    opener += 1;
+                    if depth == 0 || opener >= all.len() {
+                        break;
+                    }
+                }
+                index = opener;
+            } else if all[index].kind == Kind::Symbol && value != "..." {
+                return index;
+            } else {
+                index += 1;
+                while symbol(index) == "." {
+                    index += 2;
+                }
+            }
+            if symbol(index) == "<" {
+                let mut depth = 0;
+                loop {
+                    depth += i32::from(symbol(index) == "<") - i32::from(symbol(index) == ">");
+                    index += 1;
+                    if depth == 0 || index >= all.len() {
+                        break;
+                    }
+                }
+            }
+            while symbol(index) == "?" {
+                index += 1;
+            }
+            match symbol(index) {
+                "->" => index += 1,
+                "|" | "&" => {}
+                _ => return index,
+            }
+        }
+        index
+    };
+    let mut kept = Vec::with_capacity(all.len());
+    let (mut index, mut declares) = (0, false);
+    while index < all.len() {
+        let (token, value) = (all[index], symbol(index));
+        if value == "::" || declares && value == ":" {
+            index = type_end(index + 1);
+            continue;
+        }
+        let before = if index > 0 { symbol(index - 1) } else { "" };
+        if token.kind == Kind::Name && (value == "local" || value == "for") {
+            declares = symbol(index + 1) != "function";
+        } else if declares
+            && value != ","
+            && (token.kind != Kind::Name || value == "in" || !matches!(before, "local" | "for" | ","))
+        {
+            declares = false;
+        }
+        kept.push(token);
+        index += 1;
+    }
+    kept
+}
+
+/// The part of a path after its last "/".
+fn after_slash(path: &str) -> Option<&str> {
+    path.rsplit('/').next().filter(|name| !name.is_empty())
+}
+
+struct Blocks<'a> {
+    ends: Vec<u32>,
+    opens: Vec<u32>,
+    in_table: Vec<bool>,
+    owner_at: Map<At, &'a str>,
+    /// The most blocks and brackets that are open at the same time.
+    depth: usize,
+}
+
+/// Code by people stays far below this. A hack could go above it to keep the checker busy.
+const DEEPEST: usize = 100;
+
+/// Matches every block and bracket with its end, in one pass.
+fn match_blocks<'a>(tokens: &[Token<'a>]) -> Blocks<'a> {
+    struct Frame<'a> {
+        index: usize,
+        kind: &'a str,
+        values: u32,
+        owner: Option<&'a str>,
+    }
+    let size = tokens.len() + 1;
+    let mut blocks = Blocks {
+        ends: vec![0; size],
+        opens: vec![0; size],
+        in_table: vec![false; size],
+        owner_at: Map::default(),
+        depth: 0,
+    };
+    let code = |index: usize| match index.checked_sub(1).and_then(|at| tokens.get(at)) {
+        Some(token) if token.kind != Kind::Text => token.value,
+        _ => "",
+    };
+    let is_name = |index: usize| index > 0 && tokens.get(index - 1).is_some_and(|token| token.kind == Kind::Name);
+    let mut stack = vec![Frame { index: 0, kind: "file", values: 0, owner: None }];
+    let mut value_if = Set::default();
+    for index in 1..size {
+        let value = code(index);
+        blocks.depth = blocks.depth.max(stack.len());
+        let last = stack.len() - 1;
+        let frame = &mut stack[last];
+        blocks.in_table[index] = frame.kind == "{";
+        if let ("{", Some(owner)) = (frame.kind, frame.owner) {
+            blocks.owner_at.insert(index as At, owner);
+        }
+        let previous = code(index - 1);
+        let mut close = None;
+        match value {
+            "(" | "[" | "{" => {
+                let is_owned = value == "{" && previous == "=" && is_name(index.saturating_sub(2));
+                let owner = is_owned.then(|| code(index - 2));
+                stack.push(Frame { index, kind: value, values: 0, owner });
+            }
+            ")" => close = Some("("),
+            "]" => close = Some("["),
+            "}" => close = Some("{"),
+            _ if is_name(index) && previous != "." && previous != ":" => match value {
+                "function" | "do" | "repeat" => stack.push(Frame { index, kind: "block", values: 0, owner: None }),
+                "if" => {
+                    // "x = if a then b else c" is a value and has no "end".
+                    if before_value(previous) || value_if.contains(&index) || previous == "then" && frame.values > 0 {
+                        frame.values += 1;
+                    } else {
+                        stack.push(Frame { index, kind: "block", values: 0, owner: None });
+                    }
+                }
+                "else" if frame.values > 0 => {
+                    frame.values -= 1;
+                    value_if.insert(index + 1);
+                }
+                "end" | "until" => close = Some("block"),
+                _ => {}
+            },
+            _ => {}
+        }
+        if let Some(kind) = close {
+            // Ignore an end that matches nothing, so broken code can't derail the rest.
+            if let Some(depth) = stack.iter().rposition(|frame| frame.kind == kind) {
+                blocks.ends[stack[depth].index] = index as u32;
+                blocks.opens[index] = stack[depth].index as u32;
+                stack.truncate(depth);
+            }
+        }
+    }
+    blocks
+}
+
+impl<'a> Parsed<'a> {
+    pub fn size(&self) -> At {
+        self.tokens.len() as At
+    }
+    pub fn token(&self, index: At) -> Option<&Token<'a>> {
+        usize::try_from(index - 1).ok().and_then(|at| self.tokens.get(at))
+    }
+    /// The name or symbol at `index`. Strings are never treated as code, so they give "".
+    #[inline]
+    pub fn code(&self, index: At) -> &'a str {
+        match self.token(index) {
+            Some(token) if token.kind != Kind::Text => token.value,
+            _ => "",
+        }
+    }
+    /// The text of any token.
+    pub fn value(&self, index: At) -> &'a str {
+        self.token(index).map_or("", |token| token.value)
+    }
+    #[inline]
+    pub fn is_name(&self, index: At) -> bool {
+        self.kind(index) == Some(Kind::Name)
+    }
+    #[inline]
+    pub fn kind(&self, index: At) -> Option<Kind> {
+        self.token(index).map(|token| token.kind)
+    }
+    /// The token as text, if it is a string.
+    pub fn text(&self, index: At) -> Option<&'a str> {
+        self.token(index).filter(|token| token.kind == Kind::Text).map(|token| token.value)
+    }
+    pub fn line(&self, index: At) -> u32 {
+        self.token(index).map_or(0, |token| token.line)
+    }
+    /// Does the name at `index` have a word of this list?
+    #[inline]
+    pub fn has(&self, index: At, list: Words) -> bool {
+        usize::try_from(index - 1).ok().and_then(|at| self.words.get(at)).is_some_and(|words| words & list != 0)
+    }
+    /// Does what is at `index` belong to a path, as in a.name or a:name?
+    pub fn is_part(&self, index: At) -> bool {
+        matches!(self.code(index - 1), "." | ":")
+    }
+    /// The end of the block or bracket that starts at `index`.
+    pub fn end_of(&self, index: At) -> At {
+        match usize::try_from(index).ok().and_then(|at| self.ends.get(at)) {
+            Some(end) if *end > 0 => *end as At,
+            _ => self.size(),
+        }
+    }
+    /// The start of the block or bracket that ends at `index`.
+    pub fn open_of(&self, index: At) -> Option<At> {
+        usize::try_from(index).ok().and_then(|at| self.opens.get(at)).filter(|open| **open > 0).map(|open| *open as At)
+    }
+    pub fn in_table(&self, index: At) -> bool {
+        usize::try_from(index).is_ok_and(|at| self.in_table.get(at) == Some(&true))
+    }
+    pub fn in_function(&self, index: At) -> bool {
+        usize::try_from(index).is_ok_and(|at| self.in_function.get(at) == Some(&true))
+    }
+    /// The function whose word "function" is at `index`.
+    #[inline]
+    pub fn function_at(&self, index: At) -> Option<usize> {
+        let at = usize::try_from(index).ok()?;
+        self.function_at.get(at).filter(|func| **func > 0).map(|func| *func as usize - 1)
+    }
+    pub fn function_named(&self, name: &str) -> Option<usize> {
+        self.function_named.get(name).copied()
+    }
+    /// The function written at `index`, or the one that the name there stands for.
+    pub fn function_here(&self, index: At) -> Option<usize> {
+        self.function_at(index).or_else(|| self.function_named(self.code(index)))
+    }
+    pub fn main(&self) -> usize {
+        self.functions.len() - 1
+    }
+    /// The functions, without the code outside them.
+    pub fn real_functions(&self) -> &[Func<'a>] {
+        &self.functions[..self.main()]
+    }
+    /// The name of a parameter in a range that is one token.
+    pub fn single(&self, range: Range) -> &'a str {
+        if range.first == range.last {
+            self.code(range.first)
+        } else {
+            ""
+        }
+    }
+
+    pub fn new(source: &'a str, module: Option<&'a str>, script: usize) -> (Self, File<'a>) {
+        let tokens = without_types(tokenize(source));
+        let mut known: Map<&str, Words> = Map::default();
+        let mut words = Vec::with_capacity(tokens.len());
+        for token in &tokens {
+            let is_name = token.kind == Kind::Name;
+            words.push(if is_name {
+                *known.entry(token.value).or_insert_with(|| util::words_of(token.value))
+            } else {
+                0
+            });
+        }
+        let blocks = match_blocks(&tokens);
+        if blocks.depth > DEEPEST {
+            let (nothing, file) = Self::new("", module, script);
+            return (Self { too_deep: true, ..nothing }, file);
+        }
+        let size = tokens.len() + 1;
+        let mut parsed = Self {
+            source,
+            module,
+            too_deep: false,
+            tokens,
+            words,
+            ends: blocks.ends,
+            opens: blocks.opens,
+            in_table: blocks.in_table,
+            in_function: vec![false; size],
+            owner_at: blocks.owner_at,
+            mentions: known.into_keys().collect(),
+            functions: Vec::new(),
+            function_at: vec![0; size],
+            function_named: Map::default(),
+            returns_from: Map::default(),
+            return_at: None,
+            paths: Map::default(),
+            aliases: Map::default(),
+            made_by: Map::default(),
+            loop_names: Set::default(),
+            loop_table: Map::default(),
+            top_locals: Set::default(),
+            fills: Set::default(),
+            assigned: Map::default(),
+            picked_from: Map::default(),
+            refs: Map::default(),
+            loads: Vec::new(),
+            loads_in_loop: false,
+            money_names: Set::default(),
+            calls: RefCell::new(vec![None; size]),
+        };
+        let mut file = File { module, script, ..File::default() };
+        parsed.find_functions();
+        parsed.find_names(&mut file);
+        parsed.find_bases(&mut file);
+        for func in &parsed.functions {
+            file.records.push(Record {
+                name: func.name,
+                owner: func.owner,
+                params: func.params.clone(),
+                line: func.line,
+                method: func.method,
+                rest: func.has_param("..."),
+                ..Record::default()
+            });
+        }
+        file.siblings.clone_from(&parsed.function_named);
+        parsed.find_listeners(&mut file);
+        parsed.find_whole(&mut file);
+        parsed.find_facts(&mut file);
+        parsed.find_money();
+        (parsed, file)
+    }
+
+    fn find_functions(&mut self) {
+        let size = self.size();
+        for index in 1..=size {
+            if self.code(index) != "function" || self.code(index - 1) == "." {
+                continue;
+            }
+            let mut func = Func {
+                name: None,
+                owner: None,
+                method: false,
+                params: Vec::new(),
+                types: Vec::new(),
+                start: index,
+                first: index + 1,
+                last: self.end_of(index),
+                line: self.line(index),
+            };
+            let mut cursor = index + 1;
+            while self.is_name(cursor) || matches!(self.code(cursor), "." | ":") {
+                if self.is_name(cursor) {
+                    func.owner = func.name;
+                    func.name = Some(self.code(cursor));
+                } else if self.code(cursor) == ":" {
+                    func.method = true;
+                }
+                cursor += 1;
+            }
+            if func.name.is_none() && self.code(index - 1) == "=" {
+                if self.is_name(index - 2) {
+                    func.name = Some(self.code(index - 2));
+                    func.owner = if self.code(index - 3) == "." {
+                        Some(self.code(index - 4)).filter(|owner| !owner.is_empty())
+                    } else {
+                        self.owner_at.get(&index).copied()
+                    };
+                } else if self.code(index - 2) == "]" {
+                    // actions["rename"] = function() ... end
+                    let open = self.open_of(index - 2).unwrap_or(index);
+                    func.owner = if self.is_name(open - 1) && self.code(open) == "[" {
+                        Some(self.code(open - 1))
+                    } else {
+                        self.owner_at.get(&index).copied()
+                    };
+                    func.name = self.text(open + 1);
+                }
+            }
+            if self.code(cursor) == "<" {
+                while cursor < size && self.code(cursor) != "(" {
+                    cursor += 1;
+                }
+            }
+            if self.code(cursor) == "(" {
+                let close = self.end_of(cursor);
+                cursor += 1;
+                let (mut depth, mut expect_name) = (0, true);
+                while cursor < close {
+                    let value = self.code(cursor);
+                    if depth == 0 && value == "," {
+                        expect_name = true;
+                    } else if expect_name && (self.is_name(cursor) || value == "...") {
+                        func.params.push(value);
+                        func.types.push(if self.code(cursor + 1) == ":" { self.code(cursor + 2) } else { "" });
+                        expect_name = false;
+                    } else if matches!(value, "(" | "{" | "<") {
+                        depth += 1;
+                    } else if matches!(value, ")" | "}" | ">") {
+                        depth -= 1;
+                    }
+                    cursor += 1;
+                }
+                func.first = close + 1;
+            }
+            let number = self.functions.len();
+            self.function_at[index as usize] = number as u32 + 1;
+            if let Some(name) = func.name {
+                self.function_named.insert(name, number);
+            }
+            self.functions.push(func);
+        }
+        let mut covered = 0;
+        for func in &self.functions {
+            if func.start > covered {
+                covered = func.last;
+                self.in_function[func.start as usize..=func.last as usize].fill(true);
+            }
+        }
+        let (mut open, mut position): (Vec<usize>, usize) = (Vec::new(), 0);
+        for index in 1..=if self.functions.is_empty() { 0 } else { size } {
+            while open.last().is_some_and(|func| self.functions[*func].last < index) {
+                open.pop();
+            }
+            if self.functions.get(position).is_some_and(|func| func.start == index) {
+                open.push(position);
+                position += 1;
+            } else if let (Some(func), "return") = (open.last(), self.code(index)) {
+                self.returns_from.insert(index, *func);
+            }
+        }
+        // Code outside every function, treated as one more function without parameters.
+        self.functions.push(Func {
+            name: None,
+            owner: None,
+            method: false,
+            params: Vec::new(),
+            types: Vec::new(),
+            start: 0,
+            first: 1,
+            last: size,
+            line: 1,
+        });
+    }
+
+    /// Last token of the value that starts at `index`.
+    pub fn value_end(&self, index: At, limit: At) -> At {
+        let (mut cursor, mut ifs) = (index, 0);
+        while cursor <= limit {
+            let mut value = self.code(cursor);
+            if value == "if" {
+                ifs += 1; // local rank = if points > 100 then "Gold" else "Silver"
+            } else if value == "else" {
+                ifs -= 1;
+            }
+            if self.function_at(cursor).is_some() || is_opener(value) {
+                cursor = self.end_of(cursor).min(limit);
+                value = self.code(cursor);
+            } else if is_closer(value) || matches!(value, ";" | "," | "end" | "until") {
+                return cursor - 1;
+            }
+            let (Some(token), Some(next)) = (self.token(cursor), self.token(cursor + 1)) else { return cursor };
+            if cursor >= limit {
+                return cursor;
+            }
+            let is_operand = matches!(token.kind, Kind::Text | Kind::Number)
+                || is_closer(value)
+                || value == "end"
+                || token.kind == Kind::Name && !not_operand(value);
+            // A value directly followed by a name is over: the name starts the next statement.
+            if is_operand && next.kind == Kind::Name && !next.joined {
+                let is_else = matches!(next.value, "else" | "elseif");
+                if !(is_else || matches!(next.value, "then" | "and" | "or")) || ifs <= 0 && is_else {
+                    return cursor;
+                }
+            }
+            cursor += 1;
+        }
+        limit
+    }
+
+    /// Splits "a, b(c, d)" into the ranges of its separate values.
+    pub fn values(&self, mut first: At, limit: At) -> Vec<Range> {
+        let mut list = Vec::new();
+        while first <= limit {
+            let last = self.value_end(first, limit);
+            if last < first {
+                break;
+            }
+            list.push(Range { first, last });
+            if self.code(last + 1) != "," {
+                break;
+            }
+            first = last + 2;
+        }
+        list
+    }
+    /// The first of the values that start at `first`.
+    pub fn first_value(&self, first: At, limit: At) -> Option<Range> {
+        let last = if first <= limit { self.value_end(first, limit) } else { return None };
+        (last >= first).then_some(Range { first, last })
+    }
+    /// The arguments of the call whose "(" is at `open`.
+    pub fn arguments(&self, open: At) -> Vec<Range> {
+        self.values(open + 1, self.end_of(open) - 1)
+    }
+
+    /// What the value ending at `index` is called: "a.b.C", a:WaitForChild("C") and a["C"] are all "C".
+    pub fn name_ending(&self, index: At) -> Option<&'a str> {
+        if self.is_name(index) {
+            let name = self.code(index);
+            return Some(self.paths.get(name).copied().unwrap_or(name));
+        }
+        let open = self.open_of(index)?;
+        let inner = self.text(open + 1)?;
+        let mut is_child = self.code(index) == "]" && open + 2 == index;
+        if self.code(index) == ")" && (open + 2 == index || self.code(open + 2) == ",") && self.is_name(open - 1) {
+            let caller = self.code(open - 1);
+            let lower = caller.to_ascii_lowercase();
+            // Calls that hand over one named thing: folder:WaitForChild("Buy") and Remotes.Get("Buy").
+            is_child = matches!(caller, "WaitForChild" | "FindFirstChild")
+                || caller != "GetAttribute"
+                    && (lower.starts_with("get")
+                        || lower.starts_with("find")
+                        || lower.starts_with("wait")
+                        || lower.contains("remote")
+                        || lower.ends_with("event"));
+        }
+        is_child.then(|| after_slash(inner).unwrap_or(inner))
+    }
+
+    fn add_ref(&mut self, holder: &'a str, at: At) {
+        // Only "Module.function" that isn't called on the spot.
+        if holder.is_empty() || !self.is_name(at) || self.code(at + 1) != "." || !self.is_name(at + 2) {
+            return;
+        }
+        let ends = match self.token(at + 3) {
+            None => true,
+            Some(next) => matches!(self.code(at + 3), "," | "}" | ";") || next.line > self.line(at),
+        };
+        if ends {
+            self.refs.entry(holder).or_default().push(at + 2);
+        }
+    }
+
+    fn find_names(&mut self, file: &mut File<'a>) {
+        let size = self.size();
+        for index in 1..=size {
+            let value = self.code(index);
+            match value {
+                "for" => self.find_loop(index),
+                "local" if !self.in_function(index) && self.code(index + 1) != "function" => {
+                    let mut cursor = index + 1;
+                    while self.is_name(cursor) {
+                        self.top_locals.insert(self.code(cursor));
+                        if self.code(cursor + 1) != "," {
+                            break;
+                        }
+                        cursor += 2;
+                    }
+                }
+                "insert"
+                    if self.code(index + 1) == "(" && self.code(index - 2) == "table" && self.is_name(index + 2) =>
+                {
+                    let mut last = index + 2;
+                    while self.code(last + 1) == "." {
+                        last += 2;
+                    }
+                    self.fills.insert(self.code(last));
+                }
+                "=" if self.code(index - 1) == "]" => {
+                    let holder = self.code(self.open_of(index - 1).unwrap_or(index) - 1);
+                    self.fills.insert(holder);
+                    self.add_ref(holder, index + 1);
+                }
+                "=" if self.in_table(index) && self.owner_at.contains_key(&index) => {
+                    self.add_ref(self.owner_at[&index], index + 1);
+                }
+                "=" if self.is_name(index - 1) && !self.in_table(index) => self.find_assigned(index),
+                "require" if self.code(index + 1) == "(" && self.code(index - 1) != "." => {
+                    self.find_require(index, file);
+                }
+                "GetService" | "GetController" if self.code(index - 2) != "game" && self.code(index + 1) == "(" => {
+                    // Knit.GetService("PetService")
+                    if let Some(service) = self.text(index + 2) {
+                        let mut start = index;
+                        while self.is_part(start) {
+                            start -= 2;
+                        }
+                        if self.code(start - 1) == "=" && self.is_name(start - 2) {
+                            self.aliases.insert(self.code(start - 2), service);
+                            file.requires.insert(service);
+                        }
+                    }
+                }
+                "OnServerEvent" | "OnServerInvoke" => file.hears_players = true,
+                _ => {}
+            }
+        }
+        for (name, range) in &self.assigned {
+            // local pet = Pet.new(...)
+            if let Some(module) = self.aliases.get(self.code(range.first)) {
+                if matches!(self.code(range.first + 1), "." | ":") && self.code(range.first + 3) == "(" {
+                    self.made_by.insert(name, module);
+                }
+            }
+        }
+    }
+
+    fn find_loop(&mut self, index: At) {
+        let mut cursor = index + 1;
+        while self.is_name(cursor) && self.code(cursor) != "in" && cursor < index + 8 {
+            self.loop_names.insert(self.code(cursor));
+            cursor += if self.code(cursor + 1) == "," { 2 } else { 1 };
+        }
+        let is_pairs = matches!(self.code(cursor + 1), "pairs" | "ipairs") && self.code(cursor + 2) == "(";
+        let list = cursor + if is_pairs { 3 } else { 1 };
+        if self.code(cursor) == "in" && self.is_name(list) && matches!(self.code(list + 1), "do" | ")") {
+            for at in index + 1..cursor {
+                if self.is_name(at) {
+                    self.loop_table.insert(self.code(at), self.code(list));
+                    self.picked_from.insert(self.code(at), self.code(list));
+                }
+            }
+        }
+    }
+
+    fn find_assigned(&mut self, index: At) {
+        let Some(range) = self.first_value(index + 1, self.size()) else { return };
+        if self.function_at(range.first).is_some() {
+            return;
+        }
+        let name = self.code(index - 1);
+        self.assigned.insert(name, range);
+        let is_field = self.code(index - 2) == ".";
+        let last = self.code(range.last);
+        if range.last - range.first < 12 && !is_field && (matches!(last, ")" | "]") || self.code(range.last - 1) == ".")
+        {
+            match self.name_ending(range.last) {
+                Some(path) => self.paths.insert(name, path),
+                None => self.paths.remove(name),
+            };
+        }
+        let open = if last == "]" { self.open_of(range.last) } else { None };
+        let is_picked = open.is_some_and(|open| {
+            self.is_name(open - 1) && matches!(self.kind(open + 1), Some(Kind::Name | Kind::Symbol))
+        });
+        if let (Some(open), true, false) = (open, is_picked, is_field) {
+            self.picked_from.insert(name, self.code(open - 1));
+        } else if is_field {
+            let holder = self.code(index - 3);
+            self.add_ref(holder, index + 1);
+            let is_instance = self.assigned.get(holder).is_some_and(|made| self.code(made.first) == "Instance");
+            if let (true, true, Some(text)) =
+                (name == "Name" && range.first == range.last, is_instance, self.text(range.first))
+            {
+                self.paths.insert(holder, text);
+            }
+        }
+    }
+
+    fn find_require(&mut self, index: At, file: &mut File<'a>) {
+        let last = self.end_of(index + 1) - 1;
+        if last == index + 2 && self.loop_names.contains(self.code(last)) {
+            self.loads_in_loop = true;
+            return;
+        }
+        let name = match self.text(last) {
+            Some(path) => after_slash(path),
+            None => self.name_ending(last),
+        };
+        let Some(name) = name else { return };
+        file.requires.insert(name);
+        if !self.in_function(index) {
+            let line = self.line(index);
+            match self.loads.iter_mut().find(|(other, _)| *other == name) {
+                Some(load) => load.1 = line,
+                None => self.loads.push((name, line)),
+            }
+        }
+        if self.code(index - 1) == "=" && self.is_name(index - 2) {
+            self.aliases.insert(self.code(index - 2), name);
+        }
+    }
+
+    /// Which classes this one is built on: "Spell.extend(...)" or "{ __index = Spell }".
+    fn find_bases(&self, file: &mut File<'a>) {
+        for index in 1..=self.size() {
+            let Some(base) = self.aliases.get(self.code(index)) else { continue };
+            if self.is_part(index) {
+                continue;
+            }
+            let extends = if matches!(self.code(index + 1), "." | ":") {
+                let method = self.code(index + 2).to_ascii_lowercase();
+                self.code(index + 3) == "("
+                    && ["extend", "inherit", "subclass"].iter().any(|word| method.starts_with(word))
+            } else if self.code(index - 1) == "=" && self.code(index - 2) == "__index" {
+                true
+            } else {
+                self.code(index - 1) == ","
+                    && self.code(index + 1) == ")"
+                    && !self.in_function(index)
+                    && self.open_of(index + 1).is_some_and(|open| self.code(open - 1) == "setmetatable")
+            };
+            if extends {
+                util::add(&mut file.extends, base);
+            }
+        }
+    }
+
+    /// "string.sub(text)" and "text:sub()" give the same text back, but "Shop.remove(text)" may do anything.
+    pub fn keeps_text(&self, index: At) -> bool {
+        let (name, before) = (self.code(index), self.code(index - 1));
+        if !keeps_text(name) || self.function_named(name).is_some() {
+            return false;
+        } else if before == "." {
+            return matches!(self.code(index - 2), "string" | "table" | "utf8" | "math");
+        }
+        !matches!(name, "remove" | "clone") && (name != "match" || before == ":")
+    }
+
+    /// Does this name stand for another script, or for an object that one made?
+    pub fn stands_for_module(&self, name: &str) -> bool {
+        self.aliases.contains_key(name) || self.made_by.contains_key(name)
+    }
+
+    // Calls -------------------------------------------------------------------------------------
+
+    /// A call to one function out of a table: "Moves[name](...)" or "local move = Moves[name] move.run(...)".
+    fn any_of(&self, holder: &'a str, name: &'a str, line: u32) -> Option<Call<'a>> {
+        let module = self.aliases.get(holder).copied();
+        let refs = self.refs.get(holder);
+        if holder.is_empty() || module.is_none() && refs.is_none() {
+            return None;
+        }
+        let mut options = Vec::new();
+        for at in refs.into_iter().flatten().filter(|_| name == "*") {
+            let root = self.code(at - 2);
+            let module =
+                if root == "self" { self.module } else { Some(self.aliases.get(root).copied().unwrap_or(root)) };
+            options.push(Call { name: self.code(*at), module, receiver: Some(root), line, ..Call::default() });
+        }
+        Some(Call { name, module, receiver: Some(holder), line, any: true, options, ..Call::default() })
+    }
+
+    /// The call whose function's name (or "]") is at `index`.
+    pub fn call_at(&self, index: At) -> Arc<Call<'a>> {
+        let slot = index as usize;
+        if let Some(Some(call)) = self.calls.borrow().get(slot) {
+            return call.clone();
+        }
+        let call = Arc::new(self.read_call(index));
+        if let Some(place) = self.calls.borrow_mut().get_mut(slot) {
+            *place = Some(call.clone());
+        }
+        call
+    }
+
+    fn read_call(&self, index: At) -> Call<'a> {
+        let (name, line) = (self.code(index), self.line(index));
+        if name == "]" || self.picked_from.contains_key(name) && !self.is_part(index) {
+            let open = if name == "]" { self.open_of(index) } else { None };
+            let holder = open.map(|open| self.code(open - 1)).or(self.picked_from.get(name).copied());
+            if let Some(call) = self.any_of(holder.unwrap_or(""), "*", line) {
+                return call;
+            } else if open.is_some() {
+                return Call { name: "[]", receiver: Some("?"), line, ..Call::default() };
+            }
+        } else if let (Some(holder), true) = (self.picked_from.get(self.code(index - 2)), self.is_part(index)) {
+            if self.code(index - 3) != "." {
+                if let Some(call) = self.any_of(holder, name, line).filter(|call| call.module.is_some()) {
+                    return Call { colon: self.code(index - 1) == ":", ..call };
+                }
+            }
+        }
+        let mut receiver = None;
+        if self.is_part(index) {
+            let mut at = index - 2;
+            if let ("]", Some(open)) = (self.code(at), self.open_of(at)) {
+                at = open - 1; // pets[id]:SetName(...)
+            }
+            receiver = Some(if self.is_name(at) { self.code(at) } else { "?" });
+            if receiver == Some("Server") && self.code(at - 1) == "." && self.code(at - 2) == "self" {
+                receiver = Some("self"); // Knit: self.Server is the service itself.
+            }
+        }
+        let module = match receiver {
+            Some("self") => self.module,
+            Some(receiver) => {
+                Some(self.aliases.get(receiver).or(self.made_by.get(receiver)).copied().unwrap_or(receiver))
+            }
+            None => self.aliases.get(name).copied(),
+        };
+        let colon = self.code(index - 1) == ":";
+        let mut call = Call { name, module, receiver, colon, line, ..Call::default() };
+        call.money = self.has(index, util::MONEY) || is_money(name) || module.is_some_and(is_money);
+        if self.code(index + 1) == "(" {
+            let close = self.end_of(index + 1);
+            for inner in index + 2..=close.min(index + 12) {
+                call.money = call.money || self.text(inner).is_some_and(is_money);
+            }
+            if let Some(receiver) = receiver {
+                if colon && matches!(name, "Fire" | "FireDeferred") {
+                    call.key = Some(format!("@{}", self.name_ending(index - 2).unwrap_or(receiver)).into());
+                } else if let Some(topic) = self.text(index + 2) {
+                    let holder = self.aliases.get(receiver).copied().unwrap_or(receiver);
+                    call.key = Some(format!("@{holder}:{topic}").into());
+                    call.shift = 1;
+                }
+            }
+            // Data.Set(player, "motto", text) and Data.Patch(player, { "pets", id, "name" }, text)
+            if close - index < 60 {
+                for (position, range) in (1..).zip(self.arguments(index + 1)) {
+                    let is_list = self.code(range.last) == "}" && self.code(range.first) == "{";
+                    let last = if is_list { range.last - 1 } else { range.last };
+                    if let Some(token) = self.token(last).filter(|token| token.kind == Kind::Text && !token.joined) {
+                        if last < range.last || range.first == range.last {
+                            call.strings.push((position, token.value));
+                        }
+                    }
+                }
+            }
+        }
+        if call.money {
+            // "Money.Add(player, amount)" says what it does even when its script can't be read.
+            let lower = name.to_ascii_lowercase();
+            let starts = |words: &[&str]| words.iter().any(|word| lower.starts_with(word));
+            if starts(&["add", "give", "award", "grant", "increment", "deposit", "reward"]) {
+                call.guess = Some(Need::Limit);
+            }
+            if starts(&["remove", "take", "subtract", "spend", "withdraw", "decrement", "deduct"]) {
+                call.guess = Some(Need::Sign);
+            }
+        }
+        call
+    }
+
+    /// The same, for a function that is only mentioned: its arguments are not shifted by a ":".
+    pub fn reference_to(&self, index: At) -> Arc<Call<'a>> {
+        let call = self.call_at(index);
+        if call.colon {
+            Arc::new(Call { colon: false, ..(*call).clone() })
+        } else {
+            call
+        }
+    }
+
+    /// The function given at `index`: written right there, named, or belonging to another script.
+    fn listener_at(&self, index: At) -> Option<Listener<'a>> {
+        if let Some(func) = self.function_at(index) {
+            return Some(Listener::Here(func));
+        }
+        let mut last = index;
+        while matches!(self.code(last + 1), "." | ":") {
+            last += 2;
+        }
+        if !self.is_name(last) || self.code(last + 1) == "(" {
+            return None;
+        } else if last == index {
+            return self.function_named(self.code(last)).map(Listener::Here);
+        }
+        let call = self.reference_to(last);
+        if let Some(own) = self.function_named(call.name) {
+            if self.functions[own].owner == Some(self.code(index)) && last == index + 2 {
+                return Some(Listener::Here(own));
+            }
+        }
+        Some(Listener::There(call))
+    }
+
+    fn find_listeners(&self, file: &mut File<'a>) {
+        let mut listen = |key: Key, listener: Listener<'a>| file.listeners.entry(&key).push(listener);
+        for index in 1..=self.size() {
+            if !self.is_name(index) || self.code(index + 1) != "(" || !self.is_part(index) {
+                continue;
+            }
+            if is_connect(self.code(index)) {
+                let mut at = index - 2;
+                if self.code(at) == "Event" && self.code(at - 1) == "." {
+                    at -= 2;
+                }
+                let mut name = self.name_ending(at).map(|name| format!("@{name}"));
+                if self.code(at) == "Changed" && self.code(at - 1) == "." {
+                    if let Some(holder) = self.name_ending(at - 2) {
+                        name = Some(format!("@{holder}.Changed"));
+                    }
+                }
+                if let (Some(name), Some(listener)) = (name, self.listener_at(index + 2)) {
+                    listen(name.into(), listener);
+                }
+            } else if self.text(index + 2).is_some() && self.code(index + 3) == "," {
+                // EventBus:Subscribe("PetRenamed", function(...) end)
+                let Some(key) = self.call_at(index).key.clone() else { continue };
+                let root = self.code(index + 4);
+                match self.listener_at(index + 4) {
+                    Some(Listener::There(call))
+                        if root != "self"
+                            && !self.aliases.contains_key(root)
+                            && self.function_named(call.name).is_none() => {}
+                    Some(listener) => listen(key, listener),
+                    None => {}
+                }
+            }
+        }
+    }
+
+    /// What the script gives back when it is required, if that is a single function.
+    fn find_whole(&mut self, file: &mut File<'a>) {
+        let size = self.size();
+        self.return_at = (1..=size).rev().find(|at| self.code(*at) == "return" && !self.in_function(*at));
+        if let Some(at) = self.return_at {
+            let named = || if at + 1 == size { self.function_named(self.code(at + 1)) } else { None };
+            file.whole = self.function_at(at + 1).or_else(named);
+        }
+    }
+
+    // Facts about each function -----------------------------------------------------------------
+
+    /// A function handed to task.spawn or an event runs on its own, but pcall waits for it.
+    pub fn runs_in_place(&self, func: usize) -> bool {
+        let start = self.functions[func].start;
+        self.code(start - 1) == "(" && matches!(self.code(start - 2), "pcall" | "xpcall")
+    }
+
+    pub fn is_pause(&self, index: At) -> bool {
+        let name = self.code(index);
+        self.is_name(index)
+            && self.code(index + 1) == "("
+            && (matches!(name, "wait" | "Wait" | "WaitForChild" | "yield" | "InvokeServer" | "InvokeClient")
+                || name.ends_with("Async"))
+    }
+
+    /// The bracket that surrounds a token.
+    pub fn outer_open(&self, index: At) -> At {
+        let mut at = index - 1;
+        while at > 0 && !is_opener(self.code(at)) {
+            at = match self.open_of(at) {
+                Some(open) if is_opener(self.code(open)) => open - 1,
+                _ => at - 1,
+            };
+        }
+        at
+    }
+
+    /// First token of "a.b.c" that ends at `index`.
+    pub fn chain_start(&self, mut index: At) -> At {
+        while self.is_part(index) && self.is_name(index - 2) {
+            index -= 2;
+        }
+        index
+    }
+
+    pub fn starts_statement(&self, index: At) -> bool {
+        let Some(before) = self.token(index - 1) else { return true };
+        matches!(before.value, "do" | "then" | "else" | ";")
+            || self.real_functions().iter().any(|func| func.first == index)
+            || before.line < self.line(index)
+                && !matches!(before.value, "=" | "," | "(" | "return" | "and" | "or" | "{" | "not" | "[")
+    }
+
+    /// "data.Hats:FindFirstChild(hat.Name)", where data belongs to the player, is a list of what they own.
+    fn is_own_list(&self, func: &Func, index: At) -> bool {
+        if self.code(index) != "FindFirstChild" || self.code(index - 1) != ":" {
+            return false;
+        }
+        let mut root = index - 2;
+        loop {
+            if matches!(self.code(root), "Backpack" | "Character" | "StarterGear" | "PlayerGui") {
+                return false;
+            } else if self.code(root - 1) != "." {
+                break;
+            }
+            root -= 2;
+        }
+        let (player, name) = (func.param(1), self.code(root));
+        if name == player {
+            return root < index - 2;
+        }
+        let Some(range) = self.assigned.get(name).filter(|range| range.last - range.first < 12) else { return false };
+        let mut is_theirs = false;
+        for at in range.first..=range.last {
+            if matches!(self.value(at), "Character" | "Backpack") {
+                return false; // That is what they hold, not what they own.
+            }
+            is_theirs = is_theirs || self.code(at) == player && self.code(at - 1) != ".";
+        }
+        is_theirs
+    }
+
+    /// Does a condition such as "if coins < price then" look like a payment or ownership check?
+    /// Adds the calls that only sound like one, such as "canBuy(player)", to `weak`.
+    fn is_payment(&self, func: &Func, first: At, last: At, weak: &mut Vec<At>) -> bool {
+        struct Looks {
+            compares: bool,
+            excused: bool,
+        }
+        fn look(p: &Parsed, func: &Func, range: Range, deep: bool, weak: &mut Vec<At>, looks: &mut Looks) -> bool {
+            for index in range.first..=range.last {
+                let value = p.code(index);
+                match value {
+                    "<" | ">" | "<=" | ">=" => looks.compares = true,
+                    "#" => looks.excused = true,
+                    name if p.is_name(index) => {
+                        let sounds = starts_can(name) || starts_has(name);
+                        if is_clock(name) || p.has(index, util::LIMIT) {
+                            looks.excused = true;
+                        } else if p.has(index, util::PAID) || sounds {
+                            let sounds = sounds || p.has(index, util::WEAK);
+                            if sounds && p.code(index + 1) == "(" && !p.has(index, util::STRONG_PAID) {
+                                weak.push(index);
+                            } else {
+                                return true;
+                            }
+                        } else if p.is_own_list(func, index) {
+                            return true;
+                        }
+                        if deep && p.code(index - 1) != "." {
+                            if let Some(range) = p.assigned.get(name).filter(|range| range.last - range.first < 20) {
+                                if look(p, func, *range, false, weak, looks) {
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            false
+        }
+        let mut looks = Looks { compares: false, excused: false };
+        look(self, func, Range { first, last }, true, weak, &mut looks) || looks.compares && !looks.excused
+    }
+
+    /// Every name used by code that runs when a player's message arrives.
+    fn remote_uses(&self) -> Set<&'a str> {
+        let mut queue = Vec::new();
+        for index in 1..=self.size() {
+            if matches!(self.code(index), "OnServerEvent" | "OnServerInvoke") {
+                let near = index + 1..=(index + 8).min(self.size());
+                let found = near.into_iter().find_map(|at| {
+                    self.function_at(at).or_else(|| {
+                        if self.is_name(at) {
+                            self.function_named(self.code(at))
+                        } else {
+                            None
+                        }
+                    })
+                });
+                queue.extend(found);
+            }
+        }
+        let (mut uses, mut visited) = (Set::default(), Set::default());
+        while let Some(func) = queue.pop() {
+            if visited.insert(func) {
+                let func = &self.functions[func];
+                for index in func.first..=func.last {
+                    if self.is_name(index) {
+                        uses.insert(self.code(index));
+                        queue.extend(self.function_named(self.code(index)));
+                    }
+                }
+            }
+        }
+        uses
+    }
+
+    /// "if player.UserId == 123" and "table.find(MODS, player.UserId)" check who someone is. Comparing two
+    /// ids the function was given, or just writing an id down, doesn't.
+    fn checks_who(&self, func: &Func, index: At) -> bool {
+        let mut first = index;
+        while self.code(first - 1) == "." {
+            first -= 2;
+        }
+        let is_equal = |at: At| matches!(self.code(at), "==" | "~=");
+        if is_equal(first - 1) || is_equal(index + 1) {
+            let other = if is_equal(index + 1) { index + 2 } else { first - 2 };
+            return func.has_param(self.code(other)).is_none();
+        }
+        let open = self.outer_open(index);
+        match self.code(open) {
+            "[" => true,
+            "(" => !matches!(self.code(open - 1), "insert" | "tostring"),
+            _ => false,
+        }
+    }
+
+    /// "RunService.Heartbeat:Connect(...)" where nobody keeps the connection, so it can never be stopped.
+    fn starts_loop(&self, func: &Func, index: At) -> bool {
+        if self.code(index - 1) != "."
+            || self.code(index + 1) != ":"
+            || self.code(index + 2) != "Connect"
+            || !self.starts_statement(self.chain_start(index))
+        {
+            return false;
+        }
+        // if started then return end started = true
+        !(func.first..=index).any(|at| self.code(at) == "=" && self.code(at + 1) == "true")
+    }
+
+    fn find_facts(&self, file: &mut File<'a>) {
+        let remote_uses = file.hears_players.then(|| self.remote_uses());
+        for (number, func) in self.real_functions().iter().enumerate() {
+            let mut record = std::mem::take(&mut file.records[number]);
+            let mut pauses_from = func.first;
+            for index in func.first..=func.last {
+                if !self.is_name(index) {
+                    continue;
+                }
+                let name = self.code(index);
+                let is_call = self.code(index + 1) == "(";
+                if is_filter_name(name) {
+                    record.own |= facts::FILTERS;
+                }
+                if self.has(index, util::LIMIT) || is_clock(name) && is_call || name == "DateTime" {
+                    record.own |= facts::LIMITS;
+                    file.limited = true;
+                }
+                if matches!(name, "pcall" | "xpcall") {
+                    record.own |= facts::GUARDS;
+                } else if name == "GetAsync"
+                    && self.code(index - 1) == ":"
+                    && !self.code(index - 2).to_ascii_lowercase().contains("http")
+                {
+                    record.own |= facts::LOADS;
+                } else if name == "return" && self.code(index + 1) == "tonumber" {
+                    record.own |= facts::NUMBER;
+                } else if is_frame_event(name) && record.stack_line.is_none() && self.starts_loop(func, index) {
+                    record.stack_line = Some(self.line(index));
+                }
+                if self.has(index, util::CLOSE) || starts_can(name) {
+                    let is_weak = self.has(index, util::WEAK) || starts_can(name);
+                    if is_weak && is_call && self.code(index - 1) != "function" {
+                        record.weak_close.push(self.call_at(index));
+                    } else {
+                        record.own |= facts::CLOSE;
+                    }
+                }
+                let is_role = || {
+                    let bytes = name.as_bytes();
+                    name.starts_with("is")
+                        && bytes.get(2).is_some_and(u8::is_ascii_uppercase)
+                        && has_any(name, &["mod", "dev", "staff"])
+                };
+                if self.has(index, util::ADMIN) || is_role() || name == "UserId" && self.checks_who(func, index) {
+                    record.own |= facts::ADMIN;
+                }
+                if self.has(index, util::PAYS) {
+                    record.own |= facts::PAID;
+                }
+                if is_call && (matches!(name, "type" | "typeof") || self.has(index, util::INSPECTS)) {
+                    // It looks at what was sent, not only at the player or the name of the route.
+                    for inner in index + 2..self.end_of(index + 1) {
+                        let position = func.has_param(self.code(inner)).unwrap_or(0);
+                        if position > 1
+                            && (position > 2 || func.params.len() == 2)
+                            && self.code(inner - 1) != "."
+                            && (position > 2 || self.code(inner + 1) == "[")
+                        {
+                            record.own |= facts::INSPECTS;
+                        }
+                    }
+                }
+                if record.own & facts::PAID == 0 && matches!(name, "if" | "elseif" | "return") {
+                    let mut last = index;
+                    while last < func.last.min(self.size() - 1)
+                        && self.code(last + 1) != "then"
+                        && last < index + 40
+                        && (name != "return" || self.line(last + 1) == self.line(index))
+                    {
+                        last += 1;
+                    }
+                    let mut weak = Vec::new();
+                    if self.is_payment(func, index + 1, last, &mut weak) {
+                        record.own |= facts::PAID;
+                    }
+                    record.weak_paid.extend(weak.into_iter().map(|at| self.call_at(at)));
+                }
+                if let Some(inner) = self.function_at(index).filter(|inner| !self.runs_in_place(*inner)) {
+                    pauses_from = pauses_from.max(self.functions[inner].last + 1);
+                }
+                if index >= pauses_from && self.is_pause(index) {
+                    record.own |= facts::PAUSES;
+                    // Saving takes a moment, but only when there is something to save.
+                    if !is_store_call(name) {
+                        record.own |= facts::WAITS;
+                    }
+                }
+                if self.has(index, util::OWNER) && name.to_ascii_lowercase().contains("own") {
+                    record.own |= facts::OWNER;
+                }
+                if func.name != Some(name)
+                    && self.code(index - 1) != "function"
+                    && (is_call || self.function_named(name).is_some())
+                {
+                    record.calls.push(self.call_at(index));
+                }
+            }
+            if let Some(uses) = &remote_uses {
+                self.find_registers(func, &mut record, uses);
+            }
+            file.records[number] = record;
+        }
+    }
+
+    /// "routes[action] = callback": whatever is given here will be run for players.
+    fn find_registers(&self, func: &Func<'a>, record: &mut Record<'a>, remote_uses: &Set<&str>) {
+        let mut came_from: Map<&str, At> = Map::default();
+        for (position, name) in (1..).zip(&func.params) {
+            came_from.insert(name, position);
+        }
+        let mut is_connected = false;
+        for index in func.first..=func.last {
+            // remote.OnServerEvent:Connect(callback), or one that calls callback(player, ...)
+            let value = self.code(index);
+            is_connected = is_connected || matches!(value, "OnServerEvent" | "OnServerInvoke");
+            if is_connected && self.is_name(index) && !self.is_part(index) {
+                if let Some(given) = came_from.get(value) {
+                    let is_called = self.code(index + 1) == "(" && !self.arguments(index + 1).is_empty();
+                    let is_given =
+                        self.code(index - 1) == "(" && self.code(index + 1) == ")" && is_connect(self.code(index - 2));
+                    if is_called || is_given {
+                        util::add(&mut record.registers, *given);
+                    }
+                }
+            }
+            if value == "in" && self.is_name(index - 1) {
+                let mut last = index + 1;
+                while last < func.last && self.code(last + 1) != "do" {
+                    last += 1;
+                }
+                let origin = if self.code(last) == ")" { last - 1 } else { last };
+                match came_from.get(self.code(origin)).copied() {
+                    Some(from) => came_from.insert(self.code(index - 1), from),
+                    None => came_from.remove(self.code(index - 1)),
+                };
+            } else if value == "=" && (self.code(index - 1) == "]" || self.in_table(index)) && self.is_name(index + 1) {
+                let is_index = self.code(index - 1) == "]";
+                let bracket = if is_index { index - 1 } else { self.outer_open(index) - 2 };
+                let holder = match self.open_of(bracket) {
+                    Some(open) if self.code(bracket) == "]" => self.code(open - 1),
+                    _ => "",
+                };
+                if let Some(position) = came_from.get(self.code(index + 1)) {
+                    if remote_uses.contains(holder) && !matches!(self.code(index + 2), "." | ":" | "(" | "[") {
+                        util::add(&mut record.registers, *position);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Every function given to another function, such as retry(3, load) or Limits.use(check).
+    pub fn handed(&self) -> Vec<Handed> {
+        let mut all = Vec::new();
+        for index in 1..=self.size() {
+            if !self.is_name(index)
+                || self.code(index + 1) != "("
+                || self.code(index - 1) == "function"
+                || self.code(index + 2) == ")"
+            {
+                continue;
+            }
+            let ranges = self.arguments(index + 1);
+            for range in &ranges {
+                let mut func = self.function_at(range.first);
+                let is_path =
+                    self.is_name(range.last) && range.last == range.first + 2 && self.code(range.last - 1) == ".";
+                if func.is_none() && self.is_name(range.last) && (is_path || range.first == range.last) {
+                    func = self
+                        .function_named(self.code(range.last))
+                        .filter(|func| !is_path || self.functions[*func].owner == Some(self.code(range.first)));
+                }
+                if func.is_some() || is_path && self.aliases.contains_key(self.code(range.first)) {
+                    all.push(Handed { index, range: *range, count: ranges.len(), func });
+                }
+            }
+        }
+        all
+    }
+
+    fn find_money(&mut self) {
+        for index in 1..=self.size() {
+            if self.code(index) != "="
+                || !self.is_name(index - 1)
+                || self.code(index - 2) == "."
+                || self.in_table(index)
+            {
+                continue;
+            }
+            let Some(range) = self.first_value(index + 1, self.size()) else { continue };
+            if range.last - range.first < 14 && self.function_at(range.first).is_none() {
+                let is_money = |at: At| self.kind(at) != Some(Kind::Symbol) && self.is_money(at);
+                if (range.first..=range.last).any(is_money) {
+                    self.money_names.insert(self.code(index - 1));
+                }
+            }
+        }
+    }
+    fn is_money(&self, index: At) -> bool {
+        match self.token(index) {
+            Some(token) if token.kind == Kind::Name => {
+                self.has(index, util::MONEY) || token.value.eq_ignore_ascii_case("xp")
+            }
+            Some(token) => is_money(token.value),
+            None => false,
+        }
+    }
+
+    /// Reads back along "player.leaderstats.Coins" to see whether it is about money or stats.
+    pub fn path_is_money(&self, mut at: At) -> bool {
+        let line = self.line(at);
+        while let Some(token) = self.token(at) {
+            let is_edge = matches!(
+                self.code(at),
+                "then" | "do" | ";" | "end" | "else" | "=" | "," | "local" | "repeat" | "return"
+            );
+            if token.line != line || is_edge {
+                return false;
+            }
+            if token.kind != Kind::Symbol
+                && (self.is_money(at) || token.kind == Kind::Name && self.money_names.contains(token.value))
+            {
+                return true;
+            }
+            at -= 1;
+        }
+        false
+    }
+
+    /// The function that surrounds a token most closely.
+    pub fn enclosing(&self, index: At) -> Option<&Func<'a>> {
+        self.real_functions().iter().filter(|func| func.holds(index)).max_by_key(|func| func.first)
+    }
+}
+
+pub fn is_filter_name(name: &str) -> bool {
+    name == "FilterStringAsync" || name.starts_with("GetNonChatStringFor") || name.starts_with("GetChatForUser")
+}
+
+/// "currentPet" is probably an object made by the module called Pet: gives "Pet".
+pub fn last_word(name: &str) -> Option<&str> {
+    let start = name.rfind(|c: char| c.is_ascii_uppercase())?;
+    let rest = &name.as_bytes()[start + 1..];
+    (!rest.is_empty() && rest.iter().all(u8::is_ascii_lowercase)).then(|| &name[start..])
+}
+
+pub fn player_like(name: &str) -> bool {
+    is_player_name(&name.to_ascii_lowercase())
+}

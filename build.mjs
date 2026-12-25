@@ -3,10 +3,10 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const read = (name) => readFileSync(new URL(`src/${name}.luau`, import.meta.url), "utf8").replaceAll("\r\n", "\n");
 // Inside the plugin there is one script, so each file becomes a block, and "require" becomes its result.
-const inline = (source) => source.replace(/^--!optimize 2\n/, "").replace(/require\("\.\/(\w+)"\)/g, "$1Module").replace(/^export type/gm, "type").replace(/\b(Checker|Analysis|Follow)\.(Finding|Context|Step|Call|Record|File|Listener|Reader|Func)\b/g, "any");
+const inline = (source) => source.replace(/^--!optimize 2\n/, "").replace(/require\("\.\/(\w+)"\)/g, "$1Module").replace(/^export type/gm, "type").replace(/\bProgram\.(Script|Item)\b/g, "any");
 
 let bundle = "--!optimize 2\n-- Chat Rule Checker. Free and open source (MIT OR Apache-2.0). It only changes a script when you press Apply.\n\n";
-for (const name of ["Tokenizer", "Rules", "Follow", "Analysis", "Hidden", "Bugs", "Links", "Checker", "Fixer", "Report"]) {
+for (const name of ["Program", "Report"]) {
 	bundle += `local ${name}Module = (function()\n${inline(read(name)).trimEnd()}\nend)()\n\n`;
 }
 bundle += inline(read("Plugin"));

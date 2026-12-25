@@ -1,7 +1,6 @@
 -- Connected systems, built the way big games are: problems start in one script and do harm in another.
 -- `want` lists "Script:rule", and optionally "via A > B > C" for the path the person must be shown.
--- Run: luau tests/complex.luau
-local Checker = require("../src/Checker")
+local Checker = require("./Checker")
 
 local ROUTER = [[
 local Router = {}

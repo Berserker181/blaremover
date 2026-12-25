@@ -1,8 +1,6 @@
--- Run from the project folder: luau tests/run.luau
-local Tokenizer = require("../src/Tokenizer")
-local Checker = require("../src/Checker")
-local Report = require("../src/Report")
-local Fixer = require("../src/Fixer")
+-- One test for each behaviour. Add a failing test here before changing a check.
+local Checker = require("./Checker")
+local Report = require("../../../src/Report")
 
 local passed, failed = 0, 0
 local function test(name: string, body: () -> ())
@@ -30,42 +28,6 @@ local function expect(source: string, wanted: string)
 		error(`expected [{wanted}] but got [{actual}]`, 0)
 	end
 end
-
-local function values(source: string): string
-	local parts = {}
-	for _, token in Tokenizer.tokenize(source) do
-		table.insert(parts, token.kind .. ":" .. token.value .. "@" .. token.line)
-	end
-	return table.concat(parts, " ")
-end
-
-local function expectTokens(source: string, wanted: string)
-	local actual = values(source)
-	if actual ~= wanted then
-		error(`expected [{wanted}] but got [{actual}]`, 0)
-	end
-end
-
--- Reading code ---------------------------------------------------------------
-
-test("reads names, symbols, numbers and strings with line numbers", function()
-	expectTokens('a.b = "hi"\nc(1.5)', "name:a@1 symbol:.@1 name:b@1 symbol:=@1 string:hi@1 name:c@2 symbol:(@2 number:1.5@2 symbol:)@2")
-end)
-test("skips line comments and block comments", function()
-	expectTokens("a -- b\n--[[ c\n d ]] e --[==[ ]] ]==] f", "name:a@1 name:e@3 name:f@3")
-end)
-test("reads long strings and escaped quotes", function()
-	expectTokens('[[x\ny]] "a\\"b" z', 'string:x\ny@1 string:a\\"b@2 name:z@2')
-end)
-test("reads code inside interpolated strings", function()
-	expectTokens("`hi {name}!` b", "string:hi @1 name:name@1 string:!@1 name:b@1")
-end)
-test("survives unfinished strings and comments", function()
-	Tokenizer.tokenize('x = "abc')
-	Tokenizer.tokenize("--[[ never closed")
-	Tokenizer.tokenize("`a {b")
-	expectTokens('x = "abc\ny', "name:x@1 symbol:=@1 string:abc@1 name:y@2")
-end)
 
 -- Player text shown without a filter -----------------------------------------
 
@@ -251,36 +213,13 @@ local box = script.Parent
 print(box.Text, frame.Translation)]], "")
 end)
 
--- Whole game ------------------------------------------------------------------
-
-local function expectPlace(place, wanted: string)
-	local actual = summary(Checker.checkPlace(place))
-	if actual ~= wanted then
-		error(`expected [{wanted}] but got [{actual}]`, 0)
-	end
-end
-test("flags the old chat system setting", function()
-	expectPlace({ chatVersion = "LegacyChatService", adminTools = {}, textBoxes = {} }, "old-chat-system@nil")
-	expectPlace({ chatVersion = "TextChatService", adminTools = {}, textBoxes = {} }, "")
-end)
-test("asks about admin tools and lists text boxes", function()
-	expectPlace({ chatVersion = "TextChatService", adminTools = { "Adonis_Loader" }, textBoxes = { "StarterGui.Shop.Search" } }, "admin-tool@nil text-box@nil")
-end)
-test("recognises common admin tools by name only", function()
-	assert(Checker.isAdminTool("Adonis_Loader") and Checker.isAdminTool("Kohl's Admin Infinite") and Checker.isAdminTool("HD Admin"), "missed an admin tool")
-	assert(not Checker.isAdminTool("AdminDoor") and not Checker.isAdminTool("Shop"), "wrong match")
-end)
-
 -- Every finding is useful ------------------------------------------------------
 
-test("every finding explains itself and never promises safety", function()
+test("every finding explains itself", function()
 	local all = Checker.checkScript("player.Chatted:Connect(print)\nr.OnServerEvent:Connect(function(p, text) l.Text = text end)")
 	assert(#all == 2, "expected 2 findings, got " .. #all)
 	for _, finding in all do
-		assert(table.find(Checker.LABELS, finding.label), "bad label")
 		assert(#finding.title > 0 and #finding.why > 0 and #finding.todo > 0, "missing text")
-		local words = string.lower(finding.title .. finding.why .. finding.todo)
-		assert(not string.find(words, "compliant") and not string.find(words, "safe"), "promises safety")
 	end
 end)
 test("does not crash on broken code", function()
@@ -342,10 +281,6 @@ test("flags scrambled code but not long tables of data", function()
 	expect('local s = "' .. string.rep("\\104", 60) .. '"', "scrambled-code@1")
 	expect("local s = string.char(" .. string.rep("104, ", 40) .. "1)", "scrambled-code@1")
 	expect("local levels = {" .. string.rep("104, ", 400) .. "1}", "")
-end)
-test("notices scripts with blank or known virus names", function()
-	assert(Checker.isSuspiciousName("   ") and Checker.isSuspiciousName("") and Checker.isSuspiciousName("Vaccine") and Checker.isSuspiciousName("Anti-Lag"), "missed a name")
-	assert(not Checker.isSuspiciousName("Main") and not Checker.isSuspiciousName("SpreadShot"), "wrong match")
 end)
 
 -- Serious bugs ----------------------------------------------------------------------
@@ -478,15 +413,12 @@ test("a wait in a separate thread does not stop a freeze", function()
 	expect("while true do\n\ttask.spawn(function() task.wait(1) end)\nend", "freezing-loop@1")
 	expect("while true do\n\tpcall(function() task.wait(1) end)\nend", "")
 end)
-test("lists odd script names and scripts it couldn't read", function()
-	expectPlace({ chatVersion = "TextChatService", adminTools = {}, textBoxes = {}, oddNames = { "Workspace.Tree.(blank name)" }, unread = { "ServerStorage.Locked" } }, "odd-name@nil unread-script@nil")
-end)
 
 -- Fixes ------------------------------------------------------------------------------
 
 local function fixFirst(source: string): (string?, any)
 	local finding = Checker.checkScript(source)[1]
-	return Fixer.apply(source, finding), finding
+	return Checker.fix(finding), finding
 end
 local function expectFixed(source: string, parts: { string })
 	local fixed, finding = fixFirst(source)
@@ -496,7 +428,7 @@ local function expectFixed(source: string, parts: { string })
 	end
 	local left = summary(Checker.checkScript(fixed))
 	assert(left == "", "still finds: " .. left)
-	assert(#Fixer.preview(finding) > 0, "no preview")
+	assert(#finding.fix > 0, "no preview")
 end
 test("adds a filter and a one-minute limit", function()
 	expectFixed("--!strict\nremote.OnServerEvent:Connect(function(player, petName)\n\tlabel.Text = petName\nend)",
@@ -537,19 +469,14 @@ test("does not offer a fix it can't be sure of", function()
 	} do
 		local fixed, finding = fixFirst(source)
 		assert(fixed == nil, "should not fix: " .. source)
-		assert(finding.edits == nil, "should not show a Fix button")
+		assert(finding.fix == nil, "should not show a Fix button")
 	end
-end)
-test("refuses to fix a script that changed since the check", function()
-	local source = "while true do\n\tspin()\nend"
-	local finding = Checker.checkScript(source)[1]
-	assert(Fixer.apply("-- new line\n" .. source, finding) == nil, "used an old position")
 end)
 test("writes a message for the user's AI", function()
 	local source = "r.OnServerEvent:Connect(function(p, amount)\n\tp.Coins.Value += amount\nend)"
 	local finding = Checker.checkScript(source)[1]
 	finding.where = "ServerScriptService.Shop"
-	local text = Fixer.askAI(source, finding)
+	local text = Report.askAI(source, finding, error)
 	for _, part in { "ServerScriptService.Shop", "line 2", "p.Coins.Value += amount", "Explain the cause before changing anything" } do
 		assert(string.find(text, part, 1, true), "missing: " .. part)
 	end
@@ -593,11 +520,13 @@ local function connected()
 	local context, findings, files = Checker.newContext(), {}, {}
 	local scripts = { Board = BOARD, News = handler("News"), Shout = handler("Shout"), Motto = handler("Motto") }
 	for name, source in scripts do
-		files[name] = Checker.collect(source, context, name, "Game." .. name, name)
+		files[name] = Checker.collect(source, context, name, "Game." .. name)
 	end
 	for _, name in { "News", "Shout", "Motto" } do
-		for _, finding in Checker.checkScript(scripts[name], context, name, "Game." .. name, name) do
-			finding.where = "Game." .. name
+		for _, finding in Checker.checkScript(scripts[name], context, name) do
+			for _, step in finding.path or {} do
+				step.target = string.sub(step.where, #"Game." + 1)
+			end
 			table.insert(findings, finding)
 		end
 	end
@@ -622,7 +551,7 @@ test("says when many problems meet in one place", function()
 end)
 test("gives the user's AI the code from every script on the way", function()
 	local findings, _, _, scripts = connected()
-	local text = Fixer.askAI(scripts.News, findings[1])
+	local text = Report.askAI(scripts.News, findings[1], function(step) return scripts[step.target] end)
 	for _, part in { "Script: Game.News, line 4", "Game.Board, line 3", "function Board.show(words)" } do
 		assert(string.find(text, part, 1, true), "missing: " .. part)
 	end

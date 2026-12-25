@@ -3,7 +3,7 @@ name = "sharp-luau"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.91"
-description = "A memory-safe Luau interpreter and error finder"
+description = "Checks Roblox games: a memory-safe Luau error finder, interpreter and server for a Studio plugin"
 license = "MIT OR Apache-2.0"
 publish = false
 

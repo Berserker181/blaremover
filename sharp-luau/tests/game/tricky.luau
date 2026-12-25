@@ -1,6 +1,6 @@
--- Realistic code meant to fool the checker. Run: luau tests/tricky.luau
+-- Realistic code meant to fool the checker, including clean code it must not flag.
 -- Each case: what it is, the rules it should give ("" means it must stay quiet), the code, and other scripts in the game.
-local Checker = require("../src/Checker")
+local Checker = require("./Checker")
 
 local cases: { any } = {
 	-- Back doors and hidden code --------------------------------------------------------

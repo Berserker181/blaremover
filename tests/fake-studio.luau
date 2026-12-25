@@ -87,6 +87,20 @@ for _, name in { "Workspace", "ReplicatedFirst", "ReplicatedStorage", "ServerScr
 services.TextChatService.ChatVersion = Enum.ChatVersion.LegacyChatService
 services.RunService = { IsRunning = function() return running end }
 services.Selection = { Set = function(_, list) selected = list[1] end }
+-- Requests go to the real checker program: tests/plugin.rs answers every yield.
+local Json = require("./Json")
+local programRuns, requests = true, 0
+services.HttpService = {
+	JSONEncode = function(_, value) return Json.encode(value) end,
+	JSONDecode = function(_, text) return Json.decode(text) end,
+	RequestAsync = function(_, request)
+		assert(request.Method == "POST" and #request.Body <= 1024 * 1024, "Studio would refuse this request")
+		requests += 1
+		if not programRuns then error("HttpError: ConnectFail") end
+		local status, body = coroutine.yield(string.match(request.Url, "^http://127%.0%.0%.1:%d+(/.*)$"), request.Body)
+		return { Success = status == 200, StatusCode = status, Body = body }
+	end,
+}
 services.ScriptEditorService = {
 	GetEditorSource = function(_, target) if target.Source == nil then error("locked") end return target.Source end,
 	UpdateSourceAsync = function(_, target, callback)
@@ -111,11 +125,12 @@ local plugin = {
 	Unloading = signal(),
 }
 
-new("Script", "PetNames", services.ServerScriptService, "r.OnServerEvent:Connect(function(player, petName)\n\tpet.Label.Text = petName\nend)")
-new("Script", "Shop", services.ServerScriptService, "r.OnServerEvent:Connect(function(player, amount)\n\tBank.give(player, amount)\nend)")
+new("Script", "PetNames", services.ServerScriptService, "local r, pet = script.Rename, workspace.Pet r.OnServerEvent:Connect(function(player, petName)\n\tpet.Label.Text = petName\nend)")
+new("Script", "Shop", services.ServerScriptService, "local r, Bank = script.Buy, require(script.Bank) r.OnServerEvent:Connect(function(player, amount)\n\tBank.give(player, amount)\nend)")
 new("ModuleScript", "Bank", services.ServerStorage, "local Bank = {}\nfunction Bank.give(player, n)\n\tplayer.leaderstats.Cash.Value += n\nend\nreturn Bank")
 new("Script", "  ", new("Part", "Tree", services.Workspace), "require(1234567890)")
-new("LocalScript", "Lean", services.StarterPlayer, "local neck = torso.Neck\ntorso.Neck.C0 = tilt")
+new("LocalScript", "Lean", services.StarterPlayer, "local torso = script.Parent.Torso local neck = torso.Neck\ntorso.Neck.C0 = tilt")
+new("Script", "Half", services.ServerScriptService, "if ready then\n\tprint('hi')")
 new("Script", "Clean", services.ServerScriptService, "print('hi')")
 new("Script", "Locked", services.ServerScriptService)
 new("TextBox", "NameBox", new("ScreenGui", "PetMenu", services.StarterGui))

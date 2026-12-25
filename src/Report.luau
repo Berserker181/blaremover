@@ -1,12 +1,21 @@
--- Turns findings into groups, a one-line summary and plain text.
+-- Turns findings into groups, a one-line summary, plain text and a question for an AI.
 
 local Report = {}
 
-local Rules = require("./Rules")
-
+-- Most urgent first, with how the summary counts them.
+local LABELS = {
+	{ name = "Fix this", count = "to fix" },
+	{ name = "Hackable", count = "hackable" },
+	{ name = "Hidden code", count = "with hidden code" },
+	{ name = "Bug", count = "likely to cause bugs" },
+	{ name = "Check this", count = "to check" },
+	{ name = "February 2027", count = "to change by February 2027" },
+	{ name = "May 2027", count = "to change by May 2027" },
+}
 local MANY = 3
+local LINES_AROUND, STEP_LINES_AROUND = 15, 8
 local ORDER = {}
-for index, label in Rules.labels do
+for index, label in LABELS do
 	ORDER[label.name] = index
 end
 
@@ -81,7 +90,7 @@ function Report.summary(findings, scripts: number, unread: number): string
 		text ..= "Nothing found by these checks. That doesn't mean Roblox will agree."
 	else
 		local parts = {}
-		for _, label in Rules.labels do
+		for _, label in LABELS do
 			if count[label.name] then
 				table.insert(parts, `{count[label.name]} {label.count}`)
 			end
@@ -113,8 +122,10 @@ function Report.toText(findings, scripts: number, unread: number): string
 		end
 		for _, place in group.places do
 			table.insert(lines, "- " .. Report.placeText(place))
-			if place.finding.code then
-				table.insert(lines, "    " .. place.finding.code)
+			for _, text in { place.finding.note or "", place.finding.code or "" } do
+				if text ~= "" then
+					table.insert(lines, "    " .. text)
+				end
 			end
 			for index, step in place.finding.path or {} do
 				if index > 1 then
@@ -127,6 +138,38 @@ function Report.toText(findings, scripts: number, unread: number): string
 	end
 	table.insert(lines, "This tool reads your scripts and can miss things. It can't tell you how Roblox will judge your game.")
 	return table.concat(lines, "\n")
+end
+
+local function excerpt(source: string, line: number, around: number): string
+	local lines = string.split(source, "\n")
+	local first, last = math.max(1, line - around), math.min(#lines, line + around)
+	return `Lines {first} to {last}:\n\`\`\`lua\n{table.concat(lines, "\n", first, last)}\n\`\`\``
+end
+
+-- A question about one problem. `sourceOf` gives the text of a script that the problem passes through.
+function Report.askAI(source: string, finding, sourceOf: (any) -> string?): string
+	local line = finding.line or 1
+	-- The AI can only judge a problem that travels if it sees every script on the way.
+	local way = ""
+	for index, step in finding.path or {} do
+		local text = if index > 1 then sourceOf(step) else nil
+		if text then
+			way ..= `\n\nThen it goes to {step.where}, line {step.line}:\n{step.code}\n{excerpt(text, step.line, STEP_LINES_AROUND)}`
+		end
+	end
+	return table.concat({
+		"I'm making a Roblox game and I'm a beginner. A checker found a possible problem in my code.",
+		"",
+		`Script: {finding.where or "?"}, line {line}`,
+		`Problem: {finding.title}` .. (if finding.note then ` ({finding.note})` else ""),
+		finding.why,
+		`Suggested fix: {finding.todo}`,
+		"",
+		excerpt(source, line, LINES_AROUND) .. way,
+		"",
+		"Explain the cause before changing anything. If this isn't really a problem, tell me why.",
+		"If it is, show me the smallest change that fixes it, and tell me how to test it in Studio.",
+	}, "\n")
 end
 
 return Report

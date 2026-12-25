@@ -1,6 +1,6 @@
 // Makes a test game and a self-testing copy of the plugin, to try it in the real Roblox Studio.
 // Usage: node build.mjs && node tests/studio-test.mjs <output folder> [scripts.json]
-// Then copy SelfTest.rbxmx into Studio's Plugins folder, open TestGame.rbxlx, and read the lines
+// Then start sharp-luau, copy SelfTest.rbxmx into Studio's Plugins folder, open TestGame.rbxlx, and read the lines
 // starting with "CRC" in Studio's Output window. Remove SelfTest.rbxmx when you're done.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -24,6 +24,8 @@ const sample = {
 	SignRemote: "local Signs = require(script.Parent.Signs)\ngame.ReplicatedStorage.Sign.OnServerEvent:Connect(function(player, words)\n\tif cooldown[player] then return end\n\tSigns.write(workspace.Sign, words)\nend)",
 	Reward: "local Signs = require(script.Parent.Signs)\ngame.ReplicatedStorage.Reward.OnServerEvent:Connect(function(player, amount)\n\tplayer.leaderstats.Coins.Value += amount\n\tSigns.wriet(workspace.Sign, 'Reward!')\nend)",
 	Spinner: "while true do\n\tscript.Parent.CFrame *= CFrame.Angles(0, 1, 0)\nend",
+	HalfWritten: "local door = script.Parent\nif door.Locked.Value then\n\tprint('locked')",
+	OldBytes: "-- caf\u00e9\nworkspce.Door:Destroy()",
 };
 const scripts = process.argv[3] ? JSON.parse(readFileSync(process.argv[3], "utf8")) : sample;
 const items = Object.entries(scripts).map(([name, source]) => item(/^return [\w{]|\nreturn [\w{]/.test(source) ? "ModuleScript" : /LocalPlayer|:FireServer\(/.test(source) ? "LocalScript" : "Script", name, source));

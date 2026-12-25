@@ -1,7 +1,7 @@
 # sharp-luau
 
-An error finder and an interpreter for Luau, the language of Roblox scripts,
-written from scratch in Rust. It has no dependencies and no `unsafe` code; the
+The checker behind the [Studio plugin](../README.md), and an error finder and
+interpreter for Luau, the language of Roblox scripts. Written from scratch in Rust. It has no dependencies and no `unsafe` code; the
 compiler refuses any (`unsafe_code = "forbid"`).
 
 ## Use
@@ -12,10 +12,15 @@ Install [Rust](https://rustup.rs) 1.91 or newer, then in this folder:
 
 The program is `target/release/sharp-luau` (`sharp-luau.exe` on Windows).
 
+    sharp-luau                      # checks games for the Studio plugin
     sharp-luau check src            # every .luau and .lua file in a folder
     sharp-luau check --errors a.luau
     sharp-luau run script.luau
     sharp-luau rules                # what `check` looks for
+
+Without a command it waits for the plugin, on `127.0.0.1:34910`. Only programs on
+the same computer can reach it, and it refuses requests from web pages.
+`src/server.rs` describes the requests.
 
 `check` only reads scripts, it never runs them:
 
@@ -82,6 +87,8 @@ Luau's own test scripts are not included. To run them too:
 
 - `src/lexer.rs`, `src/parser.rs`, `src/ast.rs`: from text to a syntax tree
 - `src/lint/`: the error finder
+- `src/game/`: the checks for whole games
+- `src/server.rs`, `src/json.rs`: the connection to the Studio plugin
 - `src/compile.rs`, `src/code.rs`: from the tree to instructions
 - `src/vm.rs`: runs the instructions; calls, errors and coroutines
 - `src/heap.rs`, `src/table.rs`, `src/value.rs`: values and the garbage collector

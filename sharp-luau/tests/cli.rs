@@ -109,8 +109,7 @@ fn run_runs_and_explains_failures() {
 fn wrong_use_has_its_own_status() {
     let folder = Folder::new("usage", &[("empty/note.txt", "")]);
     for args in [
-        &[][..],
-        &["fly"],
+        &["fly"][..],
         &["check"],
         &["check", "--fast", "."],
         &["check", "missing.luau"],

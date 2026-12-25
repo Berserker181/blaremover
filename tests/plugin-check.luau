@@ -9,7 +9,7 @@ local function find(text: string, after: string?): any
 		end
 		if object.Text and string.find(object.Text, text, 1, true) and object.Visible ~= false then return object end
 	end
-	error("not on screen: " .. text, 0)
+	error(`not on screen: {text}. The status is: {status.Text}`, 0)
 end
 local function missing(text: string) assert(not pcall(find, text), "should not be on screen: " .. text) end
 
@@ -21,7 +21,7 @@ find("Stop the playtest first")
 running = false
 for _ = 1, 2 do -- Checking twice must not double the results.
 	find("Check my game").Activated.fire()
-	find("Checked 7 scripts. 2 to fix, 1 hackable, 2 with hidden code, 3 to check, 1 to change by February 2027. 1 script couldn't be read.")
+	find("Checked 8 scripts. 2 to fix, 1 hackable, 2 with hidden code, 1 likely to cause bugs, 3 to check, 1 to change by February 2027. 1 script couldn't be read.")
 	find("Player text is shown without a filter")
 	find("The game uses the old chat system")
 	find("Players can type here")
@@ -29,6 +29,8 @@ for _ = 1, 2 do -- Checking twice must not double the results.
 	find("Workspace.Tree.(blank name), line 1")
 	find("ServerScriptService.Locked")
 	find("Fix this (1)")
+	find("This script is broken")
+	find("Expected 'end'", "ServerScriptService.Half")
 end
 find("ServerScriptService.PetNames, line 2").Activated.fire()
 assert(opened == "PetNames:2", "should open the script at line 2, got " .. tostring(opened))
@@ -93,4 +95,25 @@ pets._set("Source", "-- changed\n" .. original)
 find("Apply this fix").Activated.fire()
 assert(pets.Source == "-- changed\n" .. original, "used a fix made for older code")
 find("changed since")
+
+-- The checker program can stop at any time.
+local before = requests
+find("Check my game").Activated.fire()
+programRuns = false
+find("Fix it").Activated.fire()
+find("Apply this fix").Activated.fire()
+find("The checker program isn't running")
+find("Check my game").Activated.fire()
+find("Start sharp-luau on this computer")
+missing("Player text is shown without a filter")
+programRuns = true
+find("Check my game").Activated.fire()
+find("Player text is shown without a filter")
+assert(requests - before == 3 + 1 + 1 + 3, "expected three requests for a check, got " .. requests - before)
+
+-- Only names that are known to be trouble are pointed out.
+assert(isAdminTool("Adonis_Loader") and isAdminTool("Kohl's Admin Infinite") and isAdminTool("HD Admin"), "missed an admin tool")
+assert(not isAdminTool("AdminDoor") and not isAdminTool("Shop"), "wrong admin tool")
+assert(isSuspiciousName("   ") and isSuspiciousName("") and isSuspiciousName("Vaccine") and isSuspiciousName("Anti-Lag"), "missed a name")
+assert(not isSuspiciousName("Main") and not isSuspiciousName("SpreadShot"), "wrong name")
 print("plugin run passed")
