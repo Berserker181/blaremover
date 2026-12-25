@@ -4,6 +4,8 @@ regressions/checks-with-names	client-amount	ServerScriptService.Market:18	player
 regressions/checks-with-names	client-delete	ServerScriptService.Market:32	item:Destroy()
 regressions/checks-with-names	client-delete	ServerScriptService.Market:37	item:Destroy()
 regressions/closing-saves	no-shutdown-save	ServerScriptService.Players:4	Players.PlayerRemoving:Connect(function(player)
+regressions/command-loader	client-kick	ServerScriptService.Commands.VoteKick:3	target:Kick("You were voted out.")
+regressions/command-loader	client-amount	ServerScriptService.Commands.Coins:3	player.leaderstats.Coins.Value += amount
 regressions/dead-branches	failing-line	StarterPlayer.StarterPlayerScripts.Real:2	target:Destroy()
 regressions/dead-branches	failing-line	StarterPlayer.StarterPlayerScripts.Other:3	first.Name = "x"
 regressions/dead-branches	failing-line	StarterPlayer.StarterPlayerScripts.NotReturned:5	call()
