@@ -104,6 +104,9 @@ Studio's. It refuses to run while another checker runs.
 | `sharp-luau/tests/reasons.rs` | Why a call, a module or a value can't be followed: each reason of the list has cases, and no call of any test script is left without an answer |
 | `sharp-luau/tests/same_names.rs` | Games with different variables that share a name, checked by word (as before) and by meaning, with what each of the two finds |
 | `sharp-luau/tests/tree.rs` | The syntax tree: where each variable is written and read, what each kind of code does, and in which order. `support/tree.rs` checks that a tree holds together, for every script of the tests and for every damaged one of `robustness.rs` |
+| `sharp-luau/tests/paths.rs` | The ways through a function: each kind of statement has a small map. `support/paths.rs` checks that a map holds together, for every script of the tests and for the damaged ones |
+| `sharp-luau/tests/told.rs` | What a condition tells after a yes and after a no, each with a twin that tells nothing |
+| `sharp-luau/tests/loops.rs` | The five kinds of loops, with loops that look alike and are another kind |
 | `sharp-luau/tests/work.rs` | How much a check does: scripts read, functions followed, and steps. The numbers have to be exactly the same |
 | `sharp-luau/tests/memory.rs` | That the table of `--timings` finds at least nine tenths of the memory |
 | `sharp-luau/tests/names.rs` | The names that saved settings and other programs depend on, in `tests/stable-names.json` |
@@ -272,10 +275,11 @@ Four more ways to look closer:
     sharp-luau serve --timings
     cargo run --release --example findings -- --timings < LIST > findings.jsonl
     cargo run --release --example findings -- --reasons < LIST > findings.jsonl
+    cargo run --release --example findings -- --loops < LIST > loops.tsv
     cargo bench --bench checker -- lost-lines LIST nevermore --timings
 
 The first prints a table after each check that Studio asks for. `LIST` has the scripts of real projects, as described in
-`sharp-luau/examples/findings.rs`. `--reasons` counts what can't be followed, and why. `lost-lines` loses one line of a real project after the other.
+`sharp-luau/examples/findings.rs`. `--reasons` counts what can't be followed, and why. `--loops` lists all loops with their kind. `lost-lines` loses one line of a real project after the other.
 `sharp-luau/tests/memory.rs` counts all memory, and fails if the table misses more than a tenth of it.
 
 **Measure the program for Windows too.** Something that is quick on Linux can be slow there: a value that belongs to a

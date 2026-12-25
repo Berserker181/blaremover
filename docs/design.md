@@ -194,6 +194,20 @@ What the reasons say about those 35 projects, and so where more work pays off:
 | Code made while running | 58,660 | 50 | 62,765 |
 | Budget used up | 0 | 0 | 0 |
 
+## Paths through a function (2026-12-25)
+
+Until now a check counted wherever it was in a function, and "can this line be reached?" had a small answer of its own in each rule. Now one map says which ways lead through a function, and everything asks it.
+
+- **The map** (`paths.rs`). A function is a list of spots, and ways from one to another. It has every condition with its two answers, `elseif` and `else`, `and` and `or`, the four loops, `return`, `break`, `continue`, `error()`, and `pcall` with a function written in it. A function that runs later is a map of its own. The ways inside a `while true do` that nothing leaves go on to the code behind it in a special kind of way, so that code is still looked at.
+- **What a condition tells** is in one place (`told.rs`): after a yes or a no to `x`, `x ~= nil`, `typeof(x) == "string"`, `x < 10`, `not x`, `a and b`, a table lookup and a check kept in a local variable. Every case has a test with a twin: nearly the same code, where the condition tells nothing.
+- **What a variable can be** (`flow.rs`). For each place it knows which of nine kinds a variable can have there: never set, nil, false, true, number, text, table, function, anything else. That gives the certain mistakes: use of nil on every path, a variable read before it's set, a condition that always has the same answer, code that nobody reaches, and a function that returns something on one path and nothing on another.
+- **A check has to be on every path** (`game/passed.rs`). `if x then check(count) end` followed by the dangerous line no longer counts, and neither does a check before the variable gets a new value. If each of two branches checks in its own way, what both check stays. If a function is too large to work this out, checks count as before.
+- **Five kinds of loops** (`loops.rs`): never waits and never ends, waits in every round, waits in some rounds, can end, and calls something we can't see. Only the first is shown as a freeze. A call to unknown code, a function handed in, or a variable that other code can change is enough not to claim it. `cargo run --release --example findings -- --loops < LIST` lists all loops with their kind.
+
+On the 35 public projects with 5,379 scripts this adds three findings and ends one, and reading the code says that all four are right. Of their `while` and `repeat` loops, 13 never wait and never end, 543 wait in every round, 3 in some rounds, 654 can end, and 5 call something unknown. A complete check of them takes about an eighth longer than before.
+
+What it doesn't do: it doesn't compare amounts (`x > 5` and then `x < 3` is not noticed), and it doesn't follow what is in a table. A condition with an unknown answer always leaves both ways open.
+
 ## The panel (2026-12-25)
 
 - **Studio's colours, not ours.** Surfaces, lines and text are mixed from the theme's own background and text colours, and repainted when the theme changes. Text is moved towards black or white until it has a contrast of at least 4.5 to 1.
@@ -236,6 +250,8 @@ What the reasons say about those 35 projects, and so where more work pays off:
 - `src/Controls.luau`: buttons, switches, cards, tips and questions, all in one style
 - `src/Look.luau`: colours from Studio's theme, text sizes and motion
 - `src/Paths.luau`, `src/Cleaner.luau`: names of places in the game, and cleaning up
+- `sharp-luau/src/paths.rs`: the ways through each function. `told.rs` is what a condition says, `flow.rs` what a variable can be at each place, and `loops.rs` the five kinds of loops
+- `sharp-luau/src/game/passed.rs`: which checks are on every path to a place
 - `sharp-luau/src/server.rs`: answers the plugin. `server/snapshot.rs` is what it knows about a game, and `server/playtests.rs` carries the news of playtests
 - `sharp-luau/src/studio.rs`: puts the plugin into Studio
 - `sharp-luau/src/bin/ChatRuleChecker.rs`: the download for Windows
