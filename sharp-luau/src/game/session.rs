@@ -160,6 +160,9 @@ struct Entry<'a> {
     learned: Arc<Learned<'a>>,
     /// It took too long to learn, so `learned` is empty.
     is_unread: bool,
+    /// This many steps weren't enough for it. The same ones would end at the same place, so it isn't tried again before
+    /// something is different.
+    gave_up: Option<u64>,
     mistakes: Option<Vec<Mistake>>,
     findings: Vec<Finding>,
     /// The facts about the game that the findings came from, also those that weren't there.
@@ -176,10 +179,13 @@ impl<'a> Entry<'a> {
     fn text(&self) -> Script<'a> {
         Script { name: Some(self.name), path: None, source: self.source, runs: self.item.runs }
     }
-    /// Does it still say the same about itself?
-    fn is_same(&self, item: &Item) -> bool {
+    fn is_unfinished(&self) -> bool {
+        self.is_due || self.gave_up.is_some()
+    }
+    /// Does it still say the same about itself? With more steps than before it might say more.
+    fn is_same(&self, item: &Item, steps: u64) -> bool {
         let is_same = |old: &Arc<str>, new: &Arc<str>| Arc::ptr_eq(old, new) || old == new;
-        !self.is_unread
+        !(self.is_unread && self.gave_up.is_none_or(|before| before < steps))
             && self.item.runs.side == item.runs.side
             && is_same(&self.item.name, &item.name)
             && is_same(&self.item.source, &item.source)
@@ -211,7 +217,7 @@ impl<'a> Index<'a> {
         loop {
             // If nobody waits for an answer any more, it isn't needed.
             match job {
-                Job::Check { ref items, .. } if self.is_worn(items) => return Some(job),
+                Job::Check { ref items, ref budget, .. } if self.is_worn(items, budget) => return Some(job),
                 Job::Check { items, numbers, budget, reply } => _ = reply.send(self.check(items, numbers, &budget)),
                 Job::Fix { findings, budget, reply } => _ = reply.send(self.check_fixes(&findings, &budget)),
             }
@@ -220,13 +226,13 @@ impl<'a> Index<'a> {
     }
 
     /// Is there no more room for these, or too much that nobody needs?
-    fn is_worn(&self, items: &[Item]) -> bool {
+    fn is_worn(&self, items: &[Item], budget: &Budget) -> bool {
         if self.game.is_none() {
             return false;
         }
         let live: usize = self.entries.iter().map(|entry| entry.source.len()).sum();
         // Each script needs at most two texts, and only new ones need any.
-        let new = items.len().saturating_sub(self.entries.len()) + self.changed(items);
+        let new = items.len().saturating_sub(self.entries.len()) + self.changed(items, budget.steps);
         self.is_over
             || self.texts.used() + 2 * new > self.texts.slots.len()
             || self.texts.bytes() - live > live.max(FEW_OLD_BYTES)
@@ -236,8 +242,8 @@ impl<'a> Index<'a> {
         self.entries.binary_search_by_key(&number, |entry| entry.item.number).ok()
     }
 
-    fn changed(&self, items: &[Item]) -> usize {
-        let is_same = |item: &&Item| self.position(item.number).is_some_and(|at| self.entries[at].is_same(item));
+    fn changed(&self, items: &[Item], steps: u64) -> usize {
+        let is_same = |item: &&Item| self.position(item.number).is_some_and(|at| self.entries[at].is_same(item, steps));
         items.len() - items.iter().filter(is_same).count()
     }
 
@@ -253,7 +259,12 @@ impl<'a> Index<'a> {
         counts.took = started.elapsed();
         Ok(Answer {
             findings: self.entries.iter().flat_map(|entry| &entry.findings).cloned().collect(),
-            unfinished: self.entries.iter().filter(|entry| entry.is_due).map(|entry| entry.item.number).collect(),
+            unfinished: self
+                .entries
+                .iter()
+                .filter(|entry| entry.is_unfinished())
+                .map(|entry| entry.item.number)
+                .collect(),
             counts,
         })
     }
@@ -272,7 +283,7 @@ impl<'a> Index<'a> {
         let plans: Vec<Plan> = items
             .into_iter()
             .map(|item| match self.position(item.number).map(|at| &self.entries[at]) {
-                Some(entry) if entry.is_same(&item) => Plan::Keep(item),
+                Some(entry) if entry.is_same(&item, budget.steps) => Plan::Keep(item),
                 old => {
                     let name = old.filter(|old| old.item.name == item.name);
                     let source = old.filter(|old| old.item.source == item.source);
@@ -299,7 +310,7 @@ impl<'a> Index<'a> {
             return Err(Stopped::Cancelled);
         }
         counts.parsed += learned.len();
-        let (news, reads) = self.take_over(plans, learned.into_iter(), counts);
+        let (news, reads) = self.take_over(plans, budget.steps, learned.into_iter(), counts);
         self.join(news, asset_numbers, counts);
         Ok(reads)
     }
@@ -308,6 +319,7 @@ impl<'a> Index<'a> {
     fn take_over(
         &mut self,
         plans: Vec<Plan<'a>>,
+        steps: u64,
         mut learned: impl Iterator<Item = Result<(Read<'a>, Learned<'a>), Over>>,
         counts: &mut Counts,
     ) -> (News<'a>, Vec<Option<Read<'a>>>) {
@@ -341,10 +353,12 @@ impl<'a> Index<'a> {
                 continue;
             };
             counts.changed += 1;
+            let mut gave_up = None;
             let (read, new) = match learned.next().expect("one for each") {
                 Ok((read, new)) => (Some(read), new),
-                // The others see an empty script for now, and the next check tries again.
-                Err(_) => {
+                // The others see an empty script for now.
+                Err(over) => {
+                    gave_up = (over == Over::Steps).then_some(steps);
                     let (parsed, file) = parse(&Script { source: "", ..script });
                     (None, learn(&parsed, file))
                 }
@@ -370,7 +384,8 @@ impl<'a> Index<'a> {
                 mistakes,
                 findings: Vec::new(),
                 asked: Box::default(),
-                is_due: true,
+                is_due: gave_up.is_none(),
+                gave_up,
                 item,
             });
             reads.push(read);
@@ -467,6 +482,12 @@ impl<'a> Index<'a> {
     ) -> Result<(), Stopped> {
         let Self { entries, game, .. } = &mut *self;
         let game = game.as_ref().expect("it was just put together");
+        for entry in entries.iter_mut() {
+            // One that couldn't be read is tried when it is learned, and never here.
+            let is_worth_it = entry.gave_up.is_none_or(|before| before < budget.steps);
+            entry.is_due =
+                if entry.is_unread { is_worth_it } else { entry.is_due || is_worth_it && entry.gave_up.is_some() };
+        }
         let due: Vec<usize> = (0..entries.len()).filter(|at| entries[*at].is_due && !entries[*at].is_unread).collect();
         counts.reused = entries.len() - entries.iter().filter(|entry| entry.is_due).count();
         counts.kept_findings = entries.iter().filter(|entry| !entry.is_due).map(|entry| entry.findings.len()).sum();
@@ -475,21 +496,24 @@ impl<'a> Index<'a> {
         let checked = on_all_cores(work, |(at, given): (usize, Option<Read<'a>>)| {
             let entry = &entries[at];
             let is_given = given.is_some();
+            let asker = Asker::noting(&CHECK);
             let result = within(budget, || {
                 let read = given.unwrap_or_else(|| read(&entry.text()));
                 let made = if entry.mistakes.is_none() { Some(mistakes(entry.source)) } else { None };
                 let known = entry.mistakes.as_ref().or(made.as_ref()).map_or(&[][..], Vec::as_slice);
-                let asker = Asker::noting(&CHECK);
-                let findings = check_one(&scripts, at, &read, known, game, &asker);
-                (findings, asker.asked(), made)
+                (check_one(&scripts, at, &read, known, game, &asker), made)
             });
-            (result, is_given)
+            (result, asker.asked(), is_given)
         });
         drop(scripts);
-        for (at, (result, is_given)) in due.into_iter().zip(checked) {
+        for (at, (result, asked, is_given)) in due.into_iter().zip(checked) {
             counts.parsed += usize::from(!is_given);
-            entries[at].findings.clear();
-            let Ok((mut findings, asked, mistakes)) = result else { continue };
+            let entry = &mut entries[at];
+            entry.findings.clear();
+            entry.asked = asked;
+            entry.gave_up = matches!(result, Err(Over::Steps)).then_some(budget.steps);
+            entry.is_due = result.is_err() && entry.gave_up.is_none();
+            let Ok((mut findings, mistakes)) = result else { continue };
             counts.checked += 1;
             findings.retain(|finding| finding.rule.on);
             for finding in &mut findings {
@@ -498,7 +522,7 @@ impl<'a> Index<'a> {
                 }
             }
             let entry = &mut entries[at];
-            (entry.findings, entry.asked, entry.is_due) = (findings, asked, false);
+            entry.findings = findings;
             entry.mistakes = mistakes.or(entry.mistakes.take());
         }
         if budget.is_cancelled() && entries.iter().any(|entry| entry.is_due) {

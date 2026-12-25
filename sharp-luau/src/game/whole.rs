@@ -346,6 +346,13 @@ impl<'a> Game<'a> {
         Ask { game: self, asker }
     }
 
+    pub fn place(&self, id: Id) -> usize {
+        self.starts[id.file as usize] as usize + id.index
+    }
+    pub fn size(&self) -> usize {
+        self.size
+    }
+
     pub fn set_asset_numbers(&mut self, numbers: Arc<Set<String>>) {
         self.asset_numbers = numbers;
     }
@@ -362,7 +369,7 @@ impl<'a> Game<'a> {
 
     /// For each function, which of the facts in `solved` it has. The highest bit is for running inside pcall.
     pub fn marks(&self, solved: u32) -> Marks<'a> {
-        let mut bits = self.derived.known.marks(self, self.size, solved);
+        let mut bits = self.derived.known.marks(self, solved);
         for (bits, safe) in bits.iter_mut().zip(&self.derived.safe) {
             *bits |= u32::from(*safe) << 31;
         }
@@ -478,10 +485,10 @@ impl<'w, 'a> Ask<'w, 'a> {
     }
     /// The number of a function among all functions.
     pub fn place(self, id: Id) -> usize {
-        self.game.starts[id.file as usize] as usize + id.index
+        self.game.place(id)
     }
     pub fn size(self) -> usize {
-        self.game.size
+        self.game.size()
     }
     /// All functions, in order. Only for what looks at the whole game anyway.
     pub fn all_records(self) -> impl Iterator<Item = (FileId, &'w Record<'a>)> {

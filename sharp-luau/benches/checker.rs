@@ -63,7 +63,12 @@ fn scripts(game: &Game) -> Vec<Script<'_>> {
 }
 
 /// The middle one of a few times, in milliseconds, and the last result.
-fn measure<T>(rounds: usize, mut work: impl FnMut(usize) -> T) -> (f64, T) {
+fn measure<T>(rounds: usize, work: impl FnMut(usize) -> T) -> (f64, T) {
+    let (times, last) = measure_all(rounds, work);
+    (times[times.len() / 2], last)
+}
+/// All times, the shortest first, and the last result.
+fn measure_all<T>(rounds: usize, mut work: impl FnMut(usize) -> T) -> (Vec<f64>, T) {
     let mut times = Vec::new();
     let mut last = None;
     for round in 0..rounds {
@@ -72,7 +77,7 @@ fn measure<T>(rounds: usize, mut work: impl FnMut(usize) -> T) -> (f64, T) {
         times.push(started.elapsed().as_secs_f64() * 1000.0);
     }
     times.sort_by(f64::total_cmp);
-    (times[times.len() / 2], last.expect("at least one round"))
+    (times, last.expect("at least one round"))
 }
 
 fn say(name: &str, n: usize, ms: f64, findings: usize) {
@@ -110,10 +115,12 @@ fn send(server: &Server, name: &Json, game: &[(String, String)], first: usize) {
     ask(server, "/scripts", &map(body));
 }
 
-fn answer(server: &Server, name: &Json) -> usize {
+fn checked(server: &Server, name: &Json) -> Json {
     let empty = || Json::List(Vec::new());
-    let answer = ask(server, "/check", &map([("check", name.clone()), ("numbers", empty()), ("items", empty())]));
-    answer.get("findings").and_then(Json::list).expect("findings").len()
+    ask(server, "/check", &map([("check", name.clone()), ("numbers", empty()), ("items", empty())]))
+}
+fn answer(server: &Server, name: &Json) -> usize {
+    checked(server, name).get("findings").and_then(Json::list).expect("findings").len()
 }
 
 fn open(server: &Server, game: &Game) -> Json {
@@ -124,19 +131,55 @@ fn open(server: &Server, game: &Game) -> Json {
     name
 }
 
-/// One script changes, and the server is asked again.
-fn edit(n: usize) {
+/// One script changes, and the server is asked again. `kind` is what changes in it. The first time is measured too,
+/// and at the end how much of the work was left out.
+fn edit(n: usize, kind: &str) {
     let mut game = game(n);
     let server = Server::default();
     let name = open(&server, &game);
-    answer(&server, &name);
-    let at = n / 2;
-    let (ms, found) = measure(5, |round| {
-        game[at].1 = format!("{}\n-- {round}", module(at + 1));
+    let (first, _) = measure(1, |_| answer(&server, &name));
+    let (times, last) = measure_all(40, |round| {
+        let at = (n / 2 + round * 7) % n;
+        let text = module(at + 1);
+        game[at].1 = match kind {
+            "edit" => format!("{text}\n-- {round}"),
+            "change inside a function" => text.replace("value * 2", &format!("value * {}", round + 3)),
+            // Whoever calls it has to know whether it filters now.
+            "change that others notice" => {
+                text.replace("total += index", "total += #game.TextService:FilterStringAsync(item.Name, 1)")
+            }
+            _ => panic!("unknown: {kind}"),
+        };
         send(&server, &name, &game[at..=at], at + 1);
-        answer(&server, &name)
+        checked(&server, &name)
     });
-    say("after an edit", n, ms, found);
+    let work = last.get("work").expect("what it did");
+    let count = |what: &str| work.get(what).and_then(Json::index).expect("a number");
+    let article = if kind == "edit" { "an" } else { "a" };
+    let of = |part: usize| times[(times.len() * part / 100).min(times.len() - 1)];
+    println!(
+        "{{\"name\":\"after {article} {kind}\",\"n\":{n},\"ms\":{:.1},\"p95_ms\":{:.1},\"first_ms\":{first:.1},\"parsed\":{},\"checked\":{},\"reused\":{},\"kept_mb\":{},\"peak_mb\":{}}}",
+        of(50),
+        of(95),
+        count("parsed"),
+        count("checked"),
+        count("reused"),
+        count("memory") >> 20,
+        shown(memory("VmHWM")),
+    );
+}
+
+/// A fix in a game that was checked just now, as the plugin asks for it.
+fn fix_now(n: usize) {
+    let mut game = game(n);
+    game.push(("Spinner".into(), LOOP.into()));
+    let server = Server::default();
+    let name = open(&server, &game);
+    let found = answer(&server, &name);
+    let ids = Json::List(vec![1.into()]);
+    let (ms, good) = measure(20, |_| ask(&server, "/fix", &map([("check", name.clone()), ("findings", ids.clone())])));
+    assert_eq!(good, map([("good", Json::List(vec![Json::Bool(true)]))]));
+    say("a fix after a check", n, ms, found);
 }
 
 fn fix(n: usize) {
@@ -224,12 +267,13 @@ fn main() {
         let number = || args.get(1).and_then(|n| n.parse().ok()).expect("a number");
         match args.first().map(String::as_str) {
             Some("size") => size(number()),
-            Some("edit") => edit(number()),
+            Some("edit") => edit(number(), args.get(2).map_or("edit", String::as_str)),
+            Some("fix-now") => fix_now(number()),
             Some("fix") => fix(number()),
             Some("growth") => growth(number(), args.get(2).expect("of what")),
             Some("soak") => soak(number() as u64),
             _ => {
-                eprintln!("Usage: size N | edit N | fix N | growth N WHAT | soak SECONDS");
+                eprintln!("Usage: size N | edit N [KIND] | fix N | fix-now N | growth N WHAT | soak SECONDS");
                 std::process::exit(2);
             }
         }

@@ -15,7 +15,7 @@ builds the plugin and runs every test that doesn't need Studio. It is the same a
 | `studio` | Makes the self-test for the real Studio, waits for you to open it, and counts its steps. Windows only | 3 min |
 | `conformance` | Luau's official scripts. `--only "calls gc"` runs some of them | 2 s |
 | `agreement` | Our interpreter against official Luau: 20,000 expressions, 127 examples, 331,252 results at special numbers, and 100,000 random cases. `--rounds N --seed N` | 10 s, and 2 min to build Luau once |
-| `random` | Random clicks and edits in the plugin, 60,000 damaged scripts, and 15,000 damaged official ones. `--rounds N --seed N` | 1 min |
+| `random` | Random clicks and edits in the plugin, random changes in the labelled games, 60,000 damaged scripts, and 15,000 damaged official ones. `--rounds N --seed N` | 1 min |
 | `accuracy` | How often each rule is right and what it misses: labelled examples and games, and 35 public projects that are downloaded once. See [tests/accuracy](../tests/accuracy/README.md) | 10 s, the first time some minutes |
 | `bench` | Times and memory. `--large` goes up to 20,000 scripts, `--compare FILE` compares with an earlier `bench.json`, and fails if something takes more than double | 1 min |
 | `overnight` | Constant garbage collection, new random numbers and edits, again and again. `--hours 8` | as long as you say |
@@ -89,6 +89,7 @@ Studio's. It refuses to run while another checker runs.
 | `tests/accuracy/` | The accuracy lab: labelled examples, games and public projects. Its README explains it |
 | `sharp-luau/tests/protocol.rs` | What the plugin and the program promise each other: versions, late messages, several windows, playtests |
 | `sharp-luau/tests/context.rs` | The same text in each kind of script and place |
+| `sharp-luau/tests/incremental.rs`, `stopping.rs` | After a change, the same findings as a complete check, with only the needed work, and how quickly a check stops |
 | `sharp-luau/tests/work.rs` | How much a check does: scripts read, functions followed, and steps. The numbers have to be exactly the same |
 | `sharp-luau/tests/names.rs` | The names that saved settings and other programs depend on, in `tests/stable-names.json` |
 | `tests/agreement/` | Cases for comparing our interpreter with official Luau |
@@ -228,6 +229,14 @@ and runs the tests each time. It needs the whole checkout, so run it in a copy w
 On 2026-12-25 the tests noticed 344 of 464 changes in these three files. The other 120 are places where a real mistake could hide,
 or changes that make no difference, such as one that only skips a shortcut. It isn't a part of `overnight`: it takes about 20 minutes on 4 cores, and
 somebody has to read its list. Run it after larger changes to these files, and look at what is new in `missed.txt`.
+
+The same for what a session remembers: for each kind of fact in `game/whole.rs`, a copy of the program didn't write down
+that a script asked for it. The tests in `tests/incremental.rs` notice 23 of the 27 kinds that are written down. The other
+four (`INSIDE`, `REDUCERS`, `SAFE`, `METHODS`) only change together with another kind that the same check asks for.
+
+    node tests/changes.mjs --rounds 40 --seed 1
+
+changes 35 public projects at random, and compares the findings with those of a complete check after every change.
 
 ## Measuring
 
