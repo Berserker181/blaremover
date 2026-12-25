@@ -28,7 +28,7 @@ impl Random {
 type Answer = BTreeMap<(String, &'static str), usize>;
 fn answer(scripts: &[(String, String)]) -> Answer {
     let game: Vec<Script> = (scripts.iter())
-        .map(|(path, source)| Script { name: path.rsplit('.').next(), path: Some(path), source })
+        .map(|(path, source)| Script { name: path.rsplit('.').next(), path: Some(path), source, ..Script::default() })
         .collect();
     let mut all = Answer::new();
     for finding in check_with_all(&game, &[]) {

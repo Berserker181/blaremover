@@ -5,6 +5,7 @@ use super::follow::{Seen, World};
 use super::learn::{kept, note_saves, record_flows, stored, Guards};
 use super::parse::{Func, Parsed};
 use super::rules;
+use super::side::Side;
 use super::token::Kind;
 use super::trace::{own, trace, Harmed};
 use super::util::{self, add, has_any, is_player_name, Set};
@@ -505,12 +506,20 @@ impl<'a> Checking<'_, 'a> {
     /// Checks everything that a player's message can reach.
     fn check_players(&mut self) {
         let p = self.p;
+        // A script on the player's device hears the server and not the players. If nobody said where it runs,
+        // LocalPlayer gives it away.
+        let on_device = match self.file.side {
+            Side::Client => true,
+            Side::Server => false,
+            Side::Unknown => p.mentions.contains("LocalPlayer"),
+        };
         for event in ["OnServerEvent", "OnServerInvoke"] {
-            let handlers = self.handlers_of(event);
-            self.check_all(handlers, NO_TRUST);
+            if self.file.side != Side::Client {
+                let handlers = self.handlers_of(event);
+                self.check_all(handlers, NO_TRUST);
+            }
         }
-        // With LocalPlayer it's a script on the player's device, which hears the server and not the players.
-        if !p.mentions.contains("LocalPlayer") {
+        if !on_device {
             for index in 1..=p.size() {
                 if p.is_name(index) && p.code(index + 1) == "(" && p.code(index - 1) != "function" {
                     let name = p.code(index);

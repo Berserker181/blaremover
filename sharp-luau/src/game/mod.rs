@@ -14,6 +14,7 @@ mod learn;
 mod links;
 mod parse;
 pub mod rules;
+pub mod side;
 mod token;
 mod trace;
 mod util;
@@ -29,17 +30,20 @@ use checker::Problem;
 use facts::{File, Game, OWN};
 use parse::Parsed;
 use rules::{rule, Rule};
+use side::Runs;
 
 use crate::diag::{LineMap, Severity};
 use crate::lint;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Default, Debug)]
 pub struct Script<'a> {
     /// The script's own name, which other scripts use to require it.
     pub name: Option<&'a str>,
     /// Its full place in the game.
     pub path: Option<&'a str>,
     pub source: &'a str,
+    /// Where and whether it runs. The default says nothing, for scripts that aren't in a game.
+    pub runs: Runs,
 }
 
 /// A place that a problem goes through.
@@ -110,6 +114,9 @@ fn code_at(source: &str, line: u32) -> String {
     format!("{}...", &text[..last])
 }
 
+/// Such a script is often left over. It can still be turned on or copied, so its problems are not hidden.
+const SWITCHED_OFF: &str = "This script is switched off (Enabled), so nothing happens until something turns it on.";
+
 fn finding(scripts: &[Script], script: usize, problem: Problem) -> Finding {
     let place = |script: usize, line: u32| Place { script, line, code: code_at(scripts[script].source, line) };
     let rule = rule(problem.rule);
@@ -127,7 +134,7 @@ fn finding(scripts: &[Script], script: usize, problem: Problem) -> Finding {
         why: problem.why.unwrap_or_else(|| rule.why.into()),
         todo: problem.todo.unwrap_or_else(|| rule.todo.into()),
         place: place(script, problem.line),
-        note: None,
+        note: scripts[script].runs.is_off.then(|| SWITCHED_OFF.into()),
         path: if path.len() > 1 { path } else { Vec::new() },
         edits: problem.edits,
     }
@@ -135,9 +142,14 @@ fn finding(scripts: &[Script], script: usize, problem: Problem) -> Finding {
 
 type Read<'a> = (Parsed<'a>, File<'a>);
 
+fn parse<'a>(script: &Script<'a>, index: usize) -> Read<'a> {
+    let (parsed, file) = Parsed::new(script.source, script.name, index);
+    (parsed, File { side: script.runs.side, ..file })
+}
+
 fn read<'a>(script: &Script<'a>, index: usize) -> Read<'a> {
     work::count(|work| work.scripts += 1);
-    Parsed::new(script.source, script.name, index)
+    parse(script, index)
 }
 
 /// Learns every script. `numbers` are the names of value objects that hold an asset number.
@@ -164,7 +176,9 @@ fn errors(scripts: &[Script], index: usize, known: &[Finding]) -> Vec<Finding> {
         let unreadable = error.rule == "Syntax";
         let rule = if unreadable { "broken-script" } else { "failing-line" };
         let problem = Problem::new(rule, line);
-        found.push(Finding { note: Some(error.message), ..finding(scripts, index, problem) });
+        let found_here = finding(scripts, index, problem);
+        let note = found_here.note.map_or_else(|| error.message.clone(), |off| format!("{}. {off}", error.message));
+        found.push(Finding { note: Some(note), ..found_here });
         if unreadable {
             break; // One mistake often causes more of these further down.
         }
@@ -214,7 +228,7 @@ pub fn check_fixes(scripts: &[Script], numbers: &[&str], findings: &[&Finding]) 
         let Some(script) = scripts.get(index) else { return false };
         let Some(fixed) = apply(script.source, finding) else { return false };
         let count = |source: &str| {
-            let (parsed, file) = Parsed::new(source, script.name, index);
+            let (parsed, file) = parse(&Script { source, ..*script }, index);
             let problems = checker::check(&parsed, file, Some(&game));
             let errors = lint::check(source.as_bytes());
             let errors = || errors.iter().filter(|error| error.severity == Severity::Error);

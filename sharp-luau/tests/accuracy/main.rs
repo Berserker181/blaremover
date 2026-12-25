@@ -48,7 +48,7 @@ fn labelled_examples() {
             })
             .collect();
         let game: Vec<Script> =
-            sources.iter().map(|(name, source)| Script { name: Some(name), path: Some(name), source }).collect();
+            sources.iter().map(|(name, source)| Script { name: Some(name), path: Some(name), source, ..Script::default() }).collect();
         let found = check(&game, &[]);
         let found: BTreeSet<&str> = found.iter().map(|finding| finding.rule.name).collect();
         let wanted = texts(case.get("want").expect("want"));

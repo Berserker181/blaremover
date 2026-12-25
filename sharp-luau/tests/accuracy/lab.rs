@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+use sharp_luau::game::side::Runs;
 use sharp_luau::game::{check_with_all, rules, Finding, Script};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -33,6 +34,8 @@ pub struct Game {
     pub family: String,
     /// The full name and the source of each script. The labels are gone from the source.
     pub scripts: Vec<(String, String)>,
+    /// The class of each script.
+    pub classes: Vec<String>,
     pub labels: Vec<Label>,
     /// Problems that no rule is about.
     pub uncovered: Vec<String>,
@@ -47,7 +50,7 @@ const CLASSES: [&str; 3] = ["Script", "LocalScript", "ModuleScript"];
 /// Reads a game. Every mistake in the file gives an error, so that no label is lost quietly.
 pub fn parse(name: &str, text: &str) -> Result<Game, String> {
     let mut game =
-        Game { name: name.into(), family: String::new(), scripts: vec![], labels: vec![], uncovered: vec![] };
+        Game { name: name.into(), family: String::new(), scripts: vec![], classes: vec![], labels: vec![], uncovered: vec![] };
     let mut about = false;
     let mut line_in_script = 0;
     for (index, line) in text.lines().enumerate() {
@@ -60,6 +63,7 @@ pub fn parse(name: &str, text: &str) -> Result<Game, String> {
                 return wrong("a class that has no source");
             }
             game.scripts.push((path.into(), String::new()));
+            game.classes.push(class.into());
             line_in_script = 0;
             continue;
         }
@@ -172,7 +176,11 @@ pub fn find(game: &Game) -> Vec<Finding> {
     let scripts: Vec<Script> = game
         .scripts
         .iter()
-        .map(|(path, source)| Script { name: path.rsplit('.').next(), path: Some(path), source })
+        .zip(&game.classes)
+        .map(|((path, source), class)| {
+            let runs = Runs::new(class, None, None, path.split('.').next());
+            Script { name: path.rsplit('.').next(), path: Some(path), source, runs }
+        })
         .collect();
     check_with_all(&scripts, &[])
 }

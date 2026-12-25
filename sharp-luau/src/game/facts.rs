@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use super::side::Side;
 use super::util::{Map, Ordered, Set};
 
 /// A position in a script's tokens. The first token is 1, and code may look a
@@ -290,6 +291,8 @@ pub struct File<'a> {
     pub whole: Option<usize>,
     pub hears_players: bool,
     pub limited: bool,
+    /// Where the script runs, if that is known.
+    pub side: Side,
 }
 
 /// Something that runs before the handlers of a router, or that is given to a helper.

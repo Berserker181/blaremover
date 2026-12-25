@@ -5,6 +5,7 @@ use super::facts::{self, At, Harm, Step, OWN};
 use super::follow::Seen;
 use super::learn::Guards;
 use super::parse::{is_frame_event, Range};
+use super::side::Side;
 use super::token::Kind;
 use super::trace::own;
 use super::util::{is_money, Set};
@@ -347,8 +348,12 @@ impl<'a> Checking<'_, 'a> {
         let p = self.p;
         let mut local_players: Set<&str> = std::iter::once("LocalPlayer").collect();
         let mut local_stats: Set<&str> = Set::default();
-        let is_local = p.mentions.contains("LocalPlayer");
-        let any = |first: At, last: At, names: &Set<&str>| (first..=last).any(|at| names.contains(p.code(at)));
+        let side = self.file.side;
+        // On a player's device it doesn't matter how the script found the player.
+        let is_client = side == Side::Client;
+        let is_local = is_client || side == Side::Unknown && p.mentions.contains("LocalPlayer");
+        let any =
+            |first: At, last: At, names: &Set<&str>| is_client || (first..=last).any(|at| names.contains(p.code(at)));
         let is_stats = |first: At, last: At| (first..=last).any(|at| p.code(at) == "leaderstats");
         for index in 1..=p.size() {
             let value = p.code(index);

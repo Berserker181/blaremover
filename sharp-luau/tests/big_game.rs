@@ -65,7 +65,7 @@ fn finds_five_buried_problems() {
         "local part = script.Parent\nwhile true do\n\tpart.CFrame *= CFrame.Angles(0, 1, 0)\nend".into(),
     );
     let game: Vec<Script> =
-        scripts.iter().map(|(name, source)| Script { name: Some(name), path: Some(name), source }).collect();
+        scripts.iter().map(|(name, source)| Script { name: Some(name), path: Some(name), source, ..Script::default() }).collect();
 
     let started = Instant::now();
     let found = check(&game, &[]);
@@ -88,7 +88,7 @@ fn finds_five_buried_problems() {
     // One enormous script must not take long either.
     let huge: String = (1..=60).map(|n| module(n).replace(&format!("return Module{n}"), "\n")).collect();
     let started = Instant::now();
-    check(&[Script { name: Some("Huge"), path: None, source: &huge }], &[]);
+    check(&[Script { name: Some("Huge"), path: None, source: &huge, ..Script::default() }], &[]);
     assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
 }
 
@@ -104,7 +104,7 @@ fn shared_names_do_not_slow_it_down() {
     };
     let scripts: Vec<(String, String)> = (0..3000).map(|n| (format!("Class{n}"), class(n))).collect();
     let game: Vec<Script> =
-        scripts.iter().map(|(name, source)| Script { name: Some(name), path: Some(name), source }).collect();
+        scripts.iter().map(|(name, source)| Script { name: Some(name), path: Some(name), source, ..Script::default() }).collect();
     let started = Instant::now();
     check(&game, &[]);
     assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
@@ -117,7 +117,7 @@ fn a_value_that_is_used_twice_in_each_line_does_not_double() {
     let source =
         format!("script.Say.OnServerEvent:Connect(function(player, value)\n{lines}\tworkspace.Sign.Text = value\nend)");
     let started = Instant::now();
-    let found = check(&[Script { name: Some("Mix"), path: Some("Mix"), source: &source }], &[]);
+    let found = check(&[Script { name: Some("Mix"), path: Some("Mix"), source: &source, ..Script::default() }], &[]);
     assert!(found.iter().any(|finding| finding.rule.name == "unfiltered-text"), "it still follows the value");
     assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
 }

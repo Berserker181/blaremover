@@ -123,8 +123,8 @@ fn run(source: &[u8]) {
     let half = text.floor_char_boundary(text.len() / 2);
     game::check(
         &[
-            Script { name: Some("Damaged"), path: Some("Damaged"), source: &text },
-            Script { name: Some("Half"), path: Some("Half"), source: &text[half..] },
+            Script { name: Some("Damaged"), path: Some("Damaged"), source: &text, ..Script::default() },
+            Script { name: Some("Half"), path: Some("Half"), source: &text[half..], ..Script::default() },
         ],
         &[],
     );

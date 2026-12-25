@@ -79,7 +79,7 @@ struct Check {
 
 impl Check {
     fn scripts(&self) -> Vec<Script<'_>> {
-        self.scripts.values().map(|s| Script { name: Some(&s.name), path: Some(&s.path), source: &s.source }).collect()
+        self.scripts.values().map(|s| Script { name: Some(&s.name), path: Some(&s.path), source: &s.source, ..Script::default() }).collect()
     }
 
     fn numbers(&self) -> Vec<&str> {

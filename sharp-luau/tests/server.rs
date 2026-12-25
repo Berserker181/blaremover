@@ -119,7 +119,7 @@ fn checks_a_game_and_fixes_it() {
 #[test]
 fn refuses_a_fix_that_breaks_the_script() {
     let source = "while true do\n\tspin()\nend";
-    let scripts = [Script { name: Some("Main"), path: Some("Main"), source }];
+    let scripts = [Script { name: Some("Main"), path: Some("Main"), source, ..Script::default() }];
     let good = game::check(&scripts, &[]).remove(0);
     let mut unfinished = good.clone();
     unfinished.edits[0].text = " task.wait(".into();

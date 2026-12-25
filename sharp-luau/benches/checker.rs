@@ -57,7 +57,7 @@ fn game(size: usize) -> Game {
 }
 
 fn scripts(game: &Game) -> Vec<Script<'_>> {
-    game.iter().map(|(name, source)| Script { name: Some(name), path: Some(name), source }).collect()
+    game.iter().map(|(name, source)| Script { name: Some(name), path: Some(name), source, ..Script::default() }).collect()
 }
 
 /// The middle one of a few times, in milliseconds, and the last result.
@@ -172,7 +172,7 @@ fn growth(n: usize, only: &str) {
         }
         _ => panic!("unknown: {only}"),
     };
-    let (ms, found) = measure(1, |_| check(&[Script { name: Some("A"), path: Some("A"), source: &source }], &[]).len());
+    let (ms, found) = measure(1, |_| check(&[Script { name: Some("A"), path: Some("A"), source: &source, ..Script::default() }], &[]).len());
     say(only, n, ms, found);
 }
 

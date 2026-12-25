@@ -36,7 +36,7 @@ fn problems(rule: &str, text: &str) -> Vec<String> {
     let parts = parts(text, rule);
     for part in &parts {
         let scripts: Vec<Script> = (part.scripts.iter())
-            .map(|(path, source)| Script { name: path.rsplit('.').next(), path: Some(path), source })
+            .map(|(path, source)| Script { name: path.rsplit('.').next(), path: Some(path), source, ..Script::default() })
             .collect();
         let found = check_with_all(&scripts, &[]);
         let speaks = found.iter().any(|finding| finding.rule.name == rule);
