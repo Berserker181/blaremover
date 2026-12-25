@@ -227,8 +227,9 @@ local function withProgram(self: Session, work: () -> ())
 	end
 end
 
--- Makes the list fit the game again. `changed` is what surely needs a look, but names, spawns and everything else
--- that Studio is quiet about are compared too. `step` runs between small pieces of work and may wait.
+-- Makes the list fit the game again. `changed` is what surely needs a look, but everything that Studio can be
+-- quiet about is compared too: names, spawns, and scripts that other tools write to. `step` runs between small
+-- pieces of work and may wait.
 -- Returns whether the findings changed. If it stops with an error, the next call carries on where this one stopped.
 function Session.update(self: Session, changed: { [Instance]: boolean }, step: (() -> ())?): boolean
 	if self.check == "" then
@@ -240,7 +241,7 @@ function Session.update(self: Session, changed: { [Instance]: boolean }, step: (
 	end
 	for _, item in self.known do
 		pause()
-		if not item.target:IsDescendantOf(game) or Scanner.pathOf(item.target) ~= item.path then
+		if not item.target:IsDescendantOf(game) or Scanner.pathOf(item.target) ~= item.path or Scanner.read(item.target) ~= item.source then
 			self.changed[item.target] = true
 		end
 	end

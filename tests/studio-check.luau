@@ -1,112 +1,342 @@
--- Added after the plugin by tests/studio-test.mjs. Runs in the real Studio, only in the test place,
--- and prints what it finds, because a script can't press a plugin's buttons for us.
+-- Added after the plugin and the shared tests by tests/studio-test.mjs. Runs in the real Studio, only in the test
+-- place, and prints what it finds, because a script can't press a plugin's buttons for us.
+-- "CRC WANT off" and "CRC WANT on" ask tests/studio-run.mjs to stop and start the checker program.
 local marker = game:GetService("ServerStorage"):FindFirstChild("ChatRuleCheckerSelfTest")
-if marker then
+local StudioTestService: any = game:GetService("StudioTestService" :: any)
+if marker and RunService:IsRunning() then
+	-- This copy of the plugin is inside the playtest that the one below starts.
+	if RunService:IsServer() then
+		task.delay(8, function() StudioTestService:EndTest("done") end)
+	end
+elseif marker then
 	task.spawn(function()
-		local failures = 0
-		local function check(name: string, ok: boolean, detail: any?)
-			failures += if ok then 0 else 1
+		local s = { game = game:GetService("ServerScriptService"), gui = game:GetService("StarterGui") }
+		local failures, passes = 0, 0
+		local function report(name: string, ok: boolean, detail: any?)
+			if ok then passes += 1 else failures += 1 end
 			print(`CRC {if ok then "PASS" else "FAIL"} {name}{if detail ~= nil then ": " .. tostring(detail) else ""}`)
 		end
-		local function step(name: string, body: () -> ())
-			local ok, problem = pcall(body)
-			if not ok then
-				check(name, false, problem)
+		local function step(name: string, body: () -> any)
+			local ok, detail = pcall(body)
+			report(name, ok, detail)
+		end
+		local function texts(): { any }
+			local list = {}
+			for _, object: any in widget:GetDescendants() do
+				if (object:IsA("TextLabel") or object:IsA("TextButton") or object:IsA("TextBox")) and object.Visible then table.insert(list, object) end
 			end
+			return list
 		end
 		local function onScreen(text: string): any
-			for _, object in widget:GetDescendants() do
-				if (object:IsA("TextLabel") or object:IsA("TextButton") or object:IsA("TextBox")) and string.find(object.Text, text, 1, true) then
-					return object
-				end
+			for _, object in texts() do
+				if string.find(object.Text, text, 1, true) then return object end
 			end
 			return nil
 		end
+		-- Waits for something, because Studio needs its time.
+		local function waitFor(what: string, ready: () -> any, seconds: number?): number
+			local started = os.clock()
+			while not ready() do
+				if os.clock() - started > (seconds or 15) then error(`waited in vain for {what}`, 0) end
+				task.wait(0.05)
+			end
+			return os.clock() - started
+		end
+		local function waitForText(text: string, seconds: number?): number
+			return waitFor(`"{text}"`, function() return onScreen(text) end, seconds)
+		end
+		local function idle() waitFor("the end of the work", function() return not busy end, 60) end
+		local function has(rule: string, where: string?): any
+			for _, finding in session.findings do
+				if finding.rule == rule and (not where or finding.where == where) then return finding end
+			end
+			return nil
+		end
+		local function newScript(name: string, source: string, parent: Instance): any
+			local made = Instance.new("Script") :: any
+			made.Name, made.Source, made.Parent = name, source, parent
+			return made
+		end
+		local LOOP = "while true do\n\tscript.Parent.Transparency += 0.1\nend"
+
 		task.wait(3)
 		widget.Enabled = true
 		task.wait(1)
+		print("CRC INFO " .. string.gsub(details(), "\n", " | "))
+		local before = { off = settingsStore.off, views = settingsStore.views }
+		report("shared tests", runTests("CRC SHARED ") == 0)
 
-		step("scan", function()
-			local before = os.clock()
-			scan()
-			showResults()
-			check("scan", current.scripts > 0, status.Text)
-			print(`CRC INFO took {math.round((os.clock() - before) * 1000)}ms`)
-		end)
-		task.wait(1)
-		step("results are on screen", function()
-			for _, finding in current.findings do
+		step("a check finds what is in the test place", function()
+			local started = os.clock()
+			check()
+			idle()
+			local took = math.round((os.clock() - started) * 1000)
+			for _, finding in session.findings do
 				local way = {}
-				for _, place in finding.path or {} do
-					table.insert(way, `{place.where}:{place.line}`)
-				end
+				for _, place in finding.path or {} do table.insert(way, `{place.where}:{place.line}`) end
 				print(`CRC FOUND {finding.rule} {finding.where}:{finding.line} {table.concat(way, " > ")}`)
 			end
-			local texts, squeezed = 0, 0
-			for _, object in results:GetDescendants() do
-				if (object:IsA("TextLabel") or object:IsA("TextButton")) and object.Visible then
-					texts += 1
-					if object.AbsoluteSize.Y < object.TextBounds.Y - 1 or object.AbsoluteSize.X < 20 then
-						squeezed += 1
-						print(`CRC SQUEEZED "{object.Text}" {tostring(object.AbsoluteSize)} needs {tostring(object.TextBounds)}`)
+			for _, rule in { "unfiltered-text", "client-amount", "missing-function", "freezing-loop", "broken-script", "failing-line" } do
+				assert(has(rule), rule .. " wasn't found")
+			end
+			assert(not has("broken-script", "ServerScriptService.NewSyntax"), "if local is called broken")
+			return `{session.scripts} scripts, {#session.findings} problems, {took} ms`
+		end)
+		task.wait(1)
+		step("no text is cut off", function()
+			settingsStore:turnOff("odd-name", false)
+			local squeezed, count = 0, 0
+			for _, object in texts() do
+				count += 1
+				if object.Text ~= "" and object.AbsoluteSize.Y > 0 and (object.AbsoluteSize.Y < object.TextBounds.Y - 1 or object.AbsoluteSize.X < 20) then
+					squeezed += 1
+					print(`CRC SQUEEZED "{object.Text}" {tostring(object.AbsoluteSize)} needs {tostring(object.TextBounds)}`)
+				end
+			end
+			assert(squeezed == 0 and count > 20, `{squeezed} of {count}`)
+			return `{count} texts`
+		end)
+		step("the page says where to start", function() return assert(onScreen("Start here: "), "no advice").Text end)
+		step("opens a script at the right line, and shows only its problems", function()
+			local finding = assert(has("client-amount"))
+			local place = finding.path and finding.path[#finding.path] or finding
+			openPlace({ target = finding.target, line = finding.line })
+			waitFor("the script", function() return ScriptEditorService:FindScriptDocument(finding.target) end)
+			task.wait(1)
+			local line = ScriptEditorService:FindScriptDocument(finding.target):GetSelectionStart()
+			assert(line == finding.line, `the cursor is on line {line}, not {finding.line}`)
+			waitForText("Open script ")
+			assert(place)
+		end)
+		step("typing in an open script updates the list", function()
+			local made = newScript("Typed", "print(1)", s.game)
+			waitFor("the script in the list", function() return session.idOf[made] end)
+			ScriptEditorService:OpenScriptDocumentAsync(made)
+			waitFor("the script", function() return ScriptEditorService:FindScriptDocument(made) end)
+			ScriptEditorService:FindScriptDocument(made):EditTextAsync(LOOP, 1, 1, 1, 9)
+			local took = waitFor("the problem", function() return has("freezing-loop", "ServerScriptService.Typed") end)
+			waitForText("NEW: ServerScriptService.Typed")
+			ScriptEditorService:FindScriptDocument(made):CloseAsync()
+			made.Parent = nil
+			waitFor("its end", function() return not has("freezing-loop", "ServerScriptService.Typed") end)
+			return string.format("after %.1f s", took)
+		end)
+		step("a script that something else changes updates the list", function()
+			local made = newScript("Quiet", "print(1)", s.game)
+			waitFor("the script in the list", function() return session.idOf[made] end)
+			made.Source = LOOP
+			local took = waitFor("the problem", function() return has("freezing-loop", "ServerScriptService.Quiet") end)
+			made.Name = "Renamed"
+			waitFor("the new name", function() return has("freezing-loop", "ServerScriptService.Renamed") end)
+			made:Destroy()
+			waitFor("its end", function() return not has("freezing-loop", "ServerScriptService.Renamed") end)
+			return string.format("after %.1f s", took)
+		end)
+		step("moved spawns and deleted text boxes update the list", function()
+			local spawn = Instance.new("SpawnLocation")
+			spawn.Name, spawn.Anchored, spawn.Position, spawn.Parent = "TestSpawn", true, Vector3.new(200, 10, 200), workspace
+			local box = Instance.new("TextBox")
+			box.Name, box.Parent = "TestBox", s.gui
+			waitFor("the box", function() return has("text-box", "StarterGui.TestBox") end)
+			assert(not has("spawn-in-void", "Workspace.TestSpawn"), "a good spawn is reported")
+			spawn.Position = Vector3.new(0, workspace.FallenPartsDestroyHeight - 50, 0)
+			waitFor("the spawn", function() return has("spawn-in-void", "Workspace.TestSpawn") end)
+			spawn.Position = Vector3.new(200, 10, 200)
+			local block = Instance.new("Part")
+			block.Anchored, block.Size, block.Position, block.Parent = true, Vector3.new(8, 8, 8), Vector3.new(200, 14, 200), workspace
+			waitFor("the blocked spawn", function() return has("spawn-blocked", "Workspace.TestSpawn") end)
+			block:Destroy()
+			spawn:Destroy()
+			box:Destroy()
+			waitFor("their end", function() return not has("spawn-blocked", "Workspace.TestSpawn") and not has("text-box", "StarterGui.TestBox") end)
+		end)
+		step("a fix is written, and Studio's own undo and redo know it", function()
+			local finding = assert(has("freezing-loop"))
+			local target, source = finding.target, Scanner.read(finding.target)
+			fix({ finding })
+			idle()
+			local fixed = Scanner.read(target)
+			assert(fixed ~= source, "nothing was written: " .. session.scripts)
+			assert(not has("freezing-loop", finding.where), "the problem is still listed")
+			ChangeHistoryService:Undo()
+			waitFor("Studio's undo", function() return Scanner.read(target) == source end)
+			waitFor("the problem again", function() return has("freezing-loop", finding.where) end)
+			ChangeHistoryService:Redo()
+			waitFor("Studio's redo", function() return Scanner.read(target) == fixed end)
+			waitFor("the solved problem", function() return not has("freezing-loop", finding.where) end)
+			idle()
+			move(true)
+			idle()
+			assert(Scanner.read(target) == source, "the plugin's undo didn't work")
+			move(false)
+			idle()
+			assert(Scanner.read(target) == fixed, "the plugin's redo didn't work")
+			move(true)
+			idle()
+		end)
+		step("many fixes are one step for Studio's undo", function()
+			local folder, made = Instance.new("Folder"), {}
+			folder.Name = "Many"
+			for index = 1, 100 do made[index] = newScript("Many" .. index, LOOP, folder) end
+			folder.Parent = s.game
+			waitFor("all scripts", function() return session.idOf[made[100]] and has("freezing-loop", "ServerScriptService.Many.Many100") end)
+			idle()
+			local wanted = {}
+			for _, finding in session.findings do
+				if finding.rule == "freezing-loop" and finding.target.Parent == folder then table.insert(wanted, finding) end
+			end
+			local started = os.clock()
+			fix(wanted)
+			idle()
+			local took = math.round((os.clock() - started) * 1000)
+			local function changed(): number
+				local count = 0
+				for _, one in made do count += if Scanner.read(one) ~= LOOP then 1 else 0 end
+				return count
+			end
+			assert(changed() == 100, `{changed()} of 100 are fixed`)
+			ChangeHistoryService:Undo()
+			waitFor("Studio's undo", function() return changed() == 0 end)
+			folder:Destroy()
+			waitFor("their end", function() return not has("freezing-loop", "ServerScriptService.Many.Many1") end)
+			return `100 fixes in {took} ms`
+		end)
+		step("a model with hidden code gives a warning, and can be removed and brought back", function()
+			local model = Instance.new("Model")
+			model.Name = "Free Car"
+			newScript("Engine", "require(1234567890)", model)
+			model.Parent = workspace
+			waitForText('"Free Car", which you just added, may not be safe')
+			assert(Session.remove(model) and model.Parent == nil, "not removed")
+			ChangeHistoryService:Undo()
+			waitFor("Studio's undo", function() return model.Parent == workspace end)
+			model:Destroy()
+		end)
+		step("the filters, presets and the selection work", function()
+			idle()
+			show()
+			Selection:Set({ assert(has("client-amount")).target })
+			window.setInside(Selection:Get())
+			assert(onScreen("ServerScriptService.Reward") and not onScreen("ServerScriptService.HalfWritten, line"), "the selection doesn't filter")
+			window.setInside(nil)
+			for _, name in { "Security", "Roblox rules", "Broken things" } do assert(onScreen(name), name) end
+		end)
+		step("settings stay in Studio's own file, also with difficult text", function()
+			local view = { name = 'a "b" \\ c.d', text = 'x "y z" \\', labels = { "Bug", "Hackable" }, new = true, fixable = false }
+			settingsStore:saveView(view)
+			settingsStore:turnOff("odd-name", true)
+			local again = Settings.new(plugin, "SelfTest")
+			local found
+			for _, one in again.views do if one.name == view.name then found = one end end
+			local isOff = again:isOff("odd-name")
+			again:ignore('r|A.B|print("a.b")\n\\')
+			local kept = Settings.new(plugin, "SelfTest"):isIgnored('r|A.B|print("a.b")\n\\')
+			local text = again:export()
+			local moved = again:import(text)
+			settingsStore:removeView(view.name)
+			settingsStore:turnOff("odd-name", false)
+			again:showIgnored()
+			equal(found, view)
+			assert(isOff and kept and moved, `{isOff} {kept} {moved}`)
+			assert(before)
+		end)
+		step("the program stops in the middle of a fix: undo works, and the list recovers", function()
+			local finding = assert(has("freezing-loop"))
+			local target, source = finding.target, Scanner.read(finding.target)
+			local send = Program.send
+			Program.send = function(...)
+				-- The fix is written now, and the program doesn't know it yet.
+				Program.send = send
+				print("CRC WANT off")
+				waitFor("the program to stop", function() return not pcall(Program.start) end, 60)
+				return send(...)
+			end
+			fix({ finding })
+			idle()
+			Program.send = send
+			assert(Scanner.read(target) ~= source, "it was written")
+			waitForText("The checker program isn't running")
+			waitForText("Undo last fix")
+			move(true)
+			idle()
+			assert(Scanner.read(target) == source, "undo didn't work without the program")
+			local made = newScript("Meanwhile", LOOP, s.game)
+			task.wait(4)
+			assert(not has("freezing-loop", "ServerScriptService.Meanwhile"))
+			print("CRC WANT on")
+			local took = waitFor("the edit from the meantime", function() return has("freezing-loop", "ServerScriptService.Meanwhile") end, 60)
+			made:Destroy()
+			waitFor("its end", function() return not has("freezing-loop", "ServerScriptService.Meanwhile") end)
+			return string.format("up to date %.1f s after asking for the program", took)
+		end)
+		step("a big game: time, freezes and quiet work", function()
+			idle()
+			for _, size in { { 10000, 1000 }, { 50000, 5000 } } do
+				local folder = Instance.new("Folder")
+				folder.Name = "Big"
+				local at: Instance = folder
+				local BODY = string.rep("local part = script.Parent\npart.Touched:Connect(function(hit)\n\tprint(hit.Name)\nend)\n", 10)
+				for index = 1, size[1] do
+					if index % 50 == 1 then
+						at = Instance.new("Model")
+						at.Parent = folder
+					end
+					if index % (size[1] // size[2]) == 0 then
+						newScript("S" .. index, BODY, at)
+					else
+						Instance.new("Part").Parent = at
 					end
 				end
+				settingsStore.values.watch = false
+				folder.Parent = game:GetService("ServerStorage")
+				task.wait(3)
+				local longest = 0
+				local connection = RunService.Heartbeat:Connect(function(passed) longest = math.max(longest, passed) end)
+				task.wait(0.5)
+				longest = 0
+				local started = os.clock()
+				check()
+				idle()
+				local took, frame = os.clock() - started, longest
+				task.wait(1)
+				longest = 0
+				started = os.clock()
+				session:update({}, newBreather(SECONDS_PER_QUIET_STEP))
+				local quiet, quietFrame = os.clock() - started, longest
+				task.wait(1)
+				local base = 0
+				longest = 0
+				task.wait(1)
+				base = longest
+				connection:Disconnect()
+				print(string.format("CRC SIZE %d things, %d scripts: check %d ms, longest frame %d ms; quiet look %d ms, longest frame %d ms; doing nothing, longest frame %d ms", size[1], session.scripts, took * 1000, frame * 1000, quiet * 1000, quietFrame * 1000, base * 1000))
+				folder:Destroy()
+				task.wait(1)
+				settingsStore.values.watch = true
+				waitFor("the small game again", function() return not busy and session.scripts < 100 end, 60)
 			end
-			check("results are on screen", texts > 10 and squeezed == 0, `{texts} texts, {squeezed} cut off, page is {page.AbsoluteCanvasSize.Y} tall`)
-			check("the way through scripts is on screen", onScreen("then ") ~= nil)
 		end)
-		step("opens a script at the right line", function()
-			local place
-			for _, finding in current.findings do
-				if finding.path then
-					place = finding.path[#finding.path]
-				end
+		step("a playtest brings its errors back to the list", function()
+			local result = StudioTestService:ExecutePlayModeAsync("CRC")
+			waitFor("errors from the playtest", function() return has("test-error") end, 30)
+			local finding = has("test-error")
+			assert(finding.target and finding.line, "the error has no place")
+			return `{tostring(result)}: {finding.where}:{finding.line} {finding.note}`
+		end)
+		print("CRC LOOK")
+		task.wait(10) -- Time to take a picture of the panel.
+		step("a plugin that stops leaves nothing behind", function()
+			cleaner:clean()
+			local requests = 0
+			local send = Program.send
+			Program.send = function(...)
+				requests += 1
+				return send(...)
 			end
-			status.Text = "ready"
-			openPlace({ target = place.target, line = place.line })
-			task.wait(2)
-			local document = ScriptEditorService:FindScriptDocument(place.target)
-			local line = if document then document:GetSelectionStart() else -1
-			check("opens a script at the right line", document ~= nil and line == place.line and status.Text == "ready", `wanted line {place.line}, cursor on {line}, {status.Text}`)
+			newScript("After", LOOP, s.game)
+			task.wait(6)
+			assert(requests == 0, "it still works")
 		end)
-		step("fixes and undoes", function()
-			for _, finding in current.findings do
-				if finding.fix then
-					local target, rule = finding.target, finding.rule
-					local source = readSource(target) :: string
-					local count = #current.findings
-					local fixed = Program.fix(current.check, finding.id)
-					check("makes a fix", fixed ~= nil, rule)
-					check("writes the fix", change(target, source, fixed :: string))
-					check("the script really changed", readSource(target) == fixed)
-					check("the problem is gone", #current.findings == count - 1, `{count} before, {#current.findings} after`)
-					check("puts it back", change(target, fixed :: string, source) and readSource(target) == source)
-					check("the problem is back", #current.findings == count)
-					showResults()
-					return
-				end
-			end
-			check("fixes and undoes", false, "no finding with a fix")
-		end)
-		step("remembers what is ignored", function()
-			plugin:SetSetting("ChatRuleChecker_SelfTest", { ["a|b"] = true })
-			local kept = plugin:GetSetting("ChatRuleChecker_SelfTest")
-			plugin:SetSetting("ChatRuleChecker_SelfTest", nil)
-			check("remembers what is ignored", type(kept) == "table" and kept["a|b"] == true)
-		end)
-		step("sends as much as Studio allows", function()
-			local text = string.rep("-- a comment that fills the script\n", 25_000)
-			local scripts = {}
-			for id = 1, 12 do
-				scripts[id] = { id = id, name = "Big" .. id, path = "Big" .. id, source = text }
-			end
-			local before = os.clock()
-			local refused = Program.send(Program.start(), scripts)
-			check("sends as much as Studio allows", #refused == 0, `{#text * #scripts // 1024} KB in {math.round((os.clock() - before) * 1000)}ms`)
-		end)
-		step("report", function()
-			check("report", #Report.toText(current.findings, current.scripts, current.unread) > 200)
-		end)
-		print(`CRC DONE {failures} failed`)
+		print(`CRC DONE {passes} passed, {failures} failed`)
 	end)
 end

@@ -17,9 +17,12 @@ local Watcher = require("./Watcher")
 local Window = require("./Window")
 
 local VERSION = "2.0"
-local SECONDS_PER_STEP = 0.03
+-- How long to work before Studio gets a turn. Less for what happens while the person does something else.
+local SECONDS_PER_STEP, SECONDS_PER_QUIET_STEP = 0.03, 0.005
 -- How often to look for what Studio doesn't tell, such as a new name. Looking may take a tenth of the time at most.
 local LOOK_EVERY, LOOK_SHARE = 3, 10
+-- How long the answer to a click stays, when the list is updated right after it.
+local SECONDS_TO_READ = 10
 -- What makes a model that was just added worth a warning.
 local MODEL_LABELS = { ["Hidden code"] = true, ["Hackable"] = true }
 local MOST_MODELS = 5
@@ -66,7 +69,7 @@ local function run(work: () -> (), quiet: boolean?): boolean
 	end
 	busy, isQuiet, cancelled = true, quiet == true, false
 	local ok, problem = pcall(work)
-	busy = false
+	busy, isQuiet = false, false
 	if not quiet then
 		window.setBusy(false)
 	end
@@ -84,10 +87,10 @@ local function stopIfCancelled()
 end
 
 -- Lets Studio breathe between small pieces of work. Returns whether there was a pause.
-local function newBreather(): () -> boolean
+local function newBreather(seconds: number): () -> boolean
 	local started = os.clock()
 	return function()
-		if os.clock() - started <= SECONDS_PER_STEP then
+		if os.clock() - started <= seconds then
 			return false
 		end
 		task.wait()
@@ -111,7 +114,13 @@ local function visible(): ({ any }, number)
 	return shown, ignored
 end
 
+local answer: { first: string?, last: string?, till: number } = { till = 0 }
 local function show(first: string?, last: string?)
+	if not isQuiet then
+		answer = { first = first, last = last, till = os.clock() + SECONDS_TO_READ }
+	elseif os.clock() < answer.till then
+		first, last = answer.first or first, answer.last
+	end
 	local shown, ignored = visible()
 	local titles, off = {}, {}
 	for _, finding in session.findings do
@@ -135,7 +144,7 @@ local function scan()
 	settingsStore:load()
 	window.setBusy(true, 0)
 	window.say("Checking...")
-	local breathe = newBreather()
+	local breathe = newBreather(SECONDS_PER_STEP)
 	local ok, problem = pcall(session.scan, session, function(count)
 		if breathe() then
 			window.say(`Reading... {count} scripts so far`)
@@ -231,7 +240,7 @@ local function fix(findings: { any })
 			lastProblem = tostring(problem)
 			show(nil, lastProblem .. (if fixed > 0 then ` {fixed} of {#findings} {if fixed == 1 then "is" else "are"} fixed. You can undo that.` else ""))
 		elseif fixed == 0 then
-			window.say("Nothing was changed: the script may have changed since the check. Check your game again.")
+			show(nil, "Nothing was changed: the script may have changed since the check. Check your game again.")
 		else
 			show(if #findings == 1 then "Fixed. Playtest it to make sure it works." else `Fixed {fixed} of {#findings}. Playtest your game to make sure it works.`)
 		end
@@ -454,11 +463,14 @@ else
 		end
 		local changed = missed
 		missed = {}
-		local started, breathe = os.clock(), newBreather()
+		local started, breathe = os.clock(), newBreather(SECONDS_PER_QUIET_STEP)
 		local ok, updated = true, nil
 		run(function()
 			-- The session keeps what it couldn't tell the program.
 			ok, updated = pcall(session.update, session, changed, breathe)
+			if isAway then
+				answer.till = 0 -- It says that the program is gone, but the program is back.
+			end
 			if ok and (updated or isAway) then
 				show("Updated.")
 			end
@@ -470,20 +482,7 @@ else
 		end
 		isAway = not ok
 	end
-	local isRunning = true
-	cleaner:add(function()
-		isRunning = false
-	end)
-	task.spawn(function()
-		while isRunning do
-			task.wait(LOOK_EVERY)
-			-- Nobody sees a closed window, and a big game takes some work.
-			if isRunning and (widget.Enabled or next(missed)) then
-				catchUp()
-			end
-		end
-	end)
-	Watcher.start(cleaner, function(changed, roots)
+	local isChanging = Watcher.start(cleaner, function(changed, roots)
 		if settingsStore:get("models") then
 			for index, root in roots do
 				if index <= MOST_MODELS then
@@ -495,6 +494,20 @@ else
 			missed[target] = true
 		end
 		catchUp()
+	end)
+	local isRunning = true
+	cleaner:add(function()
+		isRunning = false
+	end)
+	task.spawn(function()
+		while isRunning do
+			task.wait(LOOK_EVERY)
+			-- Nobody sees a closed window, and a big game takes some work.
+			-- Half a line of code isn't worth a check.
+			if isRunning and not isChanging() and (widget.Enabled or next(missed)) then
+				catchUp()
+			end
+		end
 	end)
 	-- Studio's own Undo can take a fix back without a word about the script.
 	local function lookAgain()

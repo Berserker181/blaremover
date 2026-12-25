@@ -11,8 +11,9 @@ local Watcher = {}
 -- Long enough to finish a word, short enough to feel immediate.
 local PAUSE = 1.5
 
+-- Returns whether changes are still coming in, for example because the person is typing.
 -- `onChange` gets everything worth a look that changed, and the outermost new things that have scripts in them.
-function Watcher.start(cleaner: Cleaner.Cleaner, onChange: ({ [Instance]: boolean }, { Instance }) -> ())
+function Watcher.start(cleaner: Cleaner.Cleaner, onChange: ({ [Instance]: boolean }, { Instance }) -> ()): () -> boolean
 	local changed: { [Instance]: boolean } = {}
 	local added: { [Instance]: boolean } = {}
 	local due, waiting, stopped = 0, false, false
@@ -86,6 +87,9 @@ function Watcher.start(cleaner: Cleaner.Cleaner, onChange: ({ [Instance]: boolea
 	cleaner:add(function()
 		stopped = true
 	end)
+	return function()
+		return waiting
+	end
 end
 
 return Watcher
