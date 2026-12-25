@@ -1,0 +1,57 @@
+# The same tests as `node tests/run.mjs ci`. The real Studio can't run here, so nothing in this file proves anything
+# about it: see docs/testing.md, "In the real Studio".
+name: Tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  RUST: 1.100.1
+jobs:
+  everything:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: rustup toolchain install "$RUST" --profile minimal --component rustfmt,clippy && rustup default "$RUST"
+      - run: node tests/run.mjs ci
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-results
+          path: test-results/
+
+  # The program that people download is for Windows, and the command line version also runs on a Mac.
+  other-systems:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST"
+      - run: node tests/run.mjs full
+      - name: Start the download, as people do
+        if: runner.os == 'Windows'
+        run: node tests/exe-start.mjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-results-${{ matrix.os }}
+          path: test-results/

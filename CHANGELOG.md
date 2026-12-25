@@ -1,0 +1,16 @@
+# What's new
+
+The version is in the plugin under **Help > Copy details for help**. Everything before 2.1.0 called itself 2.0.
+
+## 2.1.0 (2026-12-25)
+
+The first release with a number of its own. Compared with the first version on GitHub:
+
+- **A new panel** in Studio's own light or dark colours, with pages for problems, settings and help.
+- **The list updates by itself** while you work, and warns you when a model you add has hidden code.
+- **Playtests count too:** errors and wrong spawns from a playtest are added to the list.
+- **Search and filters,** and you can save a search.
+- **Fix all** problems that have a simple fix. Undo takes everything back, also with Ctrl+Z in Studio.
+- **Each fix is checked first.** It isn't offered if it would leave the problem, cause another one or break the script.
+- **Newer Luau** such as `if local` is understood.
+- **A real version number,** so a bug report says which version you have.

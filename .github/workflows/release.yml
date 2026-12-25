@@ -1,0 +1,34 @@
+# Publishes a release when a tag such as v2.1.0 is pushed. It publishes the files from dist/ as they are in Git, after
+# starting the program on Windows. docs/testing.md, "A new release", has the steps before that.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: node tests/exe-start.mjs
+
+  publish:
+    needs: try
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: node tests/release.mjs "$GITHUB_REF_NAME" release
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "Chat Rule Checker ${GITHUB_REF_NAME#v}" --notes-file release/notes.md release/ChatRuleChecker.exe release/ChatRuleChecker.rbxmx release/SHA256SUMS.txt
+        env:
+          GH_TOKEN: ${{ github.token }}

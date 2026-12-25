@@ -16,7 +16,8 @@ local Settings = require("./Settings")
 local Watcher = require("./Watcher")
 local Window = require("./Window")
 
-local VERSION = "2.0"
+-- build.mjs puts the version from sharp-luau/Cargo.toml here.
+local VERSION = "unbuilt"
 -- How long to work before Studio gets a turn. Less for what happens while the person does something else.
 local SECONDS_PER_STEP, SECONDS_PER_QUIET_STEP = 0.03, 0.005
 -- How often to look for what Studio doesn't tell, such as a new name. Looking may take a tenth of the time at most.

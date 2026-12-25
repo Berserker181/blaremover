@@ -15,7 +15,12 @@ let bundle = "--!optimize 2\n-- Chat Rule Checker. Free and open source (MIT OR 
 for (const name of modules) {
 	bundle += `local ${name}Module = (function()\n${inline(read(name)).trimEnd()}\nend)()\n\n`;
 }
-bundle += inline(read("Plugin"));
+// The plugin and the program are one download, so they have one version.
+const version = readFileSync(new URL("sharp-luau/Cargo.toml", import.meta.url), "utf8").match(/^version = "(.+)"$/m)[1];
+const PLACE = 'local VERSION = "unbuilt"';
+const main = inline(read("Plugin"));
+if (main.split(PLACE).length !== 2) throw new Error("src/Plugin.luau has no single place for the version");
+bundle += main.replace(PLACE, `local VERSION = "${version}"`);
 if (bundle.includes("]]>")) throw new Error("source contains ]]>, which would break the plugin file");
 
 mkdirSync(new URL("dist/", import.meta.url), { recursive: true });

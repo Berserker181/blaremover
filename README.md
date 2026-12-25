@@ -17,6 +17,8 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Berserker181/chat-rule-checker/releases/latest"><img src="https://img.shields.io/github/v/release/Berserker181/chat-rule-checker?style=flat&amp;label=version" alt="Newest version"></a>
+  <a href="https://github.com/Berserker181/chat-rule-checker/actions/workflows/test.yml"><img src="https://github.com/Berserker181/chat-rule-checker/actions/workflows/test.yml/badge.svg?branch=main" alt="Automatic tests"></a>
   <img src="https://img.shields.io/badge/Windows-one%20download-0078d4?style=flat" alt="Windows: one download">
   <img src="https://img.shields.io/badge/price-free-16a34a?style=flat" alt="Free">
   <a href="https://github.com/Berserker181/chat-rule-checker/stargazers"><img src="https://img.shields.io/github/stars/Berserker181/chat-rule-checker?style=flat&amp;logo=github" alt="Stars on GitHub"></a>
@@ -24,7 +26,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Berserker181/chat-rule-checker/raw/main/dist/ChatRuleChecker.exe"><b>⬇ Download for Windows</b></a>
+  <a href="https://github.com/Berserker181/chat-rule-checker/releases/latest/download/ChatRuleChecker.exe"><b>⬇ Download for Windows</b></a><br>
+  <a href="https://github.com/Berserker181/chat-rule-checker/releases/latest">What's new, and all files</a>
 </p>
 
 - **Fast.** A program written in Rust does the checking: 2,000 scripts in about a second.
@@ -130,11 +133,11 @@ These are real results for a small example game, shortened to fit. In Studio you
 
 ## Download
 
-1. Click [**Download ChatRuleChecker.exe**](https://github.com/Berserker181/chat-rule-checker/raw/main/dist/ChatRuleChecker.exe). It is one file, for Windows. On a Mac, [see below](#on-a-mac).
+1. Click [**Download ChatRuleChecker.exe**](https://github.com/Berserker181/chat-rule-checker/releases/latest/download/ChatRuleChecker.exe). It is one file, for Windows. On a Mac, [see below](#on-a-mac).
 2. Open the file. It puts the plugin into Roblox Studio for you.
 3. Click **OK** in the message. The checker keeps running in the background, without a window.
 
-Windows may warn that it doesn't know who made the program, because it isn't signed. If a warning names a virus or a threat, don't run the file, and [tell us](https://github.com/Berserker181/chat-rule-checker/issues).
+Windows may warn that it doesn't know who made the program, because it isn't signed. [The release page](https://github.com/Berserker181/chat-rule-checker/releases/latest) shows how to see whether your file is the real one. If a warning names a virus or a threat, don't run the file, and [tell us](https://github.com/Berserker181/chat-rule-checker/issues).
 
 ## Tutorial: check your first game
 
@@ -305,7 +308,7 @@ Open **Help** in the panel, click **Copy details for help**, and paste the text 
 
 ### On a Mac
 
-Install [Rust](https://rustup.rs), run `cargo build --release` in the `sharp-luau` folder, and start `target/release/sharp-luau`. It puts the plugin into Studio too. Keep its window open while you use the plugin. This hasn't been tested on a Mac yet.
+Install [Rust](https://rustup.rs), run `cargo build --release` in the `sharp-luau` folder, and start `target/release/sharp-luau`. It puts the plugin into Studio too. Keep its window open while you use the plugin. Its tests also run on a Mac, but nobody has tried it there with Studio yet.
 
 ## For developers
 
@@ -326,6 +329,7 @@ The checks are in `sharp-luau/src/game`, and their wording is in `rules.rs` ther
 | [`src`](src) | The Studio plugin, in Luau |
 | [`sharp-luau`](sharp-luau) | The checker, in Rust |
 | [`tests`](tests) | Tests of the plugin, also in the real Studio |
+| [`CHANGELOG.md`](CHANGELOG.md) | What's new in each version |
 | [`docs/design.md`](docs/design.md) | How it works, why, and how to add to it |
 | [`docs/testing.md`](docs/testing.md) | The kinds of tests, and how to run them, also in the real Studio |
 
