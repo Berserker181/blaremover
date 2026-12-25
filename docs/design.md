@@ -164,6 +164,7 @@ edit matters to other scripts. With 10,000 scripts it is 14 ms and 140 ms. Readi
 - **Work that nobody sees isn't done.** A game only shows the lint's errors, so its warnings aren't worked out.
 - **In very large games, what was read of a script is thrown away, and read again for its check.** It takes about 20 times as much room as the text. The first 16 MB of texts stay, so only games with thousands of long scripts are read twice. With a limit of 2 MB, 5,000 scripts took 40% of the memory, but the Windows program (in Wine) needed 40% more time for the first check and 50% more after an edit.
 - **What still grows faster than the game:** thousands of modules that all need each other in one circle, and thousands of lines in one function that each use the same value twice through calls. Luau's own limits and good sense keep real games away from both.
+- **A check that nobody needs any more stops within milliseconds.** Every loop over a script counts its steps, because the check only looks at the budget then. A new loop that doesn't call `Parsed::code` needs a `budget::Steps` of its own. The longest stretch without a look is 9 ms, in a script of 6,000 handlers; it was 85 ms.
 - **To see where the time goes:** `sharp-luau serve --timings`. Rules that are checked in one go share a line. The times are of all cores together, and a thread that waits for another one counts too. Measuring costs nothing when it is off.
 
 ## The panel (2026-12-25)
@@ -218,6 +219,7 @@ edit matters to other scripts. With 10,000 scripts it is 14 ms and 140 ms. Readi
   - `follow.rs`, `known.rs`: connect those facts between scripts, and follow a value to where it does harm
   - `whole.rs`, `shape.rs`: everything that is known about the whole game, who asks for which part of it, and what is different after a change
   - `session.rs`: keeps all of this between checks. `../budget.rs` limits a check and stops it
+  - `timings.rs`, `weigh.rs`: where the time goes, and how much memory each part takes, for `--timings`
   - `checker.rs`, `checks.rs`: chat and hacking checks, and the 2027 changes
   - `links.rs`, `hidden.rs`, `bugs.rs`: broken connections, hidden code, and saving, loops and client/server mistakes
   - `rules.rs`: all the words people see
