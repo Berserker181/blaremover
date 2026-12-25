@@ -30,8 +30,10 @@ local LABEL_COLORS = {
 	["May 2027"] = Color3.fromRGB(46, 111, 204),
 }
 
+-- A plugin that isn't from the store can only show pictures that come with Studio.
+local ICON = "rbxasset://textures/ui/LegacyRbxGui/popup_greenCheckCircle.png"
 local toolbar = plugin:CreateToolbar("Chat Rule Checker")
-local openButton = toolbar:CreateButton("ChatRuleCheckerOpen", "Find chat rule problems, hackable code, hidden code and serious bugs", "", "Check chat rules")
+local openButton = toolbar:CreateButton("ChatRuleCheckerOpen", "Find chat rule problems, hackable code, hidden code and serious bugs", ICON, "Check game")
 openButton.ClickableWhenViewportHidden = true
 
 local widget = plugin:CreateDockWidgetPluginGuiAsync(

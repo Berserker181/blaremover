@@ -112,7 +112,7 @@ fn serve() -> Outcome {
             return Err(reason);
         }
     };
-    print("Ready. In Roblox Studio, open the Plugins tab and press \"Check chat rules\".\nKeep this window open while you use the plugin.\n")?;
+    print("Ready. In Roblox Studio, open your game. Then open the Plugins tab and click \"Check game\".\nKeep this window open while you use the plugin.\n")?;
     Server::default().run(&listeners, |line| {
         let _ = print(&format!("{line}\n"));
     });

@@ -1,8 +1,9 @@
 # sharp-luau
 
 The checker behind the [Studio plugin](../README.md), and an error finder and
-interpreter for Luau, the language of Roblox scripts. Written from scratch in Rust. It has no dependencies and no `unsafe` code; the
-compiler refuses any (`unsafe_code = "forbid"`).
+interpreter for Luau, the language of Roblox scripts. Written from scratch in Rust, without `unsafe` code; the
+compiler refuses any (`unsafe_code = "forbid"`). It uses two small libraries, only for Windows:
+`win-msgbox` for the message after installing, and `winresource` for the icon.
 
 ## Use
 

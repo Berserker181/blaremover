@@ -18,7 +18,8 @@ fn main() {
     };
     let server = std::thread::spawn(move || Server::default().run(&listeners, |_| ()));
     let keep = ask(&format!(
-        "{plugin}\n\nIn Studio, open the Plugins tab and click \"Check chat rules\".\n\n\
+        "{plugin}\n\nOpen your game in Studio first. Then open the Plugins tab and click \"Check game\".\n\
+         You won't see the button before a game is open.\n\n\
          OK: keep the checker running in the background. The plugin needs it.\n\
          Cancel: stop the checker. You can also open this program again later to stop it."
     ));

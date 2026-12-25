@@ -1,27 +1,68 @@
-# Chat Rule Checker
+<p align="center">
+  <img src="docs/logo.svg" width="140" alt="Chat Rule Checker logo">
+</p>
 
-A free Roblox Studio plugin that checks your whole game for chat rule problems, hackable code, hidden code and serious bugs, and explains them in plain English.
+<h1 align="center">Chat Rule Checker</h1>
 
-It can fix some problems for you. It always shows you the change first, and you can undo it. It never changes anything without asking you, and it doesn't use AI. Your code stays on your computer.
+<p align="center">
+  Finds bugs, broken scripts, hackable code, hidden code and chat rule problems in your Roblox game,<br>
+  and explains them in plain English. Right inside Roblox Studio, and free.
+</p>
 
-It has two parts: a small plugin with the button and the list of problems, and **sharp-luau**, a fast program written in Rust that does the checking.
+<p align="center">
+  <a href="https://github.com/Berserker181/blaremover/raw/main/dist/ChatRuleChecker.exe"><b>⬇ Download for Windows</b></a>
+  &nbsp;·&nbsp; <a href="#tutorial-check-your-first-game">Tutorial</a>
+  &nbsp;·&nbsp; <a href="#what-it-can-do">What it can do</a>
+  &nbsp;·&nbsp; <a href="#examples">Examples</a>
+  &nbsp;·&nbsp; <a href="#if-the-button-doesnt-appear">Help</a>
+</p>
 
-## Install
+- **Fast.** A program written in Rust does the checking: 2,000 scripts in about a second.
+- **Safe for your game.** It never changes anything without asking. It shows you each fix first, and you can undo it.
+- **Private.** Your code stays on your computer. The checker doesn't use AI.
+- **It looks at your whole game.** It follows a value from script to script, and shows you the route.
 
-1. On Windows, download [`ChatRuleChecker.exe`](dist/ChatRuleChecker.exe) (open the link, then click the download button). On a Mac, see below.
-2. Open it. It puts the plugin into Roblox Studio by itself, tells you so, and then runs in the background without a window. Windows may warn that it doesn't know who made the program, because it isn't signed.
-3. If Studio was open, close it and open it again.
-4. Open your game, click **Check chat rules** in the Plugins tab, then **Check my game**. If Studio asks whether the plugin may connect to `localhost`, allow it. That is your own computer: it's how the plugin reaches the program.
+## Download
 
-After you restart your computer, open the program again before you check a game. When you open a newer version, it takes over from the old one and updates the plugin. To stop it, open it again and click **Cancel**.
+1. Click [**Download ChatRuleChecker.exe**](https://github.com/Berserker181/blaremover/raw/main/dist/ChatRuleChecker.exe). It is one file, for Windows. On a Mac, [see below](#on-a-mac).
+2. Open the file. It puts the plugin into Roblox Studio for you.
+3. Click **OK** in the message. The checker keeps running in the background, without a window.
 
-**On a Mac, or to build it yourself:** install [Rust](https://rustup.rs), run `cargo build --release` in the `sharp-luau` folder, and start `target/release/sharp-luau`. Keep its window open while you use the plugin.
+Windows may warn that it doesn't know who made the program, because it isn't signed. If a warning names a virus or a threat, don't run the file, and [tell us](https://github.com/Berserker181/blaremover/issues).
 
-**If the plugin doesn't appear:** download [`ChatRuleChecker.rbxmx`](dist/ChatRuleChecker.rbxmx), click **Plugins Folder** in Studio's Plugins tab, put the file in that folder, and restart Studio.
+## Tutorial: check your first game
 
-**To remove it:** delete `ChatRuleChecker.rbxmx` from that folder. Then stop the program and delete it.
+**1. Open your game.** If Studio was open while you installed, close it and open it again first. The plugin only appears once a game is open, not on Studio's start page.
 
-## What the labels mean
+**2. Click Check game.** It is in the **Plugins** tab, in the row with Home and Model. A panel opens.
+
+**3. Click Check my game.** If Studio asks whether the plugin may connect to `localhost`, allow it. That is your own computer: it's how the plugin reaches the checker.
+
+<p align="center"><img src="docs/panel.png" alt="The plugin's panel with a list of problems in a test game"></p>
+
+**4. Read the list.** Each problem has a label, the reason it matters, and what to do. Click a place to open the script at the right line.
+
+**5. Fix it.** Under each problem you'll find:
+
+- **Fix it:** shows the change, then applies it if you agree. It only appears when the fix is simple enough to make reliably.
+- **Ask your AI:** writes a message about the problem that you can paste into any AI. It includes about 30 lines of your code.
+- **Ignore:** hides something you've looked at and know is fine. You can show ignored items again at any time.
+
+**6. Playtest, then check again.** Do this after every fix. After you restart your computer, open `ChatRuleChecker.exe` again first.
+
+## What it can do
+
+| It finds | For example |
+|---|---|
+| **Chat rules** | player text shown without a filter, missing or short one-minute limits, the old chat system, admin tools that can send messages, and every box where players can type |
+| **Hackable code** | coins, damage or prices decided by the player, fake items, free items, hitting or kicking anyone, deleting anything, and paid items given out in the wrong place |
+| **Hidden code** | scripts that load other code (even when it's disguised), scripts that copy themselves, code pushed out of sight, scrambled code, and scripts with blank or known virus names |
+| **Broken scripts** | code that Roblox can't read, so nothing in it runs, and lines that always stop with an error, such as a misspelled name |
+| **Bugs** | progress lost when saving or loading fails or a server closes, loops that freeze the game or pile up, stats changed on the wrong side, and an old text filter that now returns nothing |
+| **Broken connections** | functions that don't exist in the module they're called from, `.` and `:` mixed up, modules that wait for each other forever, remotes that nobody listens to, and the player sent twice |
+| **2027 changes** | chat code and avatar code that Roblox says will stop working |
+
+Every problem gets one of these labels:
 
 | Label | Meaning |
 |---|---|
@@ -33,25 +74,79 @@ After you restart your computer, open the program again before you check a game.
 | **February 2027** | May break when Roblox changes R15 avatars on February 18, 2027 |
 | **May 2027** | Roblox lists it as unsupported in the new chat system |
 
-Click a place to open the script at the right line. Under it you'll find:
+## Examples
 
-- **Fix it:** shows the change, then applies it if you agree. It only appears when the fix is simple enough to make reliably.
-- **Ask your AI:** writes a message about the problem that you can paste into any AI. It includes about 30 lines of your code.
-- **Ignore:** hides something you've looked at and know is fine. You can show ignored items again at any time.
+These are real results for small scripts.
 
-Playtest after every fix.
+### Free money for hackers
 
-## What it checks
+```lua
+-- ShopRemote
+game.ReplicatedStorage.Reward.OnServerEvent:Connect(function(player, amount)
+	ShopService.reward(player, amount)
+end)
 
-- **Chat rules:** player text shown without a filter, missing or short one-minute limits, the old chat system, admin tools that can send messages, and every box where players can type
-- **Hackable code:** coins, damage or prices decided by the player, fake items, free items, hitting or kicking anyone, deleting anything, and paid items given out in the wrong place
-- **Hidden code:** scripts that load other code (even when it's disguised), scripts that copy themselves, code pushed out of sight, scrambled code, and scripts with blank or known virus names
-- **Broken scripts:** code that Roblox can't read, so nothing in it runs, and lines that always stop with an error, such as a misspelled name
-- **Bugs:** progress lost when saving or loading fails or a server closes, loops that freeze the game or pile up, stats changed on the wrong side, and an old text filter that now returns nothing
-- **Broken connections:** functions that don't exist in the module they're called from, `.` and `:` mixed up, modules that wait for each other forever, remotes that nobody listens to, and the player sent twice
-- **2027 changes:** chat code and avatar code that Roblox says will stop working
+-- ShopService
+function ShopService.reward(player, amount)
+	player.leaderstats.Coins.Value += amount
+end
+```
 
-## Big games
+> **Hackable: The player decides the amount**<br>
+> The amount comes from the player's device. A hacker can change it and give themselves any amount they like.<br>
+> **What to do:** Let the server decide the amount. For example, have the player send the item's name, then look up its price on the server.
+
+It also shows the route from the player to the damage, through both scripts.
+
+### A free model with hidden code
+
+```lua
+local handle = script.Parent.Handle
+require(1234567890)()
+```
+
+> **Hidden code: Runs code you can't see here**<br>
+> This line can load or run code that isn't in your game's scripts. Free models use this to hide back doors. Some admin tools also do it on purpose.<br>
+> **What to do:** If you didn't add this yourself, or don't know who made it, remove the script or the model it came with. Then test your game.
+
+### A broken script
+
+```lua
+local door = script.Parent
+if door.Locked.Value then
+	print("locked")
+```
+
+> **Bug: This script is broken**<br>
+> Roblox can't read this script, so none of it runs.<br>
+> Expected 'end' (to close 'if' at line 2)
+
+### Text that breaks Roblox's rules
+
+```lua
+game.ReplicatedStorage.NamePet.OnServerEvent:Connect(function(player, petName)
+	local pet = workspace.Pets[player.Name]
+	pet.Label.Text = petName
+end)
+```
+
+> **Fix this: Player text is shown without a filter**<br>
+> Text a player typed reaches other players here, and this code doesn't filter it first. Roblox's rules require a filter.<br>
+> **Fix it** can add the filter for you.
+
+### A loop that freezes the game
+
+```lua
+while true do
+	script.Parent.CFrame *= CFrame.Angles(0, 1, 0)
+end
+```
+
+> **Bug: Loop that never pauses**<br>
+> This loop runs forever and no pause was found in it, so it can freeze the game or be stopped by Roblox.<br>
+> **Fix it** can add the pause for you.
+
+## How it follows a whole game
 
 In a big game, the mistake is often in a different script from the damage. A remote takes a number, hands it to a service, which stores it, and another script pays it out. Each script looks fine when you read it alone.
 
@@ -77,6 +172,29 @@ Based on Roblox's own docs: [Chat system guidelines](https://create.roblox.com/d
 
 This is a community project. It isn't made or approved by Roblox.
 
+## Help
+
+### If the button doesn't appear
+
+- Make sure that a game is open, not only Studio's start page.
+- Look in the **Plugins** tab, not in **Manage Plugins**. That window only lists plugins from Roblox's store.
+- Restart Studio after you opened `ChatRuleChecker.exe`.
+- Still missing? Download [`ChatRuleChecker.rbxmx`](dist/ChatRuleChecker.rbxmx), click **Plugins Folder** in Studio's Plugins tab, put the file in that folder, and restart Studio.
+
+### If it says that the checker program isn't running
+
+Open `ChatRuleChecker.exe` again. If it can't start, an old `sharp-luau` window may still be open. Close that first.
+
+### Update, stop or remove it
+
+- **Update:** download and open the newer version. It takes over from the old one and updates the plugin.
+- **Stop:** open the program again and click **Cancel**.
+- **Remove:** stop it, delete it, and delete `ChatRuleChecker.rbxmx` from Studio's plugins folder.
+
+### On a Mac
+
+Install [Rust](https://rustup.rs), run `cargo build --release` in the `sharp-luau` folder, and start `target/release/sharp-luau`. It puts the plugin into Studio too. Keep its window open while you use the plugin. This hasn't been tested on a Mac yet.
+
 ## For developers
 
 You need [Node.js](https://nodejs.org) and [Rust](https://rustup.rs).
@@ -89,6 +207,14 @@ node tests/run-all.mjs # builds, then runs every test
 The checks are in `sharp-luau/src/game`, and their wording is in `rules.rs` there. When you report a false alarm, please include the few lines of code that caused it.
 
 [`sharp-luau`](sharp-luau) also works without the plugin: it finds mistakes in Luau files, and runs them outside Studio.
+
+| Folder | What's in it |
+|---|---|
+| [`dist`](dist) | The finished program and plugin |
+| [`src`](src) | The Studio plugin, in Luau |
+| [`sharp-luau`](sharp-luau) | The checker, in Rust |
+| [`tests`](tests) | Tests of the plugin, also in the real Studio |
+| [`docs/design.md`](docs/design.md) | How it works, and why |
 
 ## License
 

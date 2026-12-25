@@ -11,6 +11,9 @@ default-run = "sharp-luau"
 [target.'cfg(windows)'.dependencies]
 win-msgbox = "0.2.2"
 
+[build-dependencies]
+winresource = "0.1"
+
 [lints.rust]
 unsafe_code = "forbid"
 

@@ -108,6 +108,7 @@ These replace anything above that says otherwise.
 - **The checks are the same.** The Rust version was compared with the Luau version on the tests and on about 4,000 open source scripts: the same findings, words, paths and fixes.
 - **Broken scripts are new.** The error finder reads every script too, and its errors (not its warnings) are shown.
 - **One download without a window.** The owner didn't want to move files into folders, or to see a console window. `ChatRuleChecker.exe` contains the plugin, puts it into Studio's plugin folder, shows one message and keeps running in the background. A newer one asks the older one to stop (`/stop`). `sharp-luau` without a command does the same in a console, for Macs. Copies that were put there by hand are renamed, not deleted, because each one would add another button.
+- **The logo is our own.** A checked box in red and orange, made for this plugin (`docs/logo.svg`). The first idea was Roblox Studio's logo in other colours, but Roblox keeps its logos for itself and chosen partners. The toolbar button shows a picture that comes with Studio until the logo is uploaded to Roblox.
 - **The goal is wider than chat.** The owner wants a tool that points out anything wrong with a game while it's being made. Next: free models as they are added, players spawning in the wrong place during a playtest, and watching all the time instead of after a button.
 
 ## Files
