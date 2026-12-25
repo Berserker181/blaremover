@@ -38,8 +38,9 @@ const client = item("StarterPlayerScripts", "StarterPlayerScripts", "", fails("L
 writeFileSync(join(out, "TestGame.rbxlx"), file([item("ServerScriptService", "ServerScriptService", "", server.join("\n")), item("StarterPlayer", "StarterPlayer", "", client), item("ServerStorage", "ServerStorage", "", item("Folder", "ChatRuleCheckerTestPlace"))]));
 
 const read = (name) => readFileSync(join(root, name), "utf8").replaceAll("\r\n", "\n");
-// Its own port, and its own names for settings and shortcuts, in the plugin and in the tests.
-const own = (source) => source.replaceAll("localhost:34910", "localhost:34911").replaceAll("ChatRuleChecker_", "ChatRuleCheckerSelfTest_");
+// Its own port, and its own names for settings, shortcuts and playtest news, in the plugin and in the tests. An installed
+// plugin runs in the same playtest, and would get the news of the self-test if they had the same name.
+const own = (source) => source.replaceAll("localhost:34910", "localhost:34911").replaceAll("ChatRuleChecker_", "ChatRuleCheckerSelfTest_").replaceAll("ChatRuleCheckerPlaytest", "ChatRuleCheckerSelfTestPlaytest");
 const plugin = own(read("dist/ChatRuleChecker.luau"));
 const modules = [...plugin.matchAll(/^local (\w+)Module = /gm)].map(([, name]) => `${name} = ${name}Module`);
 const parts = [plugin, read("tests/runner.luau"), `local P = { ${modules.join(", ")}, session = session }`, own(read("tests/shared-tests.luau")), read("tests/studio-check.luau")];
