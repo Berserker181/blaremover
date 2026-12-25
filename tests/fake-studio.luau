@@ -69,7 +69,7 @@ local PARENTS = {
 	GuiObject = { Frame = true, ScrollingFrame = true, TextLabel = true, TextButton = true, TextBox = true },
 	BasePart = { Part = true, WedgePart = true, MeshPart = true, UnionOperation = true, Seat = true, SpawnLocation = true },
 }
-local EVENTS = { DescendantAdded = true, DescendantRemoving = true, Activated = true, Click = true, CharacterAdded = true, PlayerAdded = true }
+local EVENTS = { DescendantAdded = true, DescendantRemoving = true, Activated = true, Click = true, CharacterAdded = true, PlayerAdded = true, OnServerEvent = true }
 
 -- Roblox's Random, but simple.
 local Random = { new = function(seed: number): any
@@ -81,7 +81,8 @@ local Random = { new = function(seed: number): any
 end }
 local Vector3 = { new = newVector }
 
--- `options`: files (what settings are saved in), game (its number), name, legacyChat, running, server, startsAt (what the clock shows).
+-- `options`: files (what settings are saved in), game (its number), name, legacyChat, running, startsAt (what the clock shows),
+-- server (the other studio, which is the server of the playtest in which this one is a player).
 local function newStudio(options: any?): any
 	local set = options or {}
 	local studio: any = { files = set.files or {}, writes = 0, marks = 0, connections = 0, requests = {}, latency = 0.01, programRuns = true, clockCost = 0, errors = {}, colors = 0 }
@@ -218,7 +219,28 @@ local function newStudio(options: any?): any
 		end
 		return nil
 	end
-	function methods.WaitForChild(self, name) return methods.FindFirstChild(self, name) end
+	-- What the server adds is copied to the players. The copy of a RemoteEvent brings news back to it.
+	function methods.WaitForChild(self, name, seconds)
+		local stop = now + (seconds or 0)
+		while true do
+			local child = methods.FindFirstChild(self, name)
+			local place = if set.server and not child then set.server.services[self.Name] else nil
+			local other = if place then place:FindFirstChild(name) else nil
+			if other then
+				child = studio.new(other.ClassName, name, self)
+				inside[child].twin = other
+			end
+			if child or not set.server or now >= stop then return child end
+			task.wait(0.05)
+		end
+	end
+	function methods.FireServer(self, ...)
+		-- Only plain values arrive, as copies.
+		set.server.fireServer(inside[self].twin, Json.decode(Json.encode({ ... })))
+	end
+	function studio.fireServer(remote, values)
+		if inside[remote].events.OnServerEvent then inside[remote].events.OnServerEvent.fire("Player", table.unpack(values)) end
+	end
 	function methods.FindFirstChildOfClass(self, name)
 		for _, child in inside[self].children do
 			if child.ClassName == name then return child end
@@ -372,7 +394,7 @@ local function newStudio(options: any?): any
 		return found
 	end
 	inside[services.Players].props.GetPlayers = function() return services.Players:GetChildren() end
-	services.RunService = { IsRunning = function() return set.running == true end, IsServer = function() return set.server ~= false end, Heartbeat = signal() }
+	services.RunService = { IsRunning = function() return set.running == true end, IsServer = function() return set.server == nil end, Heartbeat = signal() }
 	-- The program is opened again. It knows nothing about the checks from before.
 	function studio.restartProgram()
 		local started: { [string]: boolean } = {}
@@ -445,6 +467,7 @@ local function newStudio(options: any?): any
 		JSONEncode = function(_, value) return Json.encode(value) end,
 		JSONDecode = function(_, text) return Json.decode(text) end,
 		RequestAsync = function(_, request)
+			if set.server then error("Http requests can only be executed by game server") end
 			assert(request.Method == "POST" and #request.Body <= 1024 * 1024, "Studio would refuse this request")
 			local path = string.match(request.Url, "^http://localhost:%d+(/.*)$")
 			assert(path, "Studio would refuse this address")

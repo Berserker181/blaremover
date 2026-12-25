@@ -12,7 +12,7 @@ local function fill(studio: any)
 		end
 	end
 end
-local studio = newStudio({ name = "TestGame" })
+local studio = newStudio({ name = "TestGame", legacyChat = true })
 fill(studio)
 local done, failed
 function studio.print(...)
@@ -38,14 +38,14 @@ local function wait(copy: any, seconds: number)
 	assert(asked[1], asked[2])
 end
 -- The plugin starts this long after the scripts, as measured in Studio 0.751.
-local STARTS_AFTER = { server = 0.16, client = 0.57 }
+local STARTS_AFTER = { { "server", 0.16 }, { "client", 0.57 } } :: { any }
 -- The real Studio plays a copy of the game, once for the server and once for the player, and the plugin runs in both.
 studio.testing.ExecutePlayModeAsync = function()
 	local answer
 	local playing = {}
-	for side, delay in STARTS_AFTER do
-		local isServer = side == "server"
-		local copy = newStudio({ name = "TestGame", running = true, server = isServer, files = studio.files, startsAt = studio.now() })
+	for _, side in STARTS_AFTER do
+		local isServer, delay = side[1] == "server", side[2]
+		local copy = newStudio({ name = "TestGame", running = true, server = if isServer then nil else playing[1], legacyChat = true, files = studio.files, startsAt = studio.now() })
 		fill(copy)
 		copy.print = studio.print
 		copy.testing.EndTest = function(_, value) answer = value end

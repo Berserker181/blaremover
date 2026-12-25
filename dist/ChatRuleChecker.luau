@@ -1745,6 +1745,7 @@ local PlaytestModule = (function()
 -- The part that runs inside a playtest: it notes errors, and players who appear in the wrong place.
 -- It only looks. The checker program carries the news to the plugin in the window where the game is made.
 
+local LocalizationService = game:GetService("LocalizationService")
 local LogService = game:GetService("LogService")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -1764,6 +1765,7 @@ local SETTLE, NEAR, NEAR_HEIGHT = 0.5, 12, 30
 local EARLY = 5
 local LONGEST_NOTE = 300
 local ROOM = 10
+local REMOTE = "ChatRuleCheckerPlaytest"
 
 -- The same name in the playtest and in the window where the game is made.
 function Playtest.place(): string
@@ -1871,6 +1873,29 @@ function Playtest.since(events: { any }, started: number): { any }
 	return new
 end
 
+-- Only the server of a playtest can send requests, so the players' copies of the plugin tell their news to the
+-- server's copy. The way there is only in the playtest, never in the game itself.
+local function openWay(cleaner: any, tell: (any) -> ())
+	local remote = Instance.new("RemoteEvent")
+	remote.Name = REMOTE
+	cleaner:listen(remote.OnServerEvent, function(_, events)
+		if type(events) ~= "table" then
+			return
+		end
+		for index = 1, math.min(#events, MOST_EVENTS) do
+			local event = events[index]
+			if type(event) == "table" and event.rule == "test-error" and type(event.where) == "string" and type(event.note) == "string" then
+				tell({ rule = "test-error", where = string.sub(event.where, 1, LONGEST_NOTE), line = tonumber(event.line), note = string.sub(event.note, 1, LONGEST_NOTE) })
+			end
+		end
+	end)
+	-- Not in a place where a game's scripts look for their own things.
+	remote.Parent = LocalizationService
+	cleaner:add(function()
+		remote:Destroy()
+	end)
+end
+
 function Playtest.watch(cleaner: any)
 	local place = Playtest.place()
 	local waiting: { any } = {}
@@ -1900,7 +1925,9 @@ function Playtest.watch(cleaner: any)
 	cleaner:listen(ScriptContext.Error, tellError)
 	pcall(readOutput, tellError)
 	-- The game's own copy of the players is on the server. Looking at them twice would tell everything twice.
-	if RunService:IsServer() then
+	local isServer = RunService:IsServer()
+	if isServer then
+		openWay(cleaner, tell)
 		local function watchPlayer(player: any)
 			cleaner:listen(player.CharacterAdded, function(character)
 				watchCharacter(player, character, tell)
@@ -1920,8 +1947,18 @@ function Playtest.watch(cleaner: any)
 			if #waiting > 0 then
 				local events = waiting
 				waiting = {}
-				-- Without the program there is nobody to tell, and a playtest is no time to complain about it.
-				pcall(Program.report, place, events)
+				local isTold = pcall(function()
+					if isServer then
+						Program.report(place, events)
+					else
+						LocalizationService:WaitForChild(REMOTE, 10):FireServer(events)
+					end
+				end)
+				-- Without the program there is nobody to tell yet, and a playtest is no time to complain about it.
+				if not isTold then
+					table.move(waiting, 1, #waiting, #events + 1, events)
+					waiting = events
+				end
 			end
 		end
 	end)

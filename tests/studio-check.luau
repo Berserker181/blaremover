@@ -71,8 +71,10 @@ elseif marker then
 
 		-- Each step starts with the same game, whatever became of the step before.
 		local PLACES = { s.game, s.gui, workspace, game:GetService("ServerStorage") }
-		local original, atStart = {}, {}
+		local original, atStart, attributes = {}, {}, {}
 		for _, place in PLACES do
+			attributes[place] = {}
+			for name in place:GetAttributes() do attributes[place][name] = true end -- Studio has some of its own.
 			for _, object in place:GetChildren() do original[object] = { parent = place, name = object.Name } end
 		end
 		for _, object: any in s.game:GetDescendants() do
@@ -297,7 +299,9 @@ elseif marker then
 				waitFor("Studio's redo", function() return Scanner.read(target) == fixed end)
 				idle()
 			end
-			for _, place in PLACES do assert(next(place:GetAttributes()) == nil, "left in " .. place.Name) end
+			for _, place in PLACES do
+				for name in place:GetAttributes() do assert(attributes[place][name], `{name} was left in {place.Name}`) end
+			end
 		end)
 		step("a fix in an open script can be undone in Studio, and typed text is never lost", function()
 			local target, finding = looped("Open")
@@ -361,13 +365,18 @@ elseif marker then
 		step("the filters, presets and the selection work", function()
 			idle()
 			show()
-			Selection:Set({ assert(has("client-amount")).target })
-			assert(inList("ServerScriptService.PetNames, line"), "not everything is shown at first")
+			-- The kinds "The player decides the amount" and "Bug" can be closed, so look at their titles.
+			local PETS, SIGNS, AMOUNT = "ServerScriptService.PetNames, line", "ServerScriptService.SignRemote, line", "The player decides the amount"
+			local function shown(): string return `{inList(PETS)} {inList(SIGNS)} {onScreen(AMOUNT) ~= nil}` end
+			assert(shown() == "true true true", "not everything is shown at first: " .. shown())
+			Selection:Set({ assert(has("unfiltered-text", "ServerScriptService.PetNames")).target })
 			window.setInside(Selection:Get())
-			assert(inList("ServerScriptService.Reward, line"), "what is selected isn't shown")
-			assert(not inList("ServerScriptService.PetNames, line"), "the selection doesn't filter")
+			assert(shown() == "true false false", "PetNames is selected: " .. shown())
+			Selection:Set({ assert(has("client-amount")).target })
+			window.setInside(Selection:Get())
+			assert(shown() == "false false true", "Reward is selected: " .. shown())
 			window.setInside(nil)
-			assert(inList("ServerScriptService.PetNames, line"), "not everything is shown afterwards")
+			assert(shown() == "true true true", "not everything is shown afterwards: " .. shown())
 			for _, name in { "Security", "Roblox rules", "Broken things" } do assert(onScreen(name), name) end
 		end)
 		step("settings stay in Studio's own file, also with difficult text", function()

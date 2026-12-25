@@ -67,6 +67,8 @@ Playtests:
 
 - The game's scripts start before the plugins: 0.16 seconds on the server, and 0.57 for the player. `ScriptContext.Error`
   says nothing about errors from before.
+- Only the server can send requests, also for plugins. The player's side needs a `RemoteEvent` to tell something.
+- The server's output doesn't have the errors of the player's scripts.
 - `LogService:GetLogHistory` has them: the error, then `Stack Begin`, a line for each place, and `Stack End`. It keeps
   the newest 512 lines, so in a game that prints more than that at once, the first errors can be lost.
 
