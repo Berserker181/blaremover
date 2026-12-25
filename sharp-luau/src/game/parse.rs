@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::facts::{self, At, Call, File, Key, Listener, Need, Own, Record};
 use super::token::{tokenize, Kind, Token};
 use super::util::{self, has_any, is_money, is_player_name, starts_can, starts_has, Map, Set, Words};
-use crate::budget::Steps;
+use crate::budget::{self, Steps};
 use crate::paths::Paths;
 use crate::picture::{Picture, Root, Why};
 
@@ -604,6 +604,7 @@ impl<'a> Parsed<'a> {
     /// Without a picture, the word decides what a name stands for.
     pub fn new(source: &'a str, module: Option<&'a str>, picture: &Picture) -> (Self, File<'a>) {
         let tokens = without_types(tokenize(source));
+        budget::between();
         let mut known: Map<&str, Words> = Map::default();
         let mut words = Vec::with_capacity(tokens.len());
         for token in &tokens {
@@ -614,7 +615,9 @@ impl<'a> Parsed<'a> {
                 0
             });
         }
+        budget::between();
         let blocks = match_blocks(&tokens);
+        budget::between();
         if blocks.depth > DEEPEST {
             let (nothing, file) = Self::new("", module, &Picture::default());
             return (Self { too_deep: true, ..nothing }, file);
@@ -662,7 +665,9 @@ impl<'a> Parsed<'a> {
             calls: RefCell::new(vec![None; size]),
         };
         parsed.variables = variables_of(&parsed.tokens, picture);
+        budget::between();
         parsed.roots = parsed.roots_of(picture);
+        budget::between();
         let mut file = File { module, ..File::default() };
         parsed.find_functions();
         parsed.find_names(&mut file);

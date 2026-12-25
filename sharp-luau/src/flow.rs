@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::ast::*;
-use crate::budget::Steps;
+use crate::budget::{self, Steps};
 use crate::paths::{Change, Code, Given, Paths};
 use crate::told::{tells, Fact};
 
@@ -90,13 +90,16 @@ pub struct Flow {
 
 impl Flow {
     pub fn new(ast: &Ast) -> Self {
+        budget::between();
         let (paths, code) = Paths::with_code(ast);
+        budget::between();
         let mut found = Found {
             reads: HashMap::new(),
             reached: vec![false; paths.spots.len()],
             open: vec![false; paths.ways.len()],
         };
         let walk = Walk::new(ast, &paths, code);
+        budget::between();
         for (function, route) in (0..).zip(&paths.functions) {
             // A function in a place where no run comes is never made.
             let is_made = function == 0 || found.reached[paths.spot_at(route.start, route.parent) as usize];
@@ -104,6 +107,7 @@ impl Flow {
                 walk.function(function, &mut found);
             }
         }
+        budget::between();
         let Found { mut reads, reached, open } = found;
         // "if x == nil" asks whether there is a value, so it doesn't matter that there is none yet.
         for (at, kinds) in reads.iter_mut().filter(|(_, kinds)| **kinds == UNSET) {

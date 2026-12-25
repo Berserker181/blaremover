@@ -32,7 +32,7 @@ use super::{
     check_fix, check_one, may_stay, mistakes, on_all_cores, parse, picture, read, tree, Finding, Mistake, Read,
     Reading, Script, STACK,
 };
-use crate::budget::{within, Budget, Over};
+use crate::budget::{self, within, Budget, Over};
 use crate::picture::Picture;
 
 #[cfg(test)]
@@ -348,6 +348,7 @@ impl<'a> Index<'a> {
                 let tree = tree(script.source);
                 // Counted apart: a script that takes too long for this can still tell others what it does.
                 let mistakes = if is_new { within(budget, || mistakes(script.source, &tree)).ok() } else { None };
+                budget::between();
                 (mistakes, picture(&tree, Reading::ByMeaning))
             })
         });

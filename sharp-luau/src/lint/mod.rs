@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::ast::*;
-use crate::budget::Steps;
+use crate::budget::{self, Steps};
 use crate::diag::{Diagnostic, LineMap, Severity, Span};
 use crate::flow::Flow;
 use crate::loops::{self, Act, Kind};
@@ -110,7 +110,9 @@ fn find(source: &[u8], parsed: &Parsed, only_errors: bool) -> Vec<Diagnostic> {
     let main = &parsed.ast.main;
     linter.functions.push(FunctionState { conditional: 0 });
     linter.body(&main.body);
+    budget::between();
     linter.finish();
+    budget::between();
     let (ignored, mut found) = directives(source);
     let errors: HashSet<u32> =
         linter.found.iter().filter(|d| d.severity == Severity::Error).map(|d| d.span.start).collect();
@@ -266,7 +268,9 @@ impl<'a> Linter<'a> {
             dynamic: false,
             meant_to_fail: 0,
         };
+        budget::between();
         linter.survey(&ast.main.body);
+        budget::between();
         linter
     }
 
@@ -320,6 +324,7 @@ impl<'a> Linter<'a> {
             }
             _ => {}
         });
+        budget::between();
         block.each_expr(&mut |expr| match &expr.kind {
             ExprKind::Table(items) => {
                 for item in items {

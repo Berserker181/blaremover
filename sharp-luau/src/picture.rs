@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use crate::ast::{Ast, BinOp, Call, Expr, ExprKind, Function, LocalId, Stat, StatKind};
+use crate::budget;
 use crate::lint::roblox;
 use crate::paths::Paths;
 
@@ -104,8 +105,10 @@ impl Picture {
             }
             local.reads.iter().chain(&local.writes).for_each(|place| add(place.span.start));
         }
+        budget::between();
         mentions.sort_unstable();
         mentions.dedup(); // "x += 1" reads and writes.
+        budget::between();
         let mut origins = Origins { of: vec![Origin::Nothing; ast.locals.len()], calls: Vec::new() };
         {
             // Both visitors add to the same lists, one after the other.
@@ -114,6 +117,7 @@ impl Picture {
                 .body
                 .walk(&mut |stat| shared.borrow_mut().see_stat(stat), &mut |expr| shared.borrow_mut().see_expr(expr));
         }
+        budget::between();
         let Origins { of, calls } = origins;
         let mut roots = Roots { of: &of, known: vec![None; of.len()], steps: 0 };
         let mut calls: Vec<Called> =

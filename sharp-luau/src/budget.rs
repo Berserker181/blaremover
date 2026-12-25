@@ -60,13 +60,10 @@ thread_local! {
 pub fn within<R>(budget: &Arc<Budget>, work: impl FnOnce() -> R) -> Result<R, Over> {
     let before = BUDGET.replace(Some(budget.clone()));
     let steps = STEPS.replace(0);
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        look();
-        work()
-    }));
+    let result = over().map_or_else(|| Ok(catch_unwind(AssertUnwindSafe(work))), Err);
     BUDGET.set(before);
     STEPS.set(steps);
-    result.map_err(|panic| match panic.downcast::<Over>() {
+    result?.map_err(|panic| match panic.downcast::<Over>() {
         Ok(over) => *over,
         Err(mistake) => resume_unwind(mistake),
     })
@@ -83,6 +80,12 @@ pub fn shared<R>(work: impl FnOnce() -> R) -> R {
 /// One step of a check. For what happens thousands of times in a script, use [`Steps`].
 pub fn tick() {
     add(1);
+}
+
+/// Ends the check here if it should end, without counting a step. It belongs between the parts of a long job that don't
+/// count: each of them may take a while in a script with tens of thousands of lines.
+pub fn between() {
+    look();
 }
 
 /// Counts the small steps of one reader or walker, and tells the check about many at once: a value that belongs to a
@@ -114,7 +117,16 @@ fn add(more: u64) {
 }
 
 fn look() {
-    let over = BUDGET.with_borrow(|budget| {
+    if let Some(over) = over() {
+        #[cfg(test)]
+        tests::UNWOUND.set(tests::UNWOUND.get() + 1);
+        // This isn't a mistake, so nothing is printed.
+        resume_unwind(Box::new(over));
+    }
+}
+
+fn over() -> Option<Over> {
+    BUDGET.with_borrow(|budget| {
         let budget = budget.as_ref()?;
         if budget.is_cancelled() {
             Some(Over::Cancelled)
@@ -123,18 +135,37 @@ fn look() {
         } else {
             budget.until.filter(|until| Instant::now() >= *until).map(|_| Over::Time)
         }
-    });
-    if let Some(over) = over {
-        // This isn't a mistake, so nothing is printed.
-        resume_unwind(Box::new(over));
-    }
+    })
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use std::cell::Cell;
+    use std::sync::Arc;
 
-    thread_local!(pub static TOUCHED: Cell<u64> = const { Cell::new(0) });
+    use super::{between, within, Budget, Over};
+
+    thread_local! {
+        pub static TOUCHED: Cell<u64> = const { Cell::new(0) };
+        pub static UNWOUND: Cell<u64> = const { Cell::new(0) };
+    }
+
+    /// Unwinding takes long, above all on a Mac. A game has thousands of scripts, and after a stop each of those that
+    /// are left would do it once.
+    #[test]
+    fn what_did_not_begin_needs_no_unwinding() {
+        let budget = Arc::new(Budget::default());
+        budget.cancel();
+        assert_eq!(within(&budget, || panic!("nobody needs this")), Err::<(), _>(Over::Cancelled));
+        assert_eq!(UNWOUND.get(), 0);
+        // What is inside of something else still ends that too.
+        let budget = Arc::new(Budget::default());
+        let ended = within(&budget, || {
+            budget.cancel();
+            between();
+        });
+        assert_eq!((ended, UNWOUND.get()), (Err(Over::Cancelled), 1));
+    }
 
     /// In the program for Windows, each look at a value of a thread takes so long that a check took 12 times as long
     /// when every small step did it. On Linux nobody would notice.
