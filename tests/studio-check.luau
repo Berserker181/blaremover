@@ -160,14 +160,23 @@ elseif marker then
 		step("no text is cut off", function()
 			settingsStore:turnOff("odd-name", false)
 			local squeezed, count = 0, 0
-			for _, object in texts() do
-				count += 1
-				if object.Text ~= "" and object.AbsoluteSize.Y > 0 and (object.AbsoluteSize.Y < object.TextBounds.Y - 1 or object.AbsoluteSize.X < 20) then
-					squeezed += 1
-					print(`CRC SQUEEZED "{object.Text}" {tostring(object.AbsoluteSize)} needs {tostring(object.TextBounds)}`)
+			-- With the rare filters open and closed. A run before this one can have left them open.
+			for _, isOpen in { true, false } do
+				settingsStore:set("filters", isOpen)
+				show()
+				task.wait(0.5)
+				assert(onScreen(if isOpen then "Fewer filters" else "More filters"), "the filters didn't change")
+				for _, object in texts() do
+					count += 1
+					local size, needs = object.AbsoluteSize, object.TextBounds
+					local isThin = size.X < 20 and needs.Y > object.TextSize * 1.5 -- A letter or two on each line.
+					if object.Text ~= "" and size.Y > 0 and (size.Y < needs.Y - 1 or size.X < needs.X - 1 or isThin) then
+						squeezed += 1
+						print(`CRC SQUEEZED "{object.Text}" {tostring(size)} needs {tostring(needs)}`)
+					end
 				end
 			end
-			assert(squeezed == 0 and count > 20, `{squeezed} of {count}`)
+			assert(squeezed == 0 and count > 40, `{squeezed} of {count}`)
 			return `{count} texts`
 		end)
 		step("the page says where to start", function() return assert(onScreen("Start here: "), "no advice").Text end)
