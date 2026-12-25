@@ -77,6 +77,8 @@ node tests/run-all.mjs path/to/luau # builds, then runs every test
 
 The checks are in `src/Checker.luau`, and their wording is in `src/Rules.luau`. When you report a false alarm, please include the few lines of code that caused it.
 
+[`sharp-luau`](sharp-luau) is a separate program written in Rust: it finds mistakes in Luau files and runs them outside Studio. The plugin doesn't need it.
+
 ## License
 
 Licensed under either the [MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), whichever you prefer (`MIT OR Apache-2.0`).

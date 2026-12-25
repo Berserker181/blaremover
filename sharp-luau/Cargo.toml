@@ -1,0 +1,21 @@
+[package]
+name = "sharp-luau"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+description = "A memory-safe Luau interpreter and error finder"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+# `!(x < y)` is not `x >= y` when one of them is NaN.
+neg_cmp_op_on_partial_ord = "allow"
+
+[profile.release]
+debug = 1
+
+# On its own, also when a folder above has a Cargo workspace.
+[workspace]

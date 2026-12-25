@@ -1,0 +1,94 @@
+# sharp-luau
+
+An error finder and an interpreter for Luau, the language of Roblox scripts,
+written from scratch in Rust. It has no dependencies and no `unsafe` code; the
+compiler refuses any (`unsafe_code = "forbid"`).
+
+## Use
+
+Install [Rust](https://rustup.rs) 1.91 or newer, then in this folder:
+
+    cargo build --release
+
+The program is `target/release/sharp-luau` (`sharp-luau.exe` on Windows).
+
+    sharp-luau check src            # every .luau and .lua file in a folder
+    sharp-luau check --errors a.luau
+    sharp-luau run script.luau
+    sharp-luau rules                # what `check` looks for
+
+`check` only reads scripts, it never runs them:
+
+    shop.luau:3:6: error: Part has no member 'Colour'; did you mean 'Color'? [UnknownMember]
+    3 | door.Colour = red
+      |      ^^^^^^
+
+An **error** fails whenever that line is reached. A **warning** runs, but
+probably not as intended. The exit status is 1 if there are errors (with
+`--strict`, also for warnings), and `--json` prints one object per problem for
+other programs to read. `--!nolint RuleName` at the top of a script turns a
+rule off, as in Roblox Studio.
+
+`run` executes a script with the language and its standard libraries. There is
+no `game`, `workspace` or `task`, so it suits logic that does not touch Roblox.
+`require("./file")` loads files; `--steps` and `--memory` set limits.
+
+## In a Rust program
+
+```rust
+use sharp_luau::{lint, value::Value, vm::{Limits, Vm}};
+
+let source = b"local price = ... return price * 2";
+assert!(lint::check(source).is_empty());
+
+let limits = Limits { steps: 1_000_000, memory: 64 << 20, ..Limits::default() };
+let mut vm = Vm::with_limits(limits);
+let function = vm.load(source, "price").expect("no syntax errors");
+let results = vm.call(function, &[Value::Number(21.0)]).expect("no error");
+assert!(matches!(results[..], [Value::Number(n)] if n == 42.0));
+```
+
+Scripts run this way cannot reach files, the network or other programs.
+
+## Differences from Roblox's Luau
+
+- `pairs` visits keys that are not in a list in the order they were added.
+  Luau's order is different, and scripts should not rely on either.
+- Type annotations are read and checked for syntax, but types are not checked.
+- Local time is UTC in `os.date`.
+- Callbacks of `coroutine.finally` cannot yield.
+- `utf8.graphemes` and the `nfc`/`nfd` functions are missing.
+- Syntax that Luau only has as an experiment (`class`, `if local`) is refused.
+- It interprets code and has no machine code generation, so it is slower.
+
+`check` knows Roblox's classes, services, enums and data types from
+[Roblox's engine reference](https://github.com/Roblox/creator-docs). To renew
+that list: `python3 tools/roblox-data.py PATH/TO/creator-docs data/roblox.txt`.
+The type of a value is often unknown without running a script, so `check`
+finds many mistakes, not all.
+
+## Tests
+
+    cargo test --release
+
+Luau's own test scripts are not included. To run them too:
+
+    git clone https://github.com/luau-lang/luau ../luau
+    LUAU_CONFORMANCE=../luau/tests/conformance cargo test --release --test conformance
+
+`tests/conformance.rs` lists the scripts and parts that are left out, and why.
+
+## Layout
+
+- `src/lexer.rs`, `src/parser.rs`, `src/ast.rs`: from text to a syntax tree
+- `src/lint/`: the error finder
+- `src/compile.rs`, `src/code.rs`: from the tree to instructions
+- `src/vm.rs`: runs the instructions; calls, errors and coroutines
+- `src/heap.rs`, `src/table.rs`, `src/value.rs`: values and the garbage collector
+- `src/stdlib/`: `string`, `table`, `math` and the other libraries
+- `src/main.rs`: the command-line program
+
+## Credits
+
+`NOTICE` names the work this project builds on. The project itself is licensed
+under MIT or Apache-2.0, at your choice, like the repository it is in.

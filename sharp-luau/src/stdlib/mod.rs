@@ -1,0 +1,158 @@
+//! The built-in functions.
+
+mod base;
+mod bit32;
+mod buffer;
+mod coroutine;
+mod debug;
+pub(crate) mod format;
+mod math;
+mod os;
+mod pack;
+pub(crate) mod pattern;
+mod string;
+mod table;
+mod utf8;
+mod vector;
+
+pub use base::enable_require;
+
+use crate::table::Table;
+use crate::value::*;
+use crate::vm::{Args, LuaError, Res, Vm};
+
+pub(crate) fn install(vm: &mut Vm) {
+    base::install(vm);
+    bit32::install(vm);
+    buffer::install(vm);
+    coroutine::install(vm);
+    debug::install(vm);
+    math::install(vm);
+    os::install(vm);
+    string::install(vm);
+    table::install(vm);
+    utf8::install(vm);
+    vector::install(vm);
+}
+
+/// Creates a read-only library table and makes it a global.
+fn library(vm: &mut Vm, name: &str, functions: &[(&'static str, NativeFn)]) -> TableId {
+    let table = vm.heap.table(Table::with_capacity(0, functions.len()));
+    for (name, function) in functions {
+        set_native(vm, table, name, Native::Plain(*function));
+    }
+    set(vm, vm.globals, name, Value::Table(table));
+    vm.heap.tables.get_mut(table).readonly = true;
+    table
+}
+
+fn set(vm: &mut Vm, table: TableId, name: &str, value: Value) {
+    let key = Value::Str(vm.heap.string(name.as_bytes()));
+    vm.raw_set(table, key, value);
+}
+
+fn set_native(vm: &mut Vm, table: TableId, name: &'static str, native: Native) -> FunctionId {
+    let id = vm.heap.function(Function::Native { native, name, upvalues: Box::default() });
+    set(vm, table, name, Value::Function(id));
+    id
+}
+
+/// Reading arguments. Positions count from 0 here and from 1 in messages.
+impl Vm {
+    fn function_name(&self) -> &'static str {
+        match self.callee().map(|id| self.heap.functions.get(id)) {
+            Some(Function::Native { name, .. }) => name,
+            _ => "?",
+        }
+    }
+
+    pub(crate) fn arg_error(&mut self, index: usize, message: &str) -> Box<LuaError> {
+        let name = self.function_name();
+        self.error(format!("invalid argument #{} to '{name}' ({message})", index + 1))
+    }
+
+    pub(crate) fn type_error(&mut self, args: Args, index: usize, expected: &str) -> Box<LuaError> {
+        if index >= args.count {
+            let name = self.function_name();
+            return self.error(format!("missing argument #{} to '{name}' ({expected} expected)", index + 1));
+        }
+        let got = self.describe_type(self.arg(args, index));
+        self.arg_error(index, &format!("{expected} expected, got {got}"))
+    }
+
+    fn check_any(&mut self, args: Args, index: usize) -> Res<Value> {
+        if index >= args.count {
+            let message = format!("missing argument #{}", index + 1);
+            return Err(self.error(message));
+        }
+        Ok(self.arg(args, index))
+    }
+
+    fn check_number(&mut self, args: Args, index: usize) -> Res<f64> {
+        if let Value::Number(n) = self.arg(args, index) {
+            return Ok(n);
+        }
+        match self.to_number(self.arg(args, index)) {
+            Some(n) => Ok(n),
+            None => Err(self.type_error(args, index, "number")),
+        }
+    }
+
+    fn check_int(&mut self, args: Args, index: usize) -> Res<i32> {
+        Ok(self.check_number(args, index)? as i32)
+    }
+
+    fn check_u32(&mut self, args: Args, index: usize) -> Res<u32> {
+        Ok(self.check_number(args, index)? as i64 as u32)
+    }
+
+    fn check_table(&mut self, args: Args, index: usize) -> Res<TableId> {
+        match self.arg(args, index) {
+            Value::Table(id) => Ok(id),
+            _ => Err(self.type_error(args, index, "table")),
+        }
+    }
+
+    fn check_function(&mut self, args: Args, index: usize) -> Res<Value> {
+        match self.arg(args, index) {
+            value @ Value::Function(_) => Ok(value),
+            _ => Err(self.type_error(args, index, "function")),
+        }
+    }
+
+    fn check_str(&mut self, args: Args, index: usize) -> Res<StrId> {
+        match self.arg(args, index) {
+            Value::Str(id) => Ok(id),
+            Value::Number(n) => Ok(self.heap.string(crate::number::format(n).as_bytes())),
+            _ => Err(self.type_error(args, index, "string")),
+        }
+    }
+
+    fn opt_number(&mut self, args: Args, index: usize, default: f64) -> Res<f64> {
+        if self.arg(args, index).is_nil() {
+            Ok(default)
+        } else {
+            self.check_number(args, index)
+        }
+    }
+
+    fn opt_int(&mut self, args: Args, index: usize, default: i32) -> Res<i32> {
+        if self.arg(args, index).is_nil() {
+            Ok(default)
+        } else {
+            self.check_int(args, index)
+        }
+    }
+
+    fn opt_str(&mut self, args: Args, index: usize) -> Res<Option<StrId>> {
+        if self.arg(args, index).is_nil() {
+            Ok(None)
+        } else {
+            self.check_str(args, index).map(Some)
+        }
+    }
+
+    fn ret_number(&mut self, n: impl Into<f64>) {
+        self.ret(Value::Number(n.into()));
+    }
+}
