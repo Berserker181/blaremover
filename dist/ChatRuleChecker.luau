@@ -337,6 +337,10 @@ local function newText(className: string, text: string, size: number, parent: In
 	label.TextYAlignment = Enum.TextYAlignment.Top
 	label.LayoutOrder = order
 	label.Text = text
+	-- Studio picks the height before it takes the card's padding off the width, which can be a line too few.
+	label:GetPropertyChangedSignal("TextBounds"):Connect(function()
+		label.Size = UDim2.new(1, 0, 0, label.TextBounds.Y)
+	end)
 	label.Parent = parent
 	useTheme(label, "TextColor3", Enum.StudioStyleGuideColor.MainText)
 	return label
@@ -362,8 +366,6 @@ local page = Instance.new("ScrollingFrame")
 page.Size = UDim2.fromScale(1, 1)
 page.BorderSizePixel = 0
 page.ScrollBarThickness = 8
--- Always leave room for the bar. Texts don't grow taller when it appears later and makes them narrower.
-page.VerticalScrollBarInset = Enum.ScrollBarInset.Always
 page.CanvasSize = UDim2.new()
 page.AutomaticCanvasSize = Enum.AutomaticSize.Y
 page.ScrollingDirection = Enum.ScrollingDirection.Y
