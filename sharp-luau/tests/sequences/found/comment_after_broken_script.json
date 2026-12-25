@@ -1,0 +1,5 @@
+{
+"about": "The same with a comment: the problem moved to the new last line, so it had another line of code.",
+"windows": [[{"path":"StarterGui.Market.Client","class":"LocalScript","source":"local player = game:GetService(\"Players\").LocalPlayer\u000alocal remotes = game:GetService(\"ReplicatedStorage\"):WaitForChild(\"MarketRemotes\")\u000afor _, button in script.Parent.List:GetChildren() do\u000a\u0009if button:IsA(\"TextButton\") then\u000a\u0009\u0009button.Activated:Connect(function()\u000a\u0009\u0009\u0009remotes.Buy:FireServer(button.Name)\u000a\u0009\u0009end)\u000a\u0009end\u000aend\u000aplayer:GetAttributeChangedSignal(\"Coins\"):Connect(function()\u000a\u0009script.Parent.Coins.Text = tostring(player:GetAttribute(\"Coins\"))\u000aend)"}]],
+"steps": ["0 Spaces 3617288971 2533793003 3769503646","0 Cut 4251306116 3182630791 600199361","0 Check 2727684412 287300769 2956446840","0 Comment 4031730262 1972692574 2487317024"]
+}

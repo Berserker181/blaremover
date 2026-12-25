@@ -1,0 +1,5 @@
+{
+"about": "An empty line at the end of a script that stops in the middle of something made its problem count as a new one.",
+"windows": [[{"path":"ReplicatedStorage.Extra7","class":"ModuleScript","source":""}],[{"path":"ReplicatedStorage.Extra7","class":"ModuleScript","source":""}],[{"path":"Main","class":"Script","source":"local function a()\u000a\u0009if x then\u000a\u0009\u0009print(1)\u000aend\u000aprint(2)"}]],
+"steps": ["2 Check 1581168574 2417752033 235225473","2 EmptyLine 1728441492 2839101065 3054877112"]
+}
