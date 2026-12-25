@@ -100,10 +100,25 @@ fn tmp_dump() {
     let mut all = lab::Scores::new();
     for game in lab::games(&set) {
         let (scores, differences) = lab::judge(&game, &lab::find(&game));
-        for (rule, score) in scores { all.entry(rule).or_default().add(&score); }
-        if set != "holdout" { for d in differences { println!("{} {} {} {}", if d.missed {"MISS "} else {"FALSE"}, d.game, d.place, d.rule); } }
+        for (rule, score) in scores {
+            all.entry(rule).or_default().add(&score);
+        }
+        if set != "holdout" {
+            for d in differences {
+                println!("{} {} {} {}", if d.missed { "MISS " } else { "FALSE" }, d.game, d.place, d.rule);
+            }
+        }
     }
     let mut sum = lab::Score::default();
-    for (rule, s) in &all { sum.add(s); println!("{rule:20} right {} false {} missed {} alone {} unclear {}/{}", s.right, s.false_alarms, s.missed, s.left_alone, s.unclear_shown, s.unclear); }
-    println!("TOTAL right {} false {} missed {} (probable {}) alone {} unclear {}/{}", sum.right, sum.false_alarms, sum.missed, sum.missed_probable, sum.left_alone, sum.unclear_shown, sum.unclear);
+    for (rule, s) in &all {
+        sum.add(s);
+        println!(
+            "{rule:20} right {} false {} missed {} alone {} unclear {}/{}",
+            s.right, s.false_alarms, s.missed, s.left_alone, s.unclear_shown, s.unclear
+        );
+    }
+    println!(
+        "TOTAL right {} false {} missed {} (probable {}) alone {} unclear {}/{}",
+        sum.right, sum.false_alarms, sum.missed, sum.missed_probable, sum.left_alone, sum.unclear_shown, sum.unclear
+    );
 }

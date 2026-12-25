@@ -88,6 +88,170 @@ fn is_lookalike(name: &str) -> bool {
             || name.strip_prefix("_0x").is_some_and(|rest| rest.bytes().all(|byte| byte.is_ascii_hexdigit())))
 }
 
+/// Is the bracket at `open` the start of a call's arguments?
+fn is_called(p: &Parsed, open: At) -> bool {
+    p.is_name(open - 1) && !super::parse::not_operand(p.code(open - 1)) || matches!(p.code(open - 1), ")" | "]")
+}
+
+/// "script", or another name for it.
+fn is_script(p: &Parsed, index: At) -> bool {
+    let is_alias = || p.assigned.get(p.code(index)).is_some_and(|value| p.single(*value) == "script");
+    p.code(index) == "script" || p.is_name(index) && is_alias()
+}
+
+/// Is a function such as "loadstring" just mentioned here, and neither used nor given another name?
+fn is_only_named(p: &Parsed, index: At) -> bool {
+    let (name, previous, next) = (p.code(index), p.code(index - 1), p.code(index + 1));
+    if next == "(" {
+        return previous == "function";
+    } else if matches!(previous, "." | ":") {
+        // sandbox.loadstring = nil, but not getfenv().loadstring
+        return p.is_name(index - 2) && next == "=";
+    } else if next == "=" || next == ":" || matches!(previous, "local" | "if" | "elseif" | "not") {
+        return true;
+    } else if matches!(next, "then" | "==" | "~=") || matches!(previous, "==" | "~=") {
+        return true;
+    }
+    let open = p.outer_open(index);
+    if p.code(open) == "(" && open > 0 {
+        let asked = p.code(open - 1);
+        let is_parameter = asked == "function" || p.code(p.chain_start(open - 1) - 1) == "function";
+        return is_parameter || matches!(asked, "type" | "typeof" | "print" | "tostring" | "assert");
+    }
+    // "local loadstring, print = loadstring, print" keeps the names.
+    let mut first = index;
+    while p.code(first - 1) == "," && p.is_name(first - 2) {
+        first -= 2;
+    }
+    let mut last = index;
+    while p.code(last + 1) == "," && p.is_name(last + 2) {
+        last += 2;
+    }
+    if p.code(first - 1) == "=" {
+        let mut at = first - 2;
+        while p.is_name(at) {
+            if p.code(at) == name {
+                return true;
+            }
+            if p.code(at - 1) != "," {
+                return false;
+            }
+            at -= 2;
+        }
+        return false;
+    }
+    first != index && p.code(first - 1) == "local" || last != index && p.code(last + 1) == "="
+}
+
+/// Functions that can run or load other code.
+fn is_powerful(name: &str) -> bool {
+    matches!(name, "require" | "loadstring" | "getfenv" | "setfenv")
+}
+
+/// Is a name looked up in the list of all names, in a way that doesn't show which one it is?
+fn looks_up(p: &Parsed, after: At) -> bool {
+    match p.code(after) {
+        "." => is_powerful(p.code(after + 1)),
+        "[" => p.code(p.end_of(after) + 1) != "=",
+        _ => false,
+    }
+}
+
+/// "getfenv()[a .. b]" picks a function without showing its name. "getfenv().print" hides nothing.
+fn reads_hidden_names(p: &Parsed, index: At) -> bool {
+    if p.code(index + 1) != "(" {
+        return true;
+    }
+    let (open, close) = (index + 1, p.end_of(index + 1));
+    if matches!(p.code(close + 1), "." | "[") {
+        // "getfenv(test).expect = expect" gives another function a name, and "getfenv().x = nil" takes one away.
+        let is_here = close == open + 1 || p.kind(open + 1) == Some(Kind::Number);
+        let sets_name = p.code(close + 1) == "." && p.code(close + 3) == "=" && p.code(close + 4) != "nil";
+        return sets_name && is_here || looks_up(p, close + 1) || p.code(close + 1) == "[";
+    }
+    if p.code(open - 2) == "=" && p.is_name(open - 3) {
+        let name = p.code(open - 3);
+        if p.code(open - 4) == "." || name == "__index" {
+            return false;
+        }
+        return (close + 1..=p.size()).any(|at| {
+            if p.code(at) != name || p.is_part(at) || !p.is_name(at) {
+                return false;
+            }
+            let is_given = matches!(p.code(at - 1), "(" | ",") && matches!(p.code(at + 1), ")" | ",");
+            looks_up(p, at + 1) || is_given && !keeps_names(p, at)
+        });
+    }
+    matches!(p.code(index - 1), "(" | ",") && !keeps_names(p, index)
+}
+
+/// Is what is at `index` given to a function that only runs code with these names?
+fn keeps_names(p: &Parsed, index: At) -> bool {
+    let mut open = p.outer_open(index);
+    if p.code(open) == "{" {
+        return true;
+    }
+    while p.code(open) == "(" && !matches!(p.code(open - 1), "setfenv" | "setmetatable") {
+        open = p.outer_open(open);
+    }
+    p.code(open) == "("
+}
+
+/// "setfenv(1, names)" changes what the names in this very script mean.
+fn hides_names(p: &Parsed, index: At) -> bool {
+    p.code(index + 1) != "(" || p.kind(index + 2) == Some(Kind::Number)
+}
+
+/// Which lists of numbers a script turns into text with "string.char".
+struct Decoded<'a> {
+    names: Set<&'a str>,
+    any: bool,
+}
+
+impl<'a> Decoded<'a> {
+    fn find(p: &Parsed<'a>) -> Self {
+        let mut all = Self { names: Set::default(), any: false };
+        for index in 1..=p.size() {
+            if p.code(index) != "char" || !p.is_part(index) {
+                continue;
+            }
+            all.any = true;
+            all.take(p, index + 1, p.end_of(index + 1));
+            // decode(codes), where decode uses string.char
+            for func in p.real_functions().iter().filter(|func| func.holds(index)) {
+                let Some(name) = func.name else { continue };
+                for call in (1..=p.size()).filter(|at| p.code(*at) == name && p.code(at + 1) == "(") {
+                    all.take(p, call + 1, p.end_of(call + 1));
+                }
+            }
+        }
+        // for _, code in codes do local letter = code - 3 ...
+        for _ in 0..3 {
+            for name in all.names.iter().copied().collect::<Vec<_>>() {
+                all.names.extend(p.loop_table.get(name));
+                all.names.extend(p.picked_from.get(name));
+                if let Some(value) = p.assigned.get(name).filter(|value| p.code(value.first) != "{") {
+                    all.take(p, value.first, value.last);
+                }
+            }
+        }
+        all
+    }
+    fn take(&mut self, p: &Parsed<'a>, first: At, last: At) {
+        self.names.extend((first..=last).filter(|at| p.is_name(*at)).map(|at| p.code(at)));
+    }
+    /// Is this about the list with the number at `index`?
+    fn has(&self, p: &Parsed, index: At) -> bool {
+        let mut open = p.outer_open(index);
+        while p.code(p.outer_open(open)) == "{" {
+            open = p.outer_open(open);
+        }
+        let name = p.code(open - 2);
+        let is_named = p.code(open) == "{" && p.code(open - 1) == "=" && p.is_name(open - 2);
+        self.any && (!is_named || self.names.contains(name))
+    }
+}
+
 impl<'a> Checking<'_, 'a> {
     /// Is this what "require" would need to load something from outside the game?
     fn is_asset_number(&self, names: &Names, range: Range) -> bool {
@@ -126,11 +290,12 @@ impl<'a> Checking<'_, 'a> {
         let p = self.p;
         let names = Names::find(p);
         // Roblox's own way to run a script in parallel is to copy it into Actors.
-        let runs_parallel = p.mentions.contains("GetActor");
+        let runs_parallel =
+            p.mentions.contains("GetActor") || (1..=p.size()).any(|index| p.text(index) == Some("Actor"));
         let mut lookalikes: Set<&str> = Set::default();
-        let (mut run, mut run_start, mut uses_char) = (0, 0, false);
-        // Lines where a list of codes starts.
-        let mut codes: Vec<u32> = Vec::new();
+        let (mut run, mut run_start) = (0, 0);
+        // Where a list of codes starts.
+        let mut codes: Vec<At> = Vec::new();
         let (mut line_start, mut functions_on_line) = (1, 0);
         for index in 1..=p.size() {
             let token = *p.token(index).expect("the index is in range");
@@ -138,7 +303,6 @@ impl<'a> Checking<'_, 'a> {
             let mut found = Vec::new();
             if token.kind == Kind::Name {
                 self.check_name(index, &names, runs_parallel, &mut found);
-                uses_char = uses_char || token.value == "char" && p.code(index - 1) == ".";
                 if is_lookalike(token.value) && lookalikes.insert(token.value) && lookalikes.len() == 6 {
                     found.push("scrambled-code");
                 }
@@ -151,7 +315,7 @@ impl<'a> Checking<'_, 'a> {
             if number.is_some_and(|number| number <= 255.0 && number % 1.0 == 0.0) {
                 run += 1;
                 if run == 1 {
-                    run_start = token.line;
+                    run_start = index;
                 }
             } else if p.code(index) != "," {
                 run = 0;
@@ -176,8 +340,11 @@ impl<'a> Checking<'_, 'a> {
                 self.report(Problem::new(rule, token.line));
             }
         }
-        for line in if uses_char { codes } else { Vec::new() } {
-            self.report(Problem::new("scrambled-code", line));
+        if !codes.is_empty() {
+            let decoded = Decoded::find(p);
+            for index in codes.into_iter().filter(|index| decoded.has(p, *index)) {
+                self.report(Problem::new("scrambled-code", p.line(index)));
+            }
         }
     }
 
@@ -195,8 +362,9 @@ impl<'a> Checking<'_, 'a> {
             if p.first_value(index + 2, p.size()).is_some_and(|range| self.is_asset_number(names, range)) {
                 found.push("hidden-code");
             }
-        } else if name == "loadstring"
-            || matches!(name, "getfenv" | "setfenv") && previous != "."
+        } else if name == "loadstring" && !is_only_named(p, index)
+            || name == "getfenv" && previous != "." && !is_only_named(p, index) && reads_hidden_names(p, index)
+            || name == "setfenv" && previous != "." && !is_only_named(p, index) && hides_names(p, index)
             || matches!(name, "LoadAsset" | "LoadAssetVersion" | "GetObjects" | "LoadAssetAsync")
                 && previous == ":"
                 && next == "("
@@ -204,8 +372,8 @@ impl<'a> Checking<'_, 'a> {
             found.push("hidden-code");
         } else if name == "Clone"
             && previous == ":"
-            && p.code(index - 2) == "script"
             && p.code(index - 3) != "."
+            && is_script(p, index - 2)
             && !runs_parallel
         {
             found.push("self-copy");
@@ -213,8 +381,12 @@ impl<'a> Checking<'_, 'a> {
             found.push("sends-data");
         } else if name == "reverse" && next == "(" {
             let is_text = match previous {
-                ":" => p.value(index - 2) == ")" && p.text(index - 3).is_some(),
-                "." => p.text(index + 2).is_some(),
+                // ("txet"):reverse(), but not text:gsub("(%d%d%d)", "%1,"):reverse()
+                ":" => {
+                    let open = p.open_of(index - 2).filter(|open| *open == index - 4);
+                    p.text(index - 3).is_some() && open.is_some_and(|open| !is_called(p, open))
+                }
+                "." => p.text(index + 2).is_some() && p.end_of(index + 1) == index + 3,
                 _ => false,
             };
             if is_text {
@@ -243,5 +415,10 @@ fn is_out_of_sight(source: &str, token: &Token, before: Option<&Token>) -> bool 
         let between = &source.as_bytes()[before.end..token.start];
         between.iter().all(|byte| byte.is_ascii_whitespace() || *byte == 0x0b)
     };
-    gap >= LONG_GAP || before.is_some_and(|before| token.line - before.line >= TALL_GAP && is_empty(before))
+    // The token before may be a long text, so count from its end.
+    let is_far = |before: &Token| {
+        let lines = source.as_bytes()[before.end..token.start].iter().filter(|byte| **byte == b'\n').count();
+        lines >= TALL_GAP as usize && is_empty(before)
+    };
+    gap >= LONG_GAP || before.is_some_and(is_far)
 }

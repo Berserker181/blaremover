@@ -205,6 +205,8 @@ struct Linter<'a> {
     global_functions: HashMap<Rc<str>, LocalFacts>,
     /// The script changes its environment, so globals cannot be known.
     dynamic: bool,
+    /// How many conditions around the current position can never be true, because a local in them is always nil.
+    dead: u32,
 }
 
 impl<'a> Linter<'a> {
@@ -225,6 +227,7 @@ impl<'a> Linter<'a> {
             methods: HashMap::new(),
             global_functions: HashMap::new(),
             dynamic: false,
+            dead: 0,
         };
         linter.survey(&ast.main.body);
         linter
@@ -235,6 +238,9 @@ impl<'a> Linter<'a> {
     }
 
     fn error(&mut self, rule: &'static str, span: Span, message: impl Into<String>) {
+        if self.dead > 0 {
+            return; // Code that never runs never fails.
+        }
         self.report(Severity::Error, rule, span, message);
     }
 
@@ -331,8 +337,16 @@ impl<'a> Linter<'a> {
     fn statements(&mut self, block: &Block) {
         let mut defined: HashMap<String, Span> = HashMap::new();
         let mut reported = false;
+        let mut dead = 0;
         for (index, stat) in block.stats.iter().enumerate() {
             self.stat(stat);
+            // if resolve == nil then return end
+            if let StatKind::If { arms, .. } = &stat.kind {
+                if arms.iter().any(|(cond, body)| self.block_ends(body) && self.outcome(cond) == Some(true)) {
+                    self.dead += 1;
+                    dead += 1;
+                }
+            }
             if !reported && self.ends(stat) {
                 // A `return` after `error()` keeps type checkers happy.
                 let pointless = |s: &&Stat| !matches!(s.kind, StatKind::Type | StatKind::Error | StatKind::Return(_));
@@ -360,6 +374,7 @@ impl<'a> Linter<'a> {
                 }
             }
         }
+        self.dead -= dead;
     }
 
     /// Whether control never gets past the statement.
@@ -524,7 +539,11 @@ impl<'a> Linter<'a> {
     fn with_condition(&mut self, cond: &Expr, look: impl FnOnce(&mut Self)) {
         let ExprKind::Let(var, value) = &cond.kind else {
             self.condition(cond);
-            return look(self);
+            let never = u32::from(self.outcome(cond) == Some(false));
+            self.dead += never;
+            look(self);
+            self.dead -= never;
+            return;
         };
         self.expr(value);
         let depth = self.scope.len();
@@ -532,6 +551,32 @@ impl<'a> Linter<'a> {
         look(self);
         self.check_unused(*var, Some(value));
         self.scope.truncate(depth);
+    }
+
+    /// Whether a condition always holds or never does, because of a local that is always nil.
+    fn outcome(&self, cond: &Expr) -> Option<bool> {
+        let is_nil = |expr: &Expr| matches!(expr.ungrouped().kind, ExprKind::Nil);
+        match &cond.ungrouped().kind {
+            ExprKind::Local(id) if self.facts[*id].ty == Type::Nil => Some(false),
+            ExprKind::Unary(UnOp::Not, inner) => self.outcome(inner).map(|holds| !holds),
+            ExprKind::Binary(BinOp::And, a, b) => match (self.outcome(a), self.outcome(b)) {
+                (Some(false), _) | (_, Some(false)) => Some(false),
+                (Some(true), other) | (other, Some(true)) => other,
+                _ => None,
+            },
+            ExprKind::Binary(BinOp::Or, a, b) => match (self.outcome(a), self.outcome(b)) {
+                (Some(true), _) | (_, Some(true)) => Some(true),
+                (Some(false), other) | (other, Some(false)) => other,
+                _ => None,
+            },
+            ExprKind::Binary(op @ (BinOp::Eq | BinOp::Ne), a, b) => {
+                let other = if is_nil(a) { b } else { a };
+                let ExprKind::Local(id) = other.ungrouped().kind else { return None };
+                let is_known = self.facts[id].ty == Type::Nil && (is_nil(a) || is_nil(b));
+                is_known.then_some(*op == BinOp::Eq)
+            }
+            _ => None,
+        }
     }
 
     fn function(&mut self, func: &Function) {

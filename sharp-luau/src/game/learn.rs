@@ -319,6 +319,7 @@ pub fn learn<'a>(p: &Parsed<'a>, mut file: File<'a>) -> Learned<'a> {
     ]
     .into_iter()
     .any(mentions);
+    note_saves(p, &mut file);
     // Lines that use a DataStore without catching errors on the spot.
     if mentions("GetDataStore") || mentions("GetOrderedDataStore") {
         for index in 1..=p.size() {
@@ -362,6 +363,23 @@ pub fn learn<'a>(p: &Parsed<'a>, mut file: File<'a>) -> Learned<'a> {
     all.links = super::links::learn(p, &file, id);
     all.file = file;
     all
+}
+
+/// Remembers which functions save something, also inside a function that they hand to pcall.
+pub fn note_saves(p: &Parsed, file: &mut File) {
+    let stores = ["GetDataStore", "GetOrderedDataStore", "GetGlobalDataStore"];
+    if !stores.iter().any(|name| p.mentions.contains(name)) {
+        return;
+    }
+    for index in 1..=p.size() {
+        if matches!(p.code(index), "SetAsync" | "UpdateAsync" | "IncrementAsync") && p.is_part(index) {
+            for (number, func) in p.real_functions().iter().enumerate() {
+                if func.holds(index) {
+                    file.records[number].save_line.get_or_insert(p.line(index));
+                }
+            }
+        }
+    }
 }
 
 /// "commands[name].run(player, ...)": which functions this runs in the scripts it loaded.

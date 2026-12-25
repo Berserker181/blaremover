@@ -579,7 +579,14 @@ impl<'w, 'a> World<'w, 'a> {
     }
 
     /// The way from a function to one that has this line, such as the place where it starts a loop.
-    pub fn way_to(&self, id: Id, line: fn(&Record) -> Option<u32>, seen: &mut Set<Id>) -> Option<Vec<Step>> {
+    /// With `guess`, a function that is the only one of its name in the game will do.
+    pub fn way_to(
+        &self,
+        id: Id,
+        line: fn(&Record) -> Option<u32>,
+        guess: bool,
+        seen: &mut Set<Id>,
+    ) -> Option<Vec<Step>> {
         if !seen.insert(id) {
             return None;
         }
@@ -589,8 +596,8 @@ impl<'w, 'a> World<'w, 'a> {
         }
         for call in &record.calls {
             let found = self.candidates(call, id.file);
-            if found.exact && found.len() == 1 {
-                if let Some(mut way) = self.way_to(found[0], line, seen) {
+            if (found.exact || guess) && found.len() == 1 {
+                if let Some(mut way) = self.way_to(found[0], line, guess, seen) {
                     way.insert(0, Step { file: id.file, line: call.line });
                     return Some(way);
                 }

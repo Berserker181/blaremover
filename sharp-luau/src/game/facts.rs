@@ -248,6 +248,8 @@ pub struct Record<'a> {
     pub stack_line: Option<u32>,
     /// Where it uses a DataStore without catching errors.
     pub raw_line: Option<u32>,
+    /// Where it saves something in a DataStore.
+    pub save_line: Option<u32>,
     pub weak_close: Calls<'a>,
     pub weak_paid: Calls<'a>,
     pub slice: bool,

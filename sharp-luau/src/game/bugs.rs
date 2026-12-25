@@ -1,11 +1,12 @@
 //! Finds serious bugs: lost progress, frozen games, and loops that pile up.
 
-use super::checker::{Checking, Edit, Problem};
+use super::checker::{Checking, Edit, Handler, Problem};
 use super::facts::{self, At, Harm, Step, OWN};
 use super::follow::Seen;
 use super::learn::Guards;
 use super::parse::{is_frame_event, Range};
 use super::token::Kind;
+use super::trace::own;
 use super::util::{is_money, Set};
 
 fn makes_store(name: &str) -> bool {
@@ -18,6 +19,10 @@ fn writes(name: &str) -> Option<bool> {
         "SetAsync" | "UpdateAsync" | "IncrementAsync" | "RemoveAsync" => Some(true),
         _ => None,
     }
+}
+/// Can a name with this behind it only be read there?
+fn reads(next: &str) -> bool {
+    !matches!(next, "=" | ",")
 }
 fn repeats(name: &str) -> bool {
     matches!(name, "CharacterAdded" | "PlayerAdded" | "Touched" | "CharacterAppearanceLoaded")
@@ -95,7 +100,6 @@ impl<'a> Checking<'_, 'a> {
                 }
             }
         }
-        let mut saves_at = None;
         for index in 1..=if may_store { p.size() } else { 0 } {
             let Some(writes) = writes(p.code(index)).filter(|_| p.is_part(index)) else { continue };
             let open = p.open_of(index - 2);
@@ -107,9 +111,7 @@ impl<'a> Checking<'_, 'a> {
             if !is_store {
                 continue;
             }
-            if writes {
-                saves_at = saves_at.or(Some(index));
-            } else {
+            if !writes {
                 self.check_load(index);
             }
             if p.code(index - 1) == ":" && p.code(index + 1) == "(" && !self.is_guarded(guards, index) {
@@ -119,13 +121,34 @@ impl<'a> Checking<'_, 'a> {
         }
         self.check_given_loads();
         self.check_raw_saves(guards);
-        if let Some(index) = saves_at {
-            let knows = |name: &str| p.mentions.contains(name);
-            let leaves = self.game.is_some_and(|game| game.leaves) || knows("PlayerRemoving");
-            let closes = self.game.is_some_and(|game| game.closes) || knows("BindToClose");
-            if leaves && !closes {
-                self.report(Problem::new("no-shutdown-save", p.line(index)));
-            }
+        self.check_closing();
+    }
+
+    /// Progress is saved when a player leaves, but nothing saves it when the whole server stops.
+    fn check_closing(&mut self) {
+        let p = self.p;
+        if self.game.map_or_else(|| p.mentions.contains("BindToClose"), |game| game.closes) {
+            return;
+        }
+        for handler in self.handlers_of("PlayerRemoving") {
+            let world = self.world();
+            let start = match handler {
+                Handler::Here(func) => Some(own(func)),
+                Handler::Elsewhere(index) => {
+                    let found = world.candidates(&p.reference_to(index), OWN);
+                    found.first().copied().filter(|_| found.len() == 1)
+                }
+            };
+            let way = start.and_then(|id| world.way_to(id, |record| record.save_line, true, &mut Set::default()));
+            let Some(way) = way else { continue };
+            let line = match handler {
+                Handler::Here(func) => p.functions[func].line,
+                Handler::Elsewhere(index) => p.line(index),
+            };
+            let is_here = |step: &Step| step.file == OWN || step.file as usize == self.file.script;
+            let saves_here = way.last().filter(|step| is_here(step)).map(|step| step.line);
+            let trail = std::iter::once(Step { file: OWN, line }).chain(way).collect();
+            self.report(Problem { trail, ..Problem::new("no-shutdown-save", saves_here.unwrap_or(line)) });
         }
     }
 
@@ -212,14 +235,42 @@ impl<'a> Checking<'_, 'a> {
         true
     }
 
+    /// The "do" of a loop whose condition always holds: true, 1, 1 == 1, not false, or a name that never changes.
+    fn endless(&self, index: At) -> Option<At> {
+        let p = self.p;
+        let (value, start) = (p.code(index + 1), index + 2);
+        let is_number = |at: At| p.kind(at) == Some(Kind::Number);
+        match p.code(start) {
+            "do" => (value == "true" || is_number(index + 1) || self.stays_true(index + 1)).then_some(start),
+            "==" if is_number(index + 1) && is_number(index + 3) => {
+                (p.value(index + 1) == p.value(index + 3) && p.code(index + 4) == "do").then_some(index + 4)
+            }
+            "false" | "nil" => (value == "not" && p.code(index + 3) == "do").then_some(index + 3),
+            _ => None,
+        }
+    }
+
+    /// "local always = true", and this name is never written again.
+    fn stays_true(&self, index: At) -> bool {
+        let (p, name) = (self.p, self.p.code(index));
+        let is_name = |at: &At| p.code(*at) == name && p.is_name(*at) && !p.is_part(*at);
+        let mut writes =
+            (1..=p.size()).filter(is_name).filter(|at| p.code(at - 1) == "local" || !reads(p.code(at + 1)));
+        let first = writes.next().filter(|at| p.code(at - 1) == "local" && p.code(at + 1) == "=");
+        let is_param = || p.real_functions().iter().any(|func| func.has_param(name).is_some());
+        first.is_some_and(|at| p.code(at + 2) == "true")
+            && writes.next().is_none()
+            && !p.loop_names.contains(name)
+            && !is_param()
+    }
+
     fn check_loops(&mut self) {
         let p = self.p;
         for index in 1..=p.size() {
             let value = p.code(index);
             if value == "while" {
-                let is_forever = p.code(index + 1) == "true" || p.kind(index + 1) == Some(Kind::Number);
-                if is_forever && p.code(index + 2) == "do" && self.never_pauses(index + 2) {
-                    self.report_freeze(index, index + 2);
+                if let Some(start) = self.endless(index).filter(|start| self.never_pauses(*start)) {
+                    self.report_freeze(index, start);
                 }
             } else if value == "repeat" && p.is_name(index) && p.code(index - 1) != "." {
                 let last = p.end_of(index);
@@ -233,7 +284,7 @@ impl<'a> Checking<'_, 'a> {
             } else if p.code(index - 1) != "." || p.code(index + 1) != ":" {
                 continue;
             } else if is_frame_event(value) {
-                if p.code(index + 2) == "Connect" && p.starts_statement(p.chain_start(index)) {
+                if p.code(index + 2) == "Connect" && p.starts_statement(p.path_start(index)) {
                     self.check_stacking(index);
                 }
             } else if repeats(value) && matches!(p.code(index + 2), "Connect" | "connect") && p.code(index + 3) == "(" {
@@ -278,7 +329,7 @@ impl<'a> Checking<'_, 'a> {
             if !found.exact || found.len() != 1 {
                 continue;
             }
-            let way = world.way_to(found[0], |record| record.stack_line, &mut Set::default());
+            let way = world.way_to(found[0], |record| record.stack_line, false, &mut Set::default());
             let Some(mut way) = way else { continue };
             let is_elsewhere = way[0].file != OWN && world.file(way[0].file).module != self.file.module;
             if way.len() > 1 || is_elsewhere {

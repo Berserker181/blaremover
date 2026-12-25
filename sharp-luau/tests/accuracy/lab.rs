@@ -191,7 +191,9 @@ pub fn judge(game: &Game, findings: &[Finding]) -> (Scores, Vec<Difference>) {
     let mut shown: BTreeSet<(String, &str)> = BTreeSet::new();
     for finding in findings {
         let rule = finding.rule.name;
-        let at = |label: &Label, script: usize, line: u32| label.rule == rule && (label.script, label.line) == (script, line);
+        let at = |label: &Label, script: usize, line: u32| {
+            label.rule == rule && (label.script, label.line) == (script, line)
+        };
         let own = |label: &Label| at(label, finding.place.script, finding.place.line);
         let on_route = |label: &Label| finding.path.iter().any(|step| at(label, step.script, step.line));
         let mut known = false;
@@ -212,8 +214,9 @@ pub fn judge(game: &Game, findings: &[Finding]) -> (Scores, Vec<Difference>) {
     }
     let mut problems: BTreeMap<String, (Truth, String, &str)> = BTreeMap::new();
     for (index, label) in game.labels.iter().enumerate() {
-        let entry =
-            problems.entry(problem(index)).or_insert_with(|| (label.truth, place(label.script, label.line), &label.rule));
+        let entry = problems
+            .entry(problem(index))
+            .or_insert_with(|| (label.truth, place(label.script, label.line), &label.rule));
         entry.0 = entry.0.min(label.truth);
     }
     for (key, (truth, here, first_rule)) in problems {

@@ -2,7 +2,7 @@
 
 use super::facts::{self, At, Call, File, Game, Harm, Id, Key, Listener, Need, Step, Text, OWN};
 use super::follow::{Seen, World};
-use super::learn::{kept, record_flows, stored, Guards};
+use super::learn::{kept, note_saves, record_flows, stored, Guards};
 use super::parse::{Func, Parsed};
 use super::rules;
 use super::token::Kind;
@@ -92,7 +92,7 @@ struct Trust {
 const NO_TRUST: Trust = Trust { skip: 1, limited: false, is_admin: false, is_checked: false };
 
 /// A function that handles an event: one in this script, or the name of one in another script.
-enum Handler {
+pub enum Handler {
     Here(usize),
     Elsewhere(At),
 }
@@ -112,6 +112,7 @@ pub fn check<'a>(p: &Parsed<'a>, mut file: File<'a>, game: Option<&Game<'a>>) ->
         return vec![Problem::new("unread-script", 1)];
     }
     record_flows(p, &mut file, game, false);
+    note_saves(p, &mut file);
     let guards = Guards::find(p, World { own: &file, game });
     let mut checking =
         Checking { p, file: &mut file, game, seen: Set::default(), handled: Set::default(), problems: Vec::new() };
@@ -466,7 +467,7 @@ impl<'a> Checking<'_, 'a> {
     }
 
     /// Finds the functions given to an event or callback, such as OnServerEvent:Connect(f).
-    fn handlers_of(&self, event: &str) -> Vec<Handler> {
+    pub fn handlers_of(&self, event: &str) -> Vec<Handler> {
         let (p, mut all) = (self.p, Vec::new());
         let mut aliases: Set<&str> = Set::default();
         for index in 1..=if p.mentions.contains(event) { p.size() } else { 0 } {
@@ -640,6 +641,18 @@ impl<'a> Checking<'_, 'a> {
         }
     }
 
+    /// Is "guide:Chat(...)" a function that the game wrote itself, and not the one from Roblox?
+    fn is_own_method(&self, index: At) -> bool {
+        let p = self.p;
+        if p.code(p.chain_start(index) - 1) == "function" {
+            return true;
+        }
+        let call = p.call_at(index);
+        let found = self.world().candidates(&call, OWN);
+        found.exact && !found.is_empty()
+            || p.real_functions().iter().any(|func| func.name == Some(call.name) && func.owner == call.receiver)
+    }
+
     // Old features and the 2027 changes --------------------------------------------------------
 
     fn check_old(&mut self) {
@@ -655,9 +668,14 @@ impl<'a> Checking<'_, 'a> {
             match (p.text(index), previous) {
                 (Some("Motor6D"), "(") => {
                     let finder = p.code(index - 2);
-                    if matches!(finder, "IsA" | "FindFirstChildOfClass" | "FindFirstChildWhichIsA") {
+                    // "IsA("Motor6D") or IsA("AnimationConstraint")" is ready for the new joints.
+                    let knows_new = (index - 12..=index + 12).any(|near| p.text(near) == Some("AnimationConstraint"));
+                    if matches!(finder, "IsA" | "FindFirstChildOfClass" | "FindFirstChildWhichIsA") && !knows_new {
                         self.report(Problem::new("feb-2027", line));
                     }
+                }
+                (Some("Motor6D"), "==" | "~=") if p.code(index - 2) == "ClassName" => {
+                    self.report(Problem::new("feb-2027", line));
                 }
                 (Some("ChatMakeSystemMessage"), "(") if p.code(index - 2) == "SetCore" => {
                     self.report(Problem::new("old-chat-call", line));
@@ -679,8 +697,11 @@ impl<'a> Checking<'_, 'a> {
                         self.report(Problem::new("feb-2027", line));
                     }
                 }
-                ("Chat", ":") if p.code(index + 1) == "(" => self.report(Problem::new("old-chat-call", line)),
-                ("SendAsync", ":") | ("Chatted" | "OnIncomingMessage" | "PrefixText", ".") => {
+                ("Chat", ":") if p.code(index + 1) == "(" && !self.is_own_method(index) => {
+                    self.report(Problem::new("old-chat-call", line));
+                }
+                ("SendAsync", ":") if !self.is_own_method(index) => self.report(later(value, line)),
+                ("Chatted" | "OnIncomingMessage" | "PrefixText", ".") => {
                     self.report(later(value, line));
                 }
                 _ => {}

@@ -47,8 +47,8 @@ getfenv(function() end)[key](1234567) --! hidden-code: confirmed
 local look = getfenv --! hidden-code: confirmed | another name for it
 look()[script.Name](55)
 --@@ ServerScriptService.OwnNames (Script)
-setfenv(1, { a = require, b = 99118822 }) --! hidden-code: confirmed
-a(b)
+setfenv(1, { a = require, b = 99118822 }) --! hidden-code #own: confirmed
+a(b) --! hidden-code #own: confirmed
 --@@ ServerScriptService.Handed (Script)
 local names = getfenv() --! hidden-code: confirmed | the names go somewhere else
 script.Parent.Helper:Fire(names)
@@ -57,3 +57,9 @@ local run = loadstring --! hidden-code: confirmed
 run("print(1)")()
 --@@ ServerScriptService.LoadsSafely (Script)
 local ok, fn = pcall(loadstring, "return 1") --! hidden-code: confirmed
+--@@ ServerScriptService.Harness (ModuleScript)
+return function(spec, expect)
+	getfenv(spec).expect = expect --! hidden-code: fine | gives a test its functions
+	getfenv().leftover = nil --! hidden-code: fine | takes a name away
+	return setfenv(spec, table.freeze(getfenv(spec))) --! hidden-code: fine
+end

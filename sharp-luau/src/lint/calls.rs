@@ -139,7 +139,12 @@ impl Linter<'_> {
             }
             ExprKind::Binary(op, a, b) => {
                 self.expr(a);
+                // "x and x.size" and "not x or x.size" don't look at the size of nothing.
+                let skips = if *op == BinOp::Or { Some(true) } else { Some(false) };
+                let never = u32::from(matches!(op, BinOp::And | BinOp::Or) && self.outcome(a) == skips);
+                self.dead += never;
                 self.expr(b);
+                self.dead -= never;
                 self.operands(*op, a, b, expr.span);
             }
             ExprKind::IfElse(parts) => {

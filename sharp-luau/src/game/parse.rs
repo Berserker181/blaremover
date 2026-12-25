@@ -77,7 +77,7 @@ pub struct Parsed<'a> {
     /// Which module each "local X = require(...)" name stands for, and which one made each object.
     pub aliases: Map<&'a str, &'a str>,
     made_by: Map<&'a str, &'a str>,
-    loop_names: Set<&'a str>,
+    pub loop_names: Set<&'a str>,
     /// "for name, handler in handlers do": both names stand for everything in that table.
     pub loop_table: Map<&'a str, &'a str>,
     pub top_locals: Set<&'a str>,
@@ -89,6 +89,8 @@ pub struct Parsed<'a> {
     pub refs: Map<&'a str, Vec<At>>,
     /// The modules that are loaded right away, and where.
     pub loads: Vec<(&'a str, u32)>,
+    /// Names for a part of a module or for what one of its functions gives, as in: require(Data).client
+    pub parts: Set<&'a str>,
     pub loads_in_loop: bool,
     /// Short names for a player's stats: "local c = player.leaderstats.Coins".
     money_names: Set<&'a str>,
@@ -490,6 +492,7 @@ impl<'a> Parsed<'a> {
             picked_from: Map::default(),
             refs: Map::default(),
             loads: Vec::new(),
+            parts: Set::default(),
             loads_in_loop: false,
             money_names: Set::default(),
             calls: RefCell::new(vec![None; size]),
@@ -857,9 +860,11 @@ impl<'a> Parsed<'a> {
             Some(path) => after_slash(path),
             None => self.name_ending(last),
         };
-        let Some(name) = name else { return };
+        let is_itself = last == index + 2 && self.code(last) == "script";
+        let Some(name) = (if is_itself { self.module } else { name }) else { return };
         file.requires.insert(name);
-        if !self.in_function(index) {
+        // A module that loads another one with its own name, as the links of packages do, isn't a circle.
+        if !self.in_function(index) && (is_itself || Some(name) != self.module) {
             let line = self.line(index);
             match self.loads.iter_mut().find(|(other, _)| *other == name) {
                 Some(load) => load.1 = line,
@@ -867,7 +872,11 @@ impl<'a> Parsed<'a> {
             }
         }
         if self.code(index - 1) == "=" && self.is_name(index - 2) {
-            self.aliases.insert(self.code(index - 2), name);
+            let alias = self.code(index - 2);
+            self.aliases.insert(alias, name);
+            if matches!(self.code(last + 2), "." | ":" | "[" | "(") {
+                self.parts.insert(alias);
+            }
         }
     }
 
@@ -1138,6 +1147,18 @@ impl<'a> Parsed<'a> {
         index
     }
 
+    /// The same, but also through calls, as in: game:GetService("RunService").Heartbeat
+    pub fn path_start(&self, index: At) -> At {
+        let mut start = self.chain_start(index);
+        while self.is_part(start) && self.code(start - 2) == ")" {
+            match self.open_of(start - 2) {
+                Some(open) if self.is_name(open - 1) => start = self.chain_start(open - 1),
+                _ => break,
+            }
+        }
+        start
+    }
+
     pub fn starts_statement(&self, index: At) -> bool {
         let Some(before) = self.token(index - 1) else { return true };
         matches!(before.value, "do" | "then" | "else" | ";")
@@ -1277,7 +1298,7 @@ impl<'a> Parsed<'a> {
         if self.code(index - 1) != "."
             || self.code(index + 1) != ":"
             || self.code(index + 2) != "Connect"
-            || !self.starts_statement(self.chain_start(index))
+            || !self.starts_statement(self.path_start(index))
         {
             return false;
         }

@@ -206,6 +206,17 @@ pub fn find_checks<'a>(p: &Parsed<'a>, number: usize, is_option: bool) -> Checke
                 }
             }
         }
+        // if packs[player]:has(item) then
+        if matches!(value, "has" | "Has" | "contains" | "Contains" | "owns" | "Owns")
+            && p.code(index - 1) == ":"
+            && p.code(index - 2) == "]"
+            && Some(p.code(index - 3)) == player
+            && is_asked(p, func, index)
+        {
+            for range in p.arguments(index + 1) {
+                all.mark(p.single(range), HAS_OWNER, index);
+            }
+        }
         if matches!(value, "==" | "~=") {
             for name in names_of_owner(p, func, index) {
                 all.mark(name, HAS_OWNER, index);
@@ -223,7 +234,13 @@ pub fn find_checks<'a>(p: &Parsed<'a>, number: usize, is_option: bool) -> Checke
             }
         } else if is_name && p.code(index + 1) == "(" {
             let module = if p.is_part(index) { p.code(index - 2) } else { "" };
-            if p.has(index, util::CHECK) || has_any(module, &["valid", "schema", "verif"]) || starts_lower_can(value) {
+            let own = if p.is_part(index) || is_option { None } else { p.function_named(value) };
+            if let Some(own) = own.filter(|own| *own != number && is_asked(p, func, index)) {
+                asked_own(p, own, index, &mut all);
+            } else if p.has(index, util::CHECK)
+                || has_any(module, &["valid", "schema", "verif"])
+                || starts_lower_can(value)
+            {
                 asked(p, number, index, is_option, &mut all);
             }
         }
@@ -271,6 +288,9 @@ fn compare<'a>(p: &Parsed<'a>, func: &Func, index: At, all: &mut Checked<'a>) {
         return;
     }
     let is_equal = p.code(index) == "==";
+    if is_equal && p.code(index - 1) == p.code(index + 1) {
+        return; // "value == value" only stops a number that isn't one.
+    }
     let is_fixed_name = |at: At| p.kind(at) == Some(Kind::Name) && !matches!(p.code(at), "nil" | "true" | "false");
     let kind_for = |other: At| -> Bits {
         let is_number = p.kind(other) == Some(Kind::Number);
@@ -296,6 +316,24 @@ fn compare<'a>(p: &Parsed<'a>, func: &Func, index: At, all: &mut Checked<'a>) {
     {
         if bits != 0 {
             all.mark(name, bits, index);
+        }
+    }
+}
+
+/// Does the code do something else when this call says no, as in: if not isPrice(price) then return end
+fn is_asked(p: &Parsed, func: &Func, index: At) -> bool {
+    let words = |at: &At| matches!(p.code(*at), "if" | "elseif" | "assert" | "while" | "then" | ";" | "=" | "return");
+    let word = (func.first..index).rev().take(40).find(words);
+    word.is_some_and(|at| matches!(p.code(at), "if" | "elseif" | "assert" | "while") && p.line(at) + 3 >= p.line(index))
+}
+
+/// A function of this script is asked about some values: look at what it really checks.
+fn asked_own<'a>(p: &Parsed<'a>, own: usize, index: At, all: &mut Checked<'a>) {
+    let checks = find_checks(p, own, true);
+    for (number, range) in (1..).zip(p.arguments(index + 1)) {
+        let (name, param) = (p.single(range), p.functions[own].param(number));
+        if range.first == range.last && p.is_name(range.first) && !param.is_empty() {
+            all.mark(name, checks.bits(param) & (HAS_LIMIT | HAS_SIGN | IS_OBJECT | HAS_OWNER), index);
         }
     }
 }

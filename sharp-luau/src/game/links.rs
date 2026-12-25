@@ -291,7 +291,9 @@ impl<'a> Checking<'_, 'a> {
                 let is_first = !p.is_part(index) && p.code(index - 1) != "function";
                 if is_call && matches!(separator, "." | ":") {
                     match p.aliases.get(p.code(index)) {
-                        Some(module) if is_first => self.check_module_call(index, module),
+                        Some(module) if is_first && !p.parts.contains(p.code(index)) => {
+                            self.check_module_call(index, module)
+                        }
                         None if is_first && separator == "." => self.check_object_call(index),
                         _ => {}
                     }
@@ -337,13 +339,28 @@ impl<'a> Checking<'_, 'a> {
         self.swap(index, ":", format!("Write {name}:{called}(...) instead of {name}.{called}(...)."))
     }
 
+    /// Does the script look whether "Module.name" is there, as in: if Module.name then Module.name() end
+    fn asks_for(&self, call: At) -> bool {
+        let p = self.p;
+        (1..=p.size()).any(|index| {
+            p.code(index) == p.code(call)
+                && p.code(index + 1) == "."
+                && p.code(index + 2) == p.code(call + 2)
+                && (matches!(p.code(index - 1), "if" | "elseif" | "not" | "and" | "or")
+                    || matches!(p.code(index + 3), "then" | "and" | "or" | "==" | "~="))
+                && p.code(index + 3) != "("
+        })
+    }
+
     fn check_module_call(&mut self, index: At, module: &'a str) {
         let (p, links) = (self.p, &self.game.expect("only called with a game").links);
         let (name, separator, called) = (p.code(index), p.code(index + 1), p.code(index + 2));
         let Some(info) = links.modules.get(module).filter(|info| info.count == 1) else { return };
         let Some(def) = info.defs.get(called) else {
+            // "Maid: typeof(Maid)" is a type, not a call.
+            let is_type = separator == ":" && called == "typeof";
             let is_patched = links.patched.get(module).is_some_and(|names| names.contains(called));
-            if !info.open && !is_patched {
+            if !info.open && !is_patched && !is_type && !self.asks_for(index) {
                 let todo = closest(called, &info.defs)
                     .map(|meant| format!("Did you mean \"{meant}\"? If not, add \"{called}\" to {module}."));
                 let why = format!(
