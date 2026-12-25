@@ -1,0 +1,125 @@
+modulo by infinity	6	true	number nan nan	number nan nan	number nan nan	number nan nan	number nan nan	|
+modulo by infinity, known in advance	5	true	number nan nan	number nan nan	number nan nan	number nan nan	|
+modulo of a huge number	7	true	number 0000000000000000 0	number 0000000000000000 0	number 0000000000000000 0	number 4000000000000000 2	number 4000000000000000 2	number fff0000000000000 -inf	|
+modulo by zero	6	true	number nan nan	number nan nan	number nan nan	number nan nan	number nan nan	|
+modulo and the sign of zero	8	true	number 0000000000000000 0	number 0000000000000000 0	number 0000000000000000 0	number 0000000000000000 0	number 0000000000000000 0	number 0000000000000000 0	number 0000000000000000 0	|
+modulo and signs	8	true	number 4000000000000000 2	number 3ff0000000000000 1	number bff0000000000000 -1	number c000000000000000 -2	number 3ff8000000000000 1.5	number 3fe0000000000000 0.5	number bfe0000000000000 -0.5	|
+modulo of tiny numbers	7	true	number 0000000000000001 5e-324	number 8000000000000001 -5e-324	number 0000000000000000 0	number 0000000026000000 3.1498375e-315	number nan nan	number nan nan	|
+modulo as an assignment	3	true	number nan nan	number 0000000000000000 0	|
+modulo of texts	4	true	number nan nan	number 0000000000000000 0	number 0000000000000000 0	|
+math.fmod is not modulo	6	true	number 4014000000000000 5	number 406a400000000000 210	number c000000000000000 -2	number 8000000000000000 -0	number nan nan	|
+floor division	8	true	number 0000000000000000 0	number 8000000000000000 -0	number 7ff0000000000000 inf	number fff0000000000000 -inf	number nan nan	number 8000000000000000 -0	number 7db7fc38c0c136d3 3.9215686274509807e+297	|
+power 0.5 known in advance	4	true	number 7ff0000000000000 inf	number 0000000000000000 0	number 0000000000000000 0	|
+power 0.5 not known in advance	3	true	number 7ff0000000000000 inf	number 0000000000000000 0	|
+power 0.5 of numbers known in advance	4	true	number 7ff0000000000000 inf	number 0000000000000000 0	number 7ff0000000000000 inf	|
+power from a local that never changes	2	true	number 7ff0000000000000 inf	|
+power from a sum known in advance	4	true	number 7ff0000000000000 inf	number 7ff0000000000000 inf	number 7ff0000000000000 inf	|
+power from a constant table	2	true	number 7ff0000000000000 inf	|
+power from a constant condition	4	true	number 7ff0000000000000 inf	number 7ff0000000000000 inf	number 7ff0000000000000 inf	|
+power 2 and 3	7	true	number 3ff35c28f5c28f5d 1.2100000000000002	number 3ff54bc6a7ef9db4 1.3310000000000004	number 3ff76cf41f212d79 1.4641000000000004	number 3ff199999999999a 1.1	number 7ff0000000000000 inf	number fff0000000000000 -inf	|
+number between two texts	8	true	number 4140000000100000 2097152.0004882812	number 0000000000000001 5e-324	number 0000000000000001 5e-324	number 4340000000000000 9007199254740992	number 43e0000000000000 9223372036854776000	number 43f0000000000000 18446744073709552000	number 7fefffffffffffff 1.7976931348623157e+308	|
+number as a text	2	true	string 126 0.30000000000000004 0.3333333333333333 1000000000000000 10000000000000000 1e+21 1e+22 0.00001 1e-07 123456.789 -0 nan inf -inf	|
+number as a text at the change to powers of ten	7	true	string 21 999999999999999900000	string 21 100000000000000000000	string 5 1e+21	string 6 0.0001	string 7 0.00001	string 8 0.000001	|
+steps between neighbours as texts	6	true	string 18 0.9999999999999999	string 18 1.0000000000000002	string 16 9007199254740991	string 16 9007199254740994	string 22 2.225073858507201e-308	|
+text to number: long hexadecimal	5	true	number 4470000000000000 4.722366482869645e+21	number 43f0000000000000 18446744073709552000	number 43efffffffffffff 18446744073709550000	number c470000000000000 -4.722366482869645e+21	|
+text to number: hexadecimal fraction and exponent	8	true	number 407f050000000000 496.3125	number 3fe0000000000000 0.5	number 4020000000000000 8	number 4030000000000000 16	number 0000000000000001 5e-324	nil	nil	|
+text to number: arithmetic converts the same way	6	true	number 407f050000000000 496.3125	number 4030000000000000 16	number bfe0000000000000 -0.5	number 4014000000000000 5	number 7ff0000000000000 inf	|
+text to number: spaces	7	true	number 401c000000000000 7	number 401c000000000000 7	nil	nil	nil	nil	|
+text to number: zero byte	5	true	number 401c000000000000 7	number 401c000000000000 7	nil	number 401c000000000000 7	|
+text to number: too large or too small	6	true	number 7ff0000000000000 inf	number fff0000000000000 -inf	number 0000000000000000 0	number 8000000000000000 -0	number 7ff0000000000000 inf	|
+text to number: words	7	true	number 7ff0000000000000 inf	number fff0000000000000 -inf	number nan nan	number nan nan	nil	nil	|
+text to number: bases	9	true	number 406fe00000000000 255	number 406fe00000000000 255	number 43f0000000000000 18446744073709552000	number 40943c0000000000 1295	nil	number 43f0000000000000 18446744073709552000	number 3ff8000000000000 1.5	number 4008000000000000 3	|
+text to number: wrong base	3	true	false	string 53 invalid argument #2 to 'tonumber' (base out of range)	|
+text to number: wrong argument	3	true	false	string 62 invalid argument #1 to 'tonumber' (string expected, got table)	|
+text to number: no argument	3	true	false	string 19 missing argument #1	|
+text to number: not a number	4	true	nil	nil	nil	|
+arithmetic with a text that is no number	2	false	string 71 ./edges.luau:147: attempt to perform arithmetic (add) on nil and number	|
+arithmetic with a wrong text	2	false	string 74 ./edges.luau:148: attempt to perform arithmetic (add) on string and number	|
+math.min and math.max with zeros	7	true	number 0000000000000000 0	number 8000000000000000 -0	number 0000000000000000 0	number 8000000000000000 -0	number 0000000000000000 0	number 8000000000000000 -0	|
+math.min and math.max with NaN	5	true	number nan nan	number 3ff0000000000000 1	number nan nan	number 3ff0000000000000 1	|
+signed zero elsewhere	10	true	number 0000000000000000 0	number bff0000000000000 -1	number 8000000000000000 -0	number 8000000000000000 -0	number 0000000000000000 0	number 0000000000000000 0	number 8000000000000000 -0	number 8000000000000000 -0	number 8000000000000000 -0	|
+math.deg	6	true	number 404ca5dc1a63c1f8 57.29577951308232	number 7ff0000000000000 inf	number 40657c6513cad17a 171.88733853924697	number 400921fb54442d18 3.141592653589793	number 0000000000000000 0	|
+math.round	6	true	number 3ff0000000000000 1	number bff0000000000000 -1	number 4008000000000000 3	number 0000000000000000 0	number 4330000000000001 4503599627370497	|
+math.ldexp and tiny results	6	true	number 0000000000000001 5e-324	number 0000000000000001 5e-324	number 0000000000000000 0	number 0000000000000001 5e-324	number 7ff0000000000000 inf	|
+math.noise far away	4	true	number 3fd1ca0c20000000 0.2779569923877716	number 0000000000000000 0	number bfd0000000000000 -0.25	|
+math.random	5	true	number 3fcc40e0ddc6f04e 0.22072993115387124	number 3ff0000000000000 1	number 4014000000000000 5	number 41d13fc71f000000 1157569660	|
+order: both sides, then the operation	2	false	string 70 ./edges.luau:160: attempt to perform arithmetic (add) on nil and table	|left right
+order: arguments, then the call	2	false	string 45 ./edges.luau:161: attempt to call a nil value	|function one two
+order: arguments, then the method	2	false	string 52 ./edges.luau:162: attempt to index nil with 'method'	|object one two
+order: method of an object	2	true	number 3ff0000000000000 1	|one two object[string 6 method] object.method/2
+order: method with several last results	7	true	string 4 name	table {}	number 3ff0000000000000 1	number 4000000000000000 2	number 4008000000000000 3	number 4010000000000000 4	|one rest
+order: missing method	2	false	string 67 ./edges.luau:165: attempt to call missing method 'missing' of table	|one
+order: index	2	false	string 47 ./edges.luau:166: attempt to index nil with nil	|object key
+order: values, then their texts	2	true	string 7 <a>2<c>	|b a.tostring c.tostring
+order: joined from the right	2	true	number 3ff0000000000000 1	|b.concat/2 a.concat/2
+order: several assignments	2	true	number 3ff0000000000000 1	|a b c x y z t[number 3ff0000000000000 1]=nil t[number 4000000000000000 2]=nil t[number 4008000000000000 3]=nil
+order: the same variable twice	3	true	number 4000000000000000 2	number 4000000000000000 2	|
+order: exchanged values	5	true	number 4000000000000000 2	number 3ff0000000000000 1	number 4000000000000000 2	number 3ff0000000000000 1	|
+order: index and value of an assignment	4	true	number 4000000000000000 2	number 4034000000000000 20	nil	|
+order: assignment to nothing	2	false	string 50 ./edges.luau:173: attempt to index nil with number	|t k v
+order: table with a key given twice	3	true	string 3 key	number 3ff0000000000000 1	|
+order: long table with keys in between	5	true	number 3ff0000000000000 1	number 0000000000000000 0	number 0000000000000000 0	number 4033000000000000 19	|
+order: table values	2	true	table {number 3ff0000000000000 1; number 4008000000000000 3}	|a k v b
+order: and, or	4	true	nil	number 3ff0000000000000 1	true	|a c e f
+order: if	2	true	number 4000000000000000 2	|a c d
+order: compound assignment	2	true	number 3ff0000000000000 1	|k t[number 3ff0000000000000 1] v t[number 3ff0000000000000 1]=number 4008000000000000 3
+order: return	2	false	string 71 ./edges.luau:180: attempt to perform arithmetic (add) on nil and number	|a b
+order: comparisons	2	false	string 50 ./edges.luau:181: attempt to compare table < table	|
+order: a function that changes a variable of the same assignment	3	true	number 4014000000000000 5	number 4014000000000000 5	|
+error: number	2	false	string 20 ./edges.luau:184: 42	|
+error: number without a place	2	false	number 4045000000000000 42	|
+error: other values	5	true	false	false	false	true	|
+error: text with a zero byte	2	false	string 21 ./edges.luau:187: a\000b	|
+error: long text	2	false	string 1018 ./edges.luau:188: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	|
+assert: text with a zero byte	2	false	string 19 ./edges.luau:189: a	|
+assert: text that is not UTF-8	2	false	string 20 ./edges.luau:190: \255\254	|
+assert: long text	2	false	string 529 ./edges.luau:191: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	|
+assert: other values	5	true	false	false	false	string 19 missing argument #1	|
+error: index with a name that is not UTF-8	2	false	string 47 ./edges.luau:193: attempt to index nil with '\255'	|
+error: index with a zero byte	2	false	string 47 ./edges.luau:194: attempt to index nil with 'a'	|
+error: index with a long name	2	false	string 50 ./edges.luau:195: attempt to index nil with string	|
+error: call of a field	2	false	string 47 ./edges.luau:196: attempt to index nil with 'b'	|
+error: wrong format letter	2	false	string 49 ./edges.luau:197: invalid option '%\255' to 'format'	|
+error in table.sort has no place	2	false	string 34 attempt to compare string < number	|
+error in table.sort: order function	2	false	string 52 ./edges.luau:199: invalid order function for sorting	|
+error in table.insert has no place	2	false	string 34 attempt to modify a readonly table	|
+error in table.move has no place	2	false	string 34 attempt to modify a readonly table	|
+error in rawset has no place	2	false	string 34 attempt to modify a readonly table	|
+error in table.concat	2	false	string 72 ./edges.luau:203: invalid value (table) at index 2 in table for 'concat'	|
+error: readonly table	2	false	string 52 ./edges.luau:204: attempt to modify a readonly table	|
+error: key	4	true	false	false	string 36 ./edges.luau:205: table index is NaN	|
+error: endless recursion	3	true	false	string 32 ./edges.luau:206: stack overflow	|
+error: endless index	3	true	false	string 57 ./edges.luau:207: '__index' chain too long; possible loop	|
+error: tostring	2	true	string 1 1	|
+error: length	2	false	string 46 ./edges.luau:209: '__len' must return a number	|
+error: loop	2	false	string 67 ./edges.luau:210: invalid 'for' limit (number expected, got string)	|
+error: step of zero	2	true	number 0000000000000000 0	|
+error: iterating nothing	2	false	string 53 ./edges.luau:212: attempt to iterate over a nil value	|
+string.pack without a value	2	false	string 74 ./edges.luau:214: invalid argument #3 to 'pack' (number expected, got nil)	|
+string.pack without two values	2	false	string 74 ./edges.luau:215: invalid argument #3 to 'pack' (number expected, got nil)	|
+string.pack without a text	2	false	string 74 ./edges.luau:216: invalid argument #2 to 'pack' (string expected, got nil)	|
+string.packsize	5	true	number 4031000000000000 17	number 4020000000000000 8	false	string 58 invalid argument #1 to 'packsize' (variable-length format)	|
+pattern: a place as an earlier capture	3	true	nil	nil	|
+pattern: earlier captures	5	true	string 2 ab	false	false	string 24 invalid capture index %1	|
+string.format: text with a zero byte	2	true	string 18     a|a|a\000b|a    |	|
+string.format: long text	5	true	number 405e000000000000 120	number 4014000000000000 5	false	string 44 invalid format (width or precision too long)	|
+string.format: numbers	2	true	string 45 -7  3.14 1e+20 1.234568e+04 ff FF 10 A 9 10 %	|
+string.format: not finite	2	true	string 29 inf  -inf inf +inf  inf   inf	|
+string.format: numbers that are too large	5	true	string 20 -9223372036854775808	string 20 -9223372036854775808	string 20 -9223372036854775808	string 16 8000000000000000	|
+string.format: byte that is too large	4	true	string 1 \000	string 1 \000	string 1 A	|
+string functions with huge places	3	true	string 0 	string 2 ab	|
+string.reverse, string.upper	4	true	string 4 \000cba	string 4 A\195\1691	string 4 a\195\1371	|
+two wrong arguments	2	false	string 75 ./edges.luau:228: invalid argument #2 to 'pow' (number expected, got table)	|
+vector: floor division	3	true	vector 4000000000000000 4022000000000000 4008000000000000	vector 0000000000000000 4000000000000000 c008000000000000	|
+vector: angle	3	true	number 3fe8ce625f1281fe 0.7751933915024549	number 3ff67d8861820b0c 1.4056476410775671	|
+vector: clamp and lerp	3	true	vector 4000000000000000 4014000000000000 4018000000000000	vector 3fd3333340000000 3ff4ccccc0000000 4002666660000000	|
+list with holes: table.move	5	true	number 401c000000000000 7	nil	number 401c000000000000 7	number 4008000000000000 3	|
+list with holes: length	3	true	number 4008000000000000 3	number 4010000000000000 4	|
+table functions	4	true	number 404c000000000000 56	number 4008000000000000 3	number 0000000000000000 0	|
+buffer functions	6	true	string 16 \007\007\007\007hell\007\007he\000\000\000\000	number 4030000000000000 16	false	false	string 27 buffer access out of bounds	|
+coroutine functions	10	true	true	number 4000000000000000 2	true	false	string 23 ./edges.luau:245: stop2	string 4 dead	false	false	string 23 ./edges.luau:245: stop2	|running
+buffer: vectors	5	true	vector 4004000000000000 7ff0000000000000 36ff000000000000	vector 3800080000000000 3fcff00000000000 0000000000000000	false	string 27 buffer access out of bounds	|
+coroutine.finally	3	true	false	string 22 ./edges.luau:257: stop	|body finally
+utf8.codes	4	true	number 40e09c6000000000 34019	false	string 36 ./edges.luau:260: invalid UTF-8 code	|
+call with 200 arguments	2	true	number 4066c00000000000 182	|
+string.format: sign of a NaN made from two	3	true	string 8 nan -nan	string 3 nan	|

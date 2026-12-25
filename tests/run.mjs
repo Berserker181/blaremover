@@ -1,5 +1,5 @@
 // Runs one kind of test and says exactly what was tested and what was not.
-// Usage: node tests/run.mjs <quick|full|studio|conformance|random|accuracy|bench|overnight|ci> [options]
+// Usage: node tests/run.mjs <quick|full|studio|conformance|agreement|random|accuracy|bench|overnight|ci> [options]
 // docs/testing.md explains each one. Reports and the output of every step go to test-results/.
 //
 // The status is 0 only if everything that was asked for ran and passed, 1 if something failed, and 3 if nothing failed
@@ -26,8 +26,9 @@ const { positionals, values: options } = parseArgs({
 	allowPositionals: true,
 	options: {
 		only: { type: "string" }, // conformance: the scripts to run
-		rounds: { type: "string" }, // random: how many damaged scripts
-		seed: { type: "string" }, // random: the first one
+		rounds: { type: "string" }, // random: how many damaged scripts; agreement: how many random cases
+		seed: { type: "string" }, // random, agreement: the first one
+		save: { type: "boolean", default: false }, // agreement: record again what official Luau gives for the examples
 		hours: { type: "string", default: "8" }, // overnight
 		large: { type: "boolean", default: false }, // bench: also 10,000 and 20,000 scripts
 		compare: { type: "string" }, // bench: an earlier bench.json
@@ -181,6 +182,58 @@ function readAccuracy(output) {
 
 const sum = (list, key) => list.reduce((all, entry) => all + entry[key], 0);
 const share = (part, all) => `${part} of ${all}${all ? ` (${Math.round((100 * part) / all)}%)` : ""}`;
+
+/** Builds official Luau from the version in tests/luau.json, unchanged. Gives the program, or why there is none. */
+async function officialLuau() {
+	const { problem, folder } = luauScripts();
+	if (problem) return { problem };
+	const source = join(folder, "../..");
+	const { commit } = JSON.parse(read("tests/luau.json"));
+	const ask = (...args) => spawnSync("git", args, { cwd: source, encoding: "utf8" }).stdout?.trim();
+	if (ask("rev-parse", "--show-cdup") !== "" || ask("rev-parse", "HEAD") !== commit) return { problem: `${source} is not a checkout of Luau's commit ${commit}` };
+	if (ask("status", "--porcelain", "--untracked-files=no")) return { problem: `${source} has changes. The comparison only means something with the official source` };
+	if (platform() === "win32" || spawnSync("make", ["--version"]).error) return { problem: "building official Luau takes make and a C++ compiler" };
+	const built = await step("build official Luau", "make", ["-j", `${cpus().length}`, "config=release", "luau"], { cwd: source, look: (output, result) => void Object.assign(result, { luau: commit, compiler: spawnSync("c++", ["--version"], { encoding: "utf8" }).stdout?.split("\n")[0] }) });
+	return built ? { program: join(source, "luau") } : { problem: "it could not be built" };
+}
+
+let programs;
+/** Compares our interpreter with official Luau: tests/agreement/compare.mjs. */
+async function agreement(name, stages, args = []) {
+	programs ??= (async () => {
+		const { problem, program } = await officialLuau();
+		if (problem) return { problem };
+		if (!(await step("build our interpreter", "cargo", ["build", "--release", "--bin", "sharp-luau"]))) return { problem: "ours could not be built" };
+		const target = process.env.CARGO_TARGET_DIR ?? join(rust, "target");
+		return { program, ours: join(target, "release", "sharp-luau") };
+	})();
+	const { problem, program, ours } = await programs;
+	if (problem) return note(name, "NOT RUN", problem);
+	const report = join(results, "logs", `agreement-${stages[0]}.json`);
+	rmSync(report, { force: true });
+	return node(name, "tests/agreement/compare.mjs", ["--luau", program, "--ours", ours, "--report", report, "--failures", failures, ...args, ...stages], {
+		timeout: 12 * 60 * MINUTE,
+		look(output, result) {
+			result.agreement = JSON.parse(readFileSync(report, "utf8"));
+			result.said = output.trim();
+			const missing = Object.values(result.agreement).find((stage) => stage.notRun);
+			if (missing) note(`${name}, part of it`, "NOT RUN", missing.notRun);
+		},
+	});
+}
+
+const randomAgreement = (rounds, seed) => agreement(`random cases ${seed} to ${seed + rounds - 1} against official Luau`, ["random"], ["--seed", `${seed}`, "--rounds", `${rounds}`]);
+
+async function allAgreement() {
+	const rounds = Number(options.rounds ?? 100_000);
+	const seed = Number(options.seed ?? 1);
+	if (rounds >= 1000) {
+		await agreement("the first 20,000 expressions", ["original"]);
+		await agreement("examples of every known kind of difference", ["edges"], options.save ? ["--save"] : []);
+		await agreement("numbers at which something changes", ["boundaries"]);
+	}
+	await randomAgreement(rounds, seed);
+}
 
 const accuracy = () =>
 	cargoTest("labelled examples and games", ["--test", "accuracy", "--", "--nocapture"], {
@@ -431,7 +484,7 @@ async function studio() {
 
 async function quick() {
 	if (!(await build())) return;
-	await cargoTest("Rust tests", ["--lib", "--test", "accuracy", "--test", "cli", "--test", "game", "--test", "lint", "--test", "run", "--test", "server", "--test", "studio", "--", "--nocapture"]);
+	await cargoTest("Rust tests", ["--lib", "--test", "accuracy", "--test", "agreement", "--test", "cli", "--test", "game", "--test", "lint", "--test", "run", "--test", "server", "--test", "studio", "--", "--nocapture"]);
 	await cargoTest("plugin in the stand-in", ["--test", "plugin", "--", "--nocapture"], { ignored: HAVE_THEIR_OWN_STEP });
 }
 
@@ -497,6 +550,7 @@ async function overnight() {
 	for (let round = 1; round === 1 || left() > 0; round++) {
 		console.log(`\nRound ${round}, seed ${seed}`);
 		await random(rounds, seed);
+		await randomAgreement(rounds, seed);
 		seed += rounds;
 		await cargoTest(`all Rust tests, round ${round}`, ["--", "--nocapture"], { ignored: HAVE_THEIR_OWN_STEP });
 		if (program) {
@@ -513,6 +567,7 @@ const suites = {
 	full,
 	studio,
 	conformance: () => conformance(),
+	agreement: allAgreement,
 	random: () => random(Number(options.rounds ?? 60_000), Number(options.seed ?? Math.floor(Date.now() / 1000))),
 	accuracy: wholeAccuracy,
 	bench,

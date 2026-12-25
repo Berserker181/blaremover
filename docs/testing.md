@@ -14,6 +14,7 @@ builds the plugin and runs every test that doesn't need Studio. It is the same a
 | `full` | Every test, the self-test in the stand-in, Luau's official scripts, and whether the Windows program is up to date | 1 min |
 | `studio` | Makes the self-test for the real Studio, waits for you to open it, and counts its steps. Windows only | 3 min |
 | `conformance` | Luau's official scripts. `--only "calls gc"` runs some of them | 2 s |
+| `agreement` | Our interpreter against official Luau: 20,000 expressions, 125 examples, 331,252 results at special numbers, and 100,000 random cases. `--rounds N --seed N` | 10 s, and 2 min to build Luau once |
 | `random` | Random clicks and edits in the plugin, 60,000 damaged scripts, and 15,000 damaged official ones. `--rounds N --seed N` | 1 min |
 | `accuracy` | How often each rule is right and what it misses: labelled examples and games, and 35 public projects that are downloaded once. See [tests/accuracy](../tests/accuracy/README.md) | 10 s, the first time some minutes |
 | `bench` | Times and memory. `--large` goes up to 20,000 scripts, `--compare FILE` compares with an earlier `bench.json`, and fails if something takes more than double | 1 min |
@@ -49,6 +50,24 @@ have, scripts that need Luau's own test program, skipped ones, expected failures
 is tried anyway. When it starts to pass, or fails in another way, the run fails, so the lists in
 `sharp-luau/tests/conformance.rs` stay true.
 
+### Our interpreter against official Luau
+
+    node tests/run.mjs agreement
+    node tests/run.mjs agreement --rounds 1000000 --seed 5000000
+
+runs the same scripts in both and compares every result, error and side effect, with Luau's optimization off and on. It
+needs a checkout of Luau in the version of `tests/luau.json`, without changes, and builds it. `LUAU_CONFORMANCE` says where
+it is, as above. Without it, the run is `INCOMPLETE`. Use a `--seed` that nobody used before after correcting something.
+
+A new difference is made as small as possible, grouped with its likes, and kept in `test-results/failures/`. The report has
+how often each operation was used, and names what was used rarely or not at all. When you correct something:
+
+1. Add the small case to `tests/agreement/edges.luau`, with a name.
+2. `node tests/run.mjs agreement --save` records what official Luau gives. Look at the change in Git: only your line is new.
+3. If it can't be corrected, `edges.known.txt` says why, and what ours gives. Say `platform`, `unspecified` or `optimizer`.
+
+`cargo test --test agreement` checks the examples against the recorded results, without official Luau.
+
 ### The Windows program
 
 `dist/ChatRuleChecker.exe` has the plugin inside, and is in Git. After a change to the plugin or the checker:
@@ -70,6 +89,7 @@ Studio's. It refuses to run while another checker runs.
 | `tests/accuracy/` | The accuracy lab: labelled examples, games and public projects. Its README explains it |
 | `sharp-luau/tests/work.rs` | How much a check does: scripts read, functions followed, and steps. The numbers have to be exactly the same |
 | `sharp-luau/tests/names.rs` | The names that saved settings and other programs depend on, in `tests/stable-names.json` |
+| `tests/agreement/` | Cases for comparing our interpreter with official Luau |
 | `tests/tools-test.mjs` | The programs that count and judge the other tests |
 
 A new test goes next to its likes: `test(kind, name, body)`. Write it first, and see it fail.

@@ -1,0 +1,10 @@
+# Examples of edges.luau in which ours is allowed to differ from official Luau: name, kind, reason, and what ours gives.
+# The comparison fails when one of them no longer differs, so this list can't grow old.
+power from a constant table	optimizer	Official Luau itself gives `inf` at level 0 and NaN at level 1, where it also looks into tables that never change. Ours doesn't look into tables.	2	true	number 7ff0000000000000 inf	|
+order: a function that changes a variable of the same assignment	unspecified	Luau's manual gives no order for a variable that a function changes during the same assignment. Official Luau's result depends on which registers its compiler picks.	3	true	number 4014000000000000 5	number 3ff0000000000000 1	|
+string.format: numbers that are too large	platform	C++ leaves open what a number outside of 64 bits becomes. An Intel processor gives the smallest number, an ARM one the nearest, as ours does everywhere.	5	true	string 19 9223372036854775807	string 19 9223372036854775807	string 20 -9223372036854775808	string 16 8000000000000000	|
+string.format: byte that is too large	platform	C++ leaves open what a number outside of 32 bits becomes. Ours keeps the lowest 8 bits.	4	true	string 1 \255	string 1 \000	string 1 A	|
+string functions with huge places	platform	C++ leaves open what a number outside of 32 bits becomes. An Intel processor gives the smallest number, an ARM one the nearest, as ours does everywhere.	3	true	string 2 bc	string 2 ab	|
+two wrong arguments	platform	C++ leaves open in which order the arguments of a call are worked out. GCC starts at the last one and Clang at the first, as ours does.	2	false	string 73 ./edges.luau:228: invalid argument #1 to 'pow' (number expected, got nil)	|
+list with holes: length	unspecified	The length of a list with holes can be any place before a hole. Which one depends on how the table grew in memory.	3	true	number 4008000000000000 3	number 4000000000000000 2	|
+string.format: sign of a NaN made from two	platform	Which of two NaNs an addition keeps depends on the processor and on how the C++ compiler orders them.	3	true	string 8 nan -nan	string 4 -nan	|

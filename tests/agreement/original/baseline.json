@@ -1,0 +1,11 @@
+{
+	"about": "The first comparison, on 2026-12-25: five files of gen.py with 4,000 expressions each, against Luau 0.751 (-O0) and sharp-luau at 8947beb.",
+	"files": {
+		"1": "259a4ed783e5e254cdd581b9090471f81f6f9e00dcada0e3c38ea681fb0aad9b",
+		"2": "f860237c1d38cdea33c96d53ee9889bf3ad481b7df968b215929012d83943b50",
+		"3": "89fe2d5c78781c080354b7aeacdc48d63a80a2bb70edfef3b4ac664bd681d2b3",
+		"4": "36b74e5af6f6c4b114fe341256acb9d4632699b5ca6cac9697bcbb04c6f69d30",
+		"5": "467bb3a937c0f22302c0058a1c92587394eff5e8f566ab6c065e8c30f80a9b83"
+	},
+	"before": { "expressions": 20000, "level0": { "differences": 319, "withModulo": 314, "others": 5 }, "level1": { "differences": 316, "withModulo": 312, "others": 4 } }
+}

@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { certainty, interval, judge, percent, readLabels, shares } from "./accuracy/measure.mjs";
 import { conformanceTotals, countTests, scriptsHash, slower, studioTotals } from "./count.mjs";
+import { makeCase, operations, simpler, text } from "./agreement/cases.mjs";
+import { Comparison, explanation, group, kindOfDifference, random } from "./agreement/compare.mjs";
 import { exeProblem, sha256, sourceHash } from "./exe.mjs";
 
 const root = join(import.meta.dirname, "..");
@@ -46,6 +48,84 @@ test("the runner refuses what it doesn't know", () => {
 	for (const args of [[], ["everything"], ["quick", "full"], ["full", "--without", "tests"], ["quick", "--without", "exe"]]) {
 		assert.equal(run(["tests/run.mjs", ...args]).status, 2, args.join(" "));
 	}
+});
+
+test("a random case depends only on its number, and has simpler versions", () => {
+	assert.equal(text(makeCase(4711)), text(makeCase(4711)));
+	assert.notEqual(text(makeCase(1)), text(makeCase(2)));
+	for (let number = 1; number <= 200; number++) {
+		const whole = makeCase(number);
+		assert.ok(operations(whole).size > 0, text(whole));
+		for (const small of simpler(whole)) assert.ok(text(small).length < text(whole).length);
+	}
+});
+
+test("names what differs between two interpreters", () => {
+	const line = (count, done, ...rest) => ["1", count, done, ...rest].join("\t");
+	const number = (bits, shown) => `number ${bits} ${shown}`;
+	const [zero, minus, five, nan] = [number("0000000000000000", "0"), number("8000000000000000", "-0"), number("4014000000000000", "5"), number("nan", "nan")];
+	assert.equal(kindOfDifference(line(2, "true", zero, "|"), line(2, "true", minus, "|")), "sign of zero");
+	assert.equal(kindOfDifference(line(2, "true", nan, "|"), line(2, "true", five, "|")), "NaN on one side");
+	assert.equal(kindOfDifference(line(2, "true", five, "|"), line(2, "true", number("4014000000000000", "5.0"), "|")), "number as text");
+	assert.equal(kindOfDifference(line(2, "true", five, "|"), line(2, "true", "nil", "|")), "type");
+	assert.equal(kindOfDifference(line(2, "true", "nil", "|"), line(1, "true", "|")), "number of results");
+	assert.equal(kindOfDifference(line(2, "true", five, "|e1 e2"), line(2, "true", five, "|e2 e1")), "order or kind of side effects");
+	assert.equal(kindOfDifference(line(2, "false", "string 1 a", "|"), line(2, "false", "string 1 b", "|")), "error text");
+	assert.equal(kindOfDifference(line(2, "false", "string 1 a", "|"), line(2, "true", five, "|")), "an error on one side");
+	assert.equal(kindOfDifference(line(2, "true", five, "|"), undefined), "no result");
+	const entry = (id, smallest) => ({ case: id, what: "number", operations: ["%"], smallest });
+	assert.deepEqual(group([entry(1, "return 10 % 7"), entry(2, "return 1 % 2")]), [{ name: "number: %", count: 2, smallest: "return 1 % 2", cases: [1, 2] }]);
+});
+
+test("excuses only the order in which C++ checks two arguments", () => {
+	const line = (argument, name = "pow", events = "|e1") => `7\t2\tfalse\tstring 7${argument} ./s.luau:9: invalid argument #${argument} to '${name}' (number expected, got nil)\t${events}`;
+	assert.equal(explanation(line(2), line(1))?.id, "argument order");
+	for (const [official, ours] of [[line(1), line(2)], [line(2), line(1, "fmod")], [line(2, "max"), line(1, "max")], [line(2), line(1, "pow", "|e2")], [line(2), "7\t1\ttrue\t|"]]) assert.equal(explanation(official, ours), undefined);
+});
+
+test("excuses the sign of a NaN in a text, and nothing else about it", () => {
+	const line = (...values) => ["7", values.length + 1, "true", ...values, "|"].join("\t");
+	assert.equal(explanation(line("string 3 NAN"), line("string 4 -NAN"))?.id, "sign of NaN");
+	for (const [official, ours] of [["string 3 nan", "string 3 inf"], ["string 5 nan 1", "string 6 -nan 2"], ["string 1 1", "string 2 -1"], ["string 3 nan", "number nan nan"]]) assert.equal(explanation(line(official), line(ours)), undefined);
+	assert.equal(explanation(line("string 3 nan", "string 1 1"), line("string 4 -nan", "string 1 2")), undefined);
+});
+
+test("finds a mistake in an interpreter, makes it small, and says when a program gives nothing", { skip: process.platform === "win32" }, async () => {
+	// Stand-ins for the two programs. One of them is wrong about every remainder.
+	const program = (name, result) => {
+		const path = join(folder, name);
+		writeFileSync(path, `#!${process.execPath}\nconst { readFileSync } = require("node:fs");\nconst cases = readFileSync(process.argv.at(-1), "utf8").matchAll(/^C\\((\\d+), function\\(\\) (.*) end\\)$/gm);\nfor (const [, number, body] of cases) { ${result} }\n`, { mode: 0o755 });
+		return path;
+	};
+	const right = program("right", 'console.log(number + "\\t2\\ttrue\\tnumber 3ff0000000000000 1\\t|");');
+	const wrong = program("wrong", 'console.log(number + "\\t2\\ttrue\\tnumber " + (/ % /.test(body) ? "4000000000000000 2" : "3ff0000000000000 1") + "\\t|");');
+	const silent = program("silent", "");
+	const failures = join(folder, "agreement-failures");
+	const compare = async (ours) => {
+		const comparison = new Comparison({ luau: right, ours });
+		try {
+			return await random(comparison, { seed: 1, rounds: 100, failures });
+		} finally {
+			comparison.close();
+		}
+	};
+	const same = await compare(right);
+	assert.equal(same.differences + same.problems.length, 0);
+	assert.equal(same.comparisons, 200);
+	const found = await compare(wrong);
+	const wanted = Array.from({ length: 100 }, (_, index) => text(makeCase(index + 1))).filter((body) => / % /.test(body)).length;
+	assert.equal(found.differences, wanted * 2);
+	assert.ok(wanted > 5);
+	assert.ok(found.groups[0].smallest.length < 30, found.groups[0].smallest);
+	assert.match(found.groups[0].name, /^number: .*%/);
+	assert.match(readFileSync(join(failures, "agreement-1.luau"), "utf8"), /--rounds 1 --seed/);
+	assert.ok((await compare(silent)).problems.length);
+});
+
+test("the comparison with official Luau is incomplete without it", () => {
+	const { status, stdout } = run(["tests/run.mjs", "agreement", "--rounds", "10"], { LUAU_CONFORMANCE: join(folder, "missing") });
+	assert.equal(status, 3, stdout);
+	assert.match(stdout, /NOT RUN/);
 });
 
 test("a Studio run without Studio is not a success", { skip: process.platform === "win32" }, () => {
