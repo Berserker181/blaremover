@@ -177,7 +177,7 @@ impl Compiler<'_> {
     // ------------------------------------------------------------- variables
 
     fn is_cell(&self, id: LocalId) -> bool {
-        self.locals[id].captured && self.locals[id].assigned
+        self.locals[id].captured && self.locals[id].assigned()
     }
 
     /// Records that `id` now lives in `register`, whose value is ready.
@@ -313,7 +313,7 @@ impl Compiler<'_> {
                 let first = self.values_to(values, vars.len())?;
                 for (offset, var) in vars.iter().enumerate() {
                     self.bind(*var, first + offset as u8);
-                    if self.optimize && !self.locals[*var].assigned {
+                    if self.optimize && !self.locals[*var].assigned() {
                         let value = match values.get(offset) {
                             Some(value) => self.known(value),
                             None if values.last().is_some_and(Expr::is_multi) => None,

@@ -427,7 +427,11 @@ impl<'a> Linter<'a> {
         let hidden = self.scope.iter().rev().find(|(other, _)| self.ast.locals[*other].name == local.name);
         if let Some((other, owner)) = hidden {
             let outer = &self.ast.locals[*other];
-            if *owner == function && self.facts[*other].empty && local.kind == LocalKind::Variable && outer.reads > 0 {
+            if *owner == function
+                && self.facts[*other].empty
+                && local.kind == LocalKind::Variable
+                && !outer.reads.is_empty()
+            {
                 let line = self.lines.line(outer.span.start);
                 let message = format!(
                     "This creates a second '{name}', and the one from line {line} stays nil; remove 'local' to set that one",
@@ -469,7 +473,7 @@ impl<'a> Linter<'a> {
                 self.declare(*var);
                 self.function(func);
                 let local = &self.ast.locals[*var];
-                if local.reads == 0 && !local.name.starts_with('_') {
+                if local.reads.is_empty() && !local.name.starts_with('_') {
                     let message = format!("The function '{}' is never used; name it '_{0}' to silence", local.name);
                     self.warn("FunctionUnused", local.span, message);
                 }
@@ -536,7 +540,7 @@ impl<'a> Linter<'a> {
                 [Some(from), Some(to), step.as_ref()].into_iter().flatten().for_each(|value| self.expr(value));
                 self.for_range(from, to, step.as_ref());
                 let depth = self.scope.len();
-                if !self.ast.locals[*var].assigned {
+                if !self.ast.locals[*var].assigned() {
                     self.facts[*var].ty = Type::Number;
                 }
                 self.declare(*var);
@@ -615,7 +619,7 @@ impl<'a> Linter<'a> {
     }
 
     fn initial_facts(&self, var: LocalId, values: &[Expr], index: usize) -> LocalFacts {
-        if self.ast.locals[var].assigned {
+        if self.ast.locals[var].assigned() {
             return LocalFacts::default();
         }
         match values.get(index) {
@@ -634,7 +638,7 @@ impl<'a> Linter<'a> {
     }
 
     fn function_facts(&self, var: LocalId, func: &Function) -> LocalFacts {
-        if self.ast.locals[var].assigned {
+        if self.ast.locals[var].assigned() {
             return LocalFacts::default();
         }
         LocalFacts::of_function(func)
@@ -643,7 +647,7 @@ impl<'a> Linter<'a> {
     fn check_unused(&mut self, var: LocalId, value: Option<&Expr>) {
         let local = &self.ast.locals[var];
         let name = &local.name;
-        if local.reads > 0 {
+        if !local.reads.is_empty() {
             if self.facts[var].empty {
                 let message = format!("'{name}' never gets a value, so it is always nil");
                 self.warn("UninitializedLocal", local.span, message);
@@ -666,7 +670,7 @@ impl<'a> Linter<'a> {
         });
         let (rule, message) = if import {
             ("ImportUnused", format!("'{name}' is never used"))
-        } else if local.assigned {
+        } else if local.assigned() {
             ("LocalUnused", format!("'{name}' is assigned but never read"))
         } else {
             ("LocalUnused", format!("'{name}' is never used; name it '_{name}' to silence"))

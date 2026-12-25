@@ -518,7 +518,7 @@ async function studio() {
 
 async function quick() {
 	if (!(await build())) return;
-	await cargoTest("Rust tests", ["--lib", "--test", "accuracy", "--test", "agreement", "--test", "cli", "--test", "game", "--test", "lint", "--test", "run", "--test", "server", "--test", "studio", "--", "--nocapture"]);
+	await cargoTest("Rust tests", ["--lib", "--test", "accuracy", "--test", "agreement", "--test", "cli", "--test", "game", "--test", "lint", "--test", "run", "--test", "server", "--test", "studio", "--test", "tree", "--", "--nocapture"]);
 	await cargoTest("plugin in the stand-in", ["--test", "plugin", "--", "--nocapture"], { ignored: HAVE_THEIR_OWN_STEP });
 }
 

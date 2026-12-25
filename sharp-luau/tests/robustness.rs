@@ -14,6 +14,9 @@ use sharp_luau::game::{self, Script};
 use sharp_luau::lint;
 use sharp_luau::vm::{Limits, Vm};
 
+#[path = "support/tree.rs"]
+mod support;
+
 /// A small generator, so that failures can be repeated.
 struct Random(u64);
 
@@ -118,6 +121,9 @@ fn damage(source: &[u8], random: &mut Random) -> Vec<u8> {
 }
 
 fn run(source: &[u8]) {
+    if let Err(wrong) = support::holds_together(source) {
+        panic!("the tree doesn't hold together: {wrong}");
+    }
     lint::check(source);
     let text = String::from_utf8_lossy(source);
     let half = text.floor_char_boundary(text.len() / 2);

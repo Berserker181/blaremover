@@ -101,6 +101,7 @@ Studio's. It refuses to run while another checker runs.
 | `sharp-luau/tests/incremental.rs`, `stopping.rs` | After a change, the same findings as a complete check, with only the needed work, and how quickly a check stops |
 | `sharp-luau/tests/sequences.rs` | Random work, checked in part and completely. `sequences/world.rs` is the game and what can happen to it, `play.rs` the windows and what is compared, `shrink.rs` makes a sequence shorter, `links.json` has a small game for each kind of fact, and `found/` what went wrong before |
 | `sharp-luau/src/game/session/each_kind.rs` | For each kind of fact: change only that, and see exactly which scripts and steps are done again |
+| `sharp-luau/tests/tree.rs` | The syntax tree: where each variable is written and read, what each kind of code does, and in which order. `support/tree.rs` checks that a tree holds together, for every script of the tests and for every damaged one of `robustness.rs` |
 | `sharp-luau/tests/work.rs` | How much a check does: scripts read, functions followed, and steps. The numbers have to be exactly the same |
 | `sharp-luau/tests/memory.rs` | That the table of `--timings` finds at least nine tenths of the memory |
 | `sharp-luau/tests/names.rs` | The names that saved settings and other programs depend on, in `tests/stable-names.json` |

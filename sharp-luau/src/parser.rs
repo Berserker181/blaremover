@@ -30,7 +30,9 @@ pub fn parse(source: &[u8]) -> Parsed {
         lines: LineMap::new(source),
         locals: Vec::new(),
         scope: Vec::new(),
-        functions: vec![FunctionState { first_local: 0, vararg: true, loops: 0 }],
+        functions: vec![FunctionState { id: MAIN, first_local: 0, vararg: true, loops: 0 }],
+        parents: vec![MAIN],
+        types: 0,
         depth: 0,
         suspect: None,
     };
@@ -47,13 +49,14 @@ pub fn parse(source: &[u8]) -> Parsed {
     }
     body.end = parser.span();
     let span = Span { start: 0, end: body.end.end };
-    let main = Function { name: None, params: Vec::new(), is_method: false, is_vararg: true, body, span };
+    let main = Function { id: MAIN, name: None, params: Vec::new(), is_method: false, is_vararg: true, body, span };
     let mut errors = parser.errors;
     errors.sort_by_key(|e| e.span.start);
-    Parsed { ast: Ast { main, locals: parser.locals }, errors }
+    Parsed { ast: Ast { main, locals: parser.locals, parents: parser.parents }, errors }
 }
 
 struct FunctionState {
+    id: FunctionId,
     /// Locals from this index in `scope` on belong to the function.
     first_local: usize,
     vararg: bool,
@@ -85,6 +88,9 @@ struct Parser {
     locals: Vec<Local>,
     scope: Vec<LocalId>,
     functions: Vec<FunctionState>,
+    parents: Vec<FunctionId>,
+    /// How many types surround the current position.
+    types: u32,
     depth: u32,
     /// The first block whose `end` was indented less than its opening line,
     /// which usually means that the block lost its own `end`.
@@ -290,13 +296,19 @@ impl Parser {
 
     fn declare(&mut self, name: Rc<str>, span: Span, kind: LocalKind) -> LocalId {
         let id = self.locals.len();
-        self.locals.push(Local { name, span, assigned: false, captured: false, reads: 0, kind });
+        let home = self.function();
+        self.locals.push(Local { name, span, kind, home, writes: Vec::new(), reads: Vec::new(), captured: false });
         self.scope.push(id);
         let first = self.functions.last().map_or(0, |f| f.first_local);
         if self.scope.len() - first == MAX_LOCALS + 1 {
             self.report_at(span, format!("Out of local registers: a function can have {MAX_LOCALS} active locals"));
         }
         id
+    }
+
+    /// The function around the current position.
+    fn function(&self) -> FunctionId {
+        self.functions.last().map_or(MAIN, |function| function.id)
     }
 
     fn scoped<T>(&mut self, parse: impl FnOnce(&mut Self) -> T) -> T {
@@ -306,12 +318,14 @@ impl Parser {
         result
     }
 
-    fn resolve(&mut self, name: Rc<str>) -> ExprKind {
+    /// What a name at `span` stands for, which counts as reading it.
+    fn resolve(&mut self, name: Rc<str>, span: Span) -> ExprKind {
         let found = self.scope.iter().rposition(|id| self.locals[*id].name == name);
         match found {
             Some(index) => {
                 let id = self.scope[index];
-                self.locals[id].reads += 1;
+                let place = Use { span, function: self.function(), in_type: self.types > 0 };
+                self.locals[id].reads.push(place);
                 if self.functions.last().is_some_and(|f| index < f.first_local) {
                     self.locals[id].captured = true;
                 }
@@ -589,7 +603,7 @@ impl Parser {
         self.advance();
         let start = self.span();
         let mut name = self.name("function name")?;
-        let mut target = Expr { kind: self.resolve(name.clone()), span: start };
+        let mut target = Expr { kind: self.resolve(name.clone(), start), span: start };
         let mut is_method = false;
         while !is_method && (self.at(".") || self.at(":")) {
             is_method = self.at(":");
@@ -599,8 +613,7 @@ impl Parser {
             target = Expr { kind: ExprKind::Field(Box::new(target), name.clone(), span), span: start.to(span) };
         }
         if let ExprKind::Local(id) = target.kind {
-            self.locals[id].reads -= 1;
-            self.assign_to(id, start);
+            self.assign_to(id, false);
         }
         let func = self.function_body(Some(name), is_method, opener)?;
         Ok(StatKind::Function { target, func })
@@ -635,11 +648,14 @@ impl Parser {
         Ok(StatKind::Local { vars, values })
     }
 
-    fn assign_to(&mut self, id: LocalId, span: Span) {
-        self.locals[id].assigned = true;
-        if self.locals[id].kind == LocalKind::Constant {
-            let name = self.locals[id].name.clone();
-            self.report_at(span, format!("Cannot assign to constant '{name}'"));
+    /// The name that was resolved last is assigned to. `x = 1` doesn't read it, but `x += 1` does.
+    fn assign_to(&mut self, id: LocalId, reads: bool) {
+        let local = &mut self.locals[id];
+        let Some(place) = (if reads { local.reads.last().copied() } else { local.reads.pop() }) else { return };
+        local.writes.push(place);
+        if local.kind == LocalKind::Constant {
+            let name = local.name.clone();
+            self.report_at(place.span, format!("Cannot assign to constant '{name}'"));
         }
     }
 
@@ -647,8 +663,7 @@ impl Parser {
     fn assignable(&mut self, expr: &Expr) {
         match expr.kind {
             ExprKind::Local(id) => {
-                self.locals[id].reads -= 1;
-                self.assign_to(id, expr.span);
+                self.assign_to(id, false);
             }
             ExprKind::Global(_) | ExprKind::Field(..) | ExprKind::Index(..) => {}
             _ => self.report_at(expr.span, "Assigned expression must be a variable or a field"),
@@ -691,7 +706,7 @@ impl Parser {
             };
             if let Some(op) = op {
                 if let ExprKind::Local(id) = expr.kind {
-                    self.assign_to(id, expr.span);
+                    self.assign_to(id, true);
                 } else {
                     self.assignable(&expr);
                 }
@@ -730,8 +745,10 @@ impl Parser {
             self.advance();
             self.name("type function name")?;
             // Runs only in the type checker; parsed here for its syntax.
-            self.function_body(None, false, opener)?;
-            return Ok(StatKind::Type);
+            self.types += 1;
+            let result = self.function_body(None, false, opener);
+            self.types -= 1;
+            return result.map(|_| StatKind::Type);
         }
         self.name("type name")?;
         self.generics(true)?;
@@ -777,7 +794,9 @@ impl Parser {
     // ------------------------------------------------------------- functions
 
     fn function_body(&mut self, name: Option<Rc<str>>, is_method: bool, opener: Opener) -> Res<Function> {
-        self.functions.push(FunctionState { first_local: self.scope.len(), vararg: false, loops: 0 });
+        let id = self.parents.len();
+        self.parents.push(self.function());
+        self.functions.push(FunctionState { id, first_local: self.scope.len(), vararg: false, loops: 0 });
         let result = self.scoped(|p| p.function_parts(name, is_method, opener));
         self.functions.pop();
         result
@@ -819,7 +838,7 @@ impl Parser {
         }
         let body = self.unscoped_block();
         let end = self.expect_end(opener);
-        Ok(Function { name, params, is_method, is_vararg, body, span: opener.span.to(end) })
+        Ok(Function { id: self.function(), name, params, is_method, is_vararg, body, span: opener.span.to(end) })
     }
 
     fn name(&mut self, what: &str) -> Res<Rc<str>> {
@@ -1087,7 +1106,7 @@ impl Parser {
         let mut expr = match self.peek().clone() {
             Tok::Name(name) => {
                 self.advance();
-                Expr { kind: self.resolve(name), span: start }
+                Expr { kind: self.resolve(name, start), span: start }
             }
             Tok::Sym("(") => {
                 self.advance();
@@ -1267,7 +1286,10 @@ impl Parser {
             Tok::Name(name) => {
                 self.advance();
                 if &*name == "typeof" && self.accept("(") {
-                    self.expression()?;
+                    self.types += 1;
+                    let result = self.expression();
+                    self.types -= 1;
+                    result?;
                     return self.expect(")", "typeof type");
                 }
                 if self.accept(".") {

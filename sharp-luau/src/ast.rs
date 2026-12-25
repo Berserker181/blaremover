@@ -7,21 +7,53 @@ use crate::diag::Span;
 /// Index into [`Ast::locals`].
 pub type LocalId = usize;
 
+/// Index into [`Ast::parents`].
+pub type FunctionId = usize;
+
+/// The script itself, which is a function too.
+pub const MAIN: FunctionId = 0;
+
 pub struct Ast {
     pub main: Function,
     pub locals: Vec<Local>,
+    /// For each function, the one that it is written in. The script is in itself.
+    pub parents: Vec<FunctionId>,
 }
 
 #[derive(Debug)]
 pub struct Local {
     pub name: Rc<str>,
     pub span: Span,
-    /// Assigned to after its declaration.
-    pub assigned: bool,
-    /// Used by a function nested in the one that declares it.
-    pub captured: bool,
-    pub reads: u32,
     pub kind: LocalKind,
+    /// The function that declares it.
+    pub home: FunctionId,
+    /// Where it is assigned to after its declaration, from top to bottom. `x += 1` both reads and writes.
+    pub writes: Vec<Use>,
+    pub reads: Vec<Use>,
+    /// Used by a function nested in the one that declares it. Then there is something in `inner_uses`.
+    pub captured: bool,
+}
+
+/// A place where a local is used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Use {
+    pub span: Span,
+    /// The function that the place is in, which can be one inside the function that declares the local.
+    pub function: FunctionId,
+    /// Only the type checker sees it, as in `type T = typeof(x)`. It isn't in the tree.
+    pub in_type: bool,
+}
+
+impl Local {
+    /// Assigned to after its declaration.
+    pub fn assigned(&self) -> bool {
+        !self.writes.is_empty()
+    }
+
+    /// Each use of it by a function nested in the one that declares it.
+    pub fn inner_uses(&self) -> impl Iterator<Item = &Use> {
+        self.writes.iter().chain(&self.reads).filter(|place| place.function != self.home)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +67,7 @@ pub enum LocalKind {
 
 #[derive(Debug)]
 pub struct Function {
+    pub id: FunctionId,
     pub name: Option<Rc<str>>,
     pub params: Vec<LocalId>,
     /// The method form `function a:b()` declares a hidden `self`.
@@ -204,6 +237,180 @@ impl Expr {
     }
 }
 
+/// A piece of what a statement or an expression does. [`Stat::parts`] and [`Expr::parts`] give them in the order in which
+/// they happen.
+#[derive(Clone, Copy, Debug)]
+pub enum Part<'t> {
+    /// Its value is needed. It has parts of its own.
+    Expr(&'t Expr),
+    /// The same, but it may be left out, such as `b` in `a and b`.
+    Maybe(&'t Expr),
+    /// It gets a value later on, and only what is needed to find it runs now. See [`Expr::target_parts`].
+    Target(&'t Expr),
+    /// It may run once, many times or never. Which of these it is depends on the statement. What it declares ends with
+    /// it, except that the condition of `repeat` can still use that.
+    Block(&'t Block),
+    /// It is made, not called.
+    Function(&'t Function),
+    Reads(Place<'t>),
+    Writes(Place<'t>),
+    /// The local starts to exist, with its first value.
+    Declares(LocalId),
+    Calls(&'t Call),
+}
+
+/// What can be read and written.
+#[derive(Clone, Copy, Debug)]
+pub enum Place<'t> {
+    Local(LocalId),
+    Global(&'t Rc<str>),
+    /// The object, and the name of the field.
+    Field(&'t Expr, &'t Rc<str>),
+    /// The object, and the key.
+    Index(&'t Expr, &'t Expr),
+}
+
+impl Stat {
+    /// What the statement does. This is the only list of what each kind of statement reads, writes and calls: whoever
+    /// wants to know it asks here, so that nothing is forgotten in one of many places.
+    ///
+    /// Not in it are calls that nobody wrote: metamethods, and the function that a loop asks for the next value.
+    pub fn parts<'t>(&'t self, tell: &mut dyn FnMut(Part<'t>)) {
+        let each = |values: &'t [Expr], tell: &mut dyn FnMut(Part<'t>)| {
+            values.iter().for_each(|value| tell(Part::Expr(value)));
+        };
+        match &self.kind {
+            StatKind::Local { vars, values } => {
+                each(values, tell);
+                vars.iter().for_each(|var| tell(Part::Declares(*var)));
+            }
+            StatKind::LocalFunction { var, func } => {
+                tell(Part::Declares(*var));
+                tell(Part::Function(func));
+            }
+            StatKind::Function { target, func } => {
+                tell(Part::Target(target));
+                tell(Part::Function(func));
+                target.place().into_iter().for_each(|place| tell(Part::Writes(place)));
+            }
+            StatKind::Assign { targets, values } => {
+                targets.iter().for_each(|target| tell(Part::Target(target)));
+                each(values, tell);
+                targets.iter().filter_map(Expr::place).for_each(|place| tell(Part::Writes(place)));
+            }
+            StatKind::Compound { target, value, .. } => {
+                tell(Part::Target(target));
+                target.place().into_iter().for_each(|place| tell(Part::Reads(place)));
+                tell(Part::Expr(value));
+                target.place().into_iter().for_each(|place| tell(Part::Writes(place)));
+            }
+            StatKind::Call(call) => tell(Part::Expr(call)),
+            StatKind::Do(block) => tell(Part::Block(block)),
+            StatKind::While { cond, body } => {
+                tell(Part::Expr(cond));
+                tell(Part::Block(body));
+            }
+            StatKind::Repeat { body, cond } => {
+                tell(Part::Block(body));
+                tell(Part::Expr(cond));
+            }
+            StatKind::If { arms, otherwise } => {
+                for (cond, block) in arms {
+                    tell(Part::Expr(cond));
+                    tell(Part::Block(block));
+                }
+                otherwise.iter().for_each(|block| tell(Part::Block(block)));
+            }
+            StatKind::NumericFor { var, from, to, step, body } => {
+                [Some(from), Some(to), step.as_ref()].into_iter().flatten().for_each(|value| tell(Part::Expr(value)));
+                tell(Part::Declares(*var));
+                tell(Part::Block(body));
+            }
+            StatKind::GenericFor { vars, values, body } => {
+                each(values, tell);
+                vars.iter().for_each(|var| tell(Part::Declares(*var)));
+                tell(Part::Block(body));
+            }
+            StatKind::Return(values) => each(values, tell),
+            StatKind::Break | StatKind::Continue | StatKind::Type | StatKind::Error => {}
+        }
+    }
+}
+
+impl Expr {
+    /// What the expression does. Like [`Stat::parts`], this is the only list of it.
+    pub fn parts<'t>(&'t self, tell: &mut dyn FnMut(Part<'t>)) {
+        match &self.kind {
+            ExprKind::Local(_) | ExprKind::Global(_) | ExprKind::Field(..) | ExprKind::Index(..) => {
+                self.target_parts(tell);
+                self.place().into_iter().for_each(|place| tell(Part::Reads(place)));
+            }
+            ExprKind::Call(call) => {
+                tell(Part::Expr(&call.func));
+                call.args.iter().for_each(|arg| tell(Part::Expr(arg)));
+                tell(Part::Calls(call));
+            }
+            ExprKind::Function(func) => tell(Part::Function(func)),
+            ExprKind::Table(items) => {
+                for item in items {
+                    match item {
+                        TableItem::Positional(value) | TableItem::Named(_, _, value) => tell(Part::Expr(value)),
+                        TableItem::Keyed(key, value) => {
+                            tell(Part::Expr(key));
+                            tell(Part::Expr(value));
+                        }
+                    }
+                }
+            }
+            ExprKind::Unary(_, inner) | ExprKind::Group(inner) => tell(Part::Expr(inner)),
+            ExprKind::Binary(op, a, b) => {
+                tell(Part::Expr(a));
+                tell(if matches!(op, BinOp::And | BinOp::Or) { Part::Maybe(b) } else { Part::Expr(b) });
+            }
+            ExprKind::IfElse(parts) => {
+                let [cond, yes, no] = &**parts;
+                tell(Part::Expr(cond));
+                tell(Part::Maybe(yes));
+                tell(Part::Maybe(no));
+            }
+            ExprKind::Let(var, value) => {
+                tell(Part::Expr(value));
+                tell(Part::Declares(*var));
+            }
+            ExprKind::Interp(_, values) => values.iter().for_each(|value| tell(Part::Expr(value))),
+            ExprKind::Nil
+            | ExprKind::Bool(_)
+            | ExprKind::Number(_)
+            | ExprKind::Str(_)
+            | ExprKind::Vararg
+            | ExprKind::Error => {}
+        }
+    }
+
+    /// What has to run before a value can be put here: `a` and `b` of `a[b]`, but not reading what is there now.
+    pub fn target_parts<'t>(&'t self, tell: &mut dyn FnMut(Part<'t>)) {
+        match &self.kind {
+            ExprKind::Field(object, ..) => tell(Part::Expr(object)),
+            ExprKind::Index(object, key) => {
+                tell(Part::Expr(object));
+                tell(Part::Expr(key));
+            }
+            _ => {}
+        }
+    }
+
+    /// What this names, if it is something that can be read and written.
+    pub fn place(&self) -> Option<Place<'_>> {
+        Some(match &self.kind {
+            ExprKind::Local(id) => Place::Local(*id),
+            ExprKind::Global(name) => Place::Global(name),
+            ExprKind::Field(object, name, _) => Place::Field(object, name),
+            ExprKind::Index(object, key) => Place::Index(object, key),
+            _ => return None,
+        })
+    }
+}
+
 impl Block {
     /// Visits every statement, including those of nested functions.
     pub fn each_stat(&self, visit: &mut dyn FnMut(&Stat)) {
@@ -218,90 +425,25 @@ impl Block {
     fn walk(&self, on_stat: &mut dyn FnMut(&Stat), on_expr: &mut dyn FnMut(&Expr)) {
         for stat in &self.stats {
             on_stat(stat);
-            match &stat.kind {
-                StatKind::Local { values, .. } | StatKind::Return(values) => {
-                    values.iter().for_each(|e| e.walk(on_stat, on_expr))
-                }
-                StatKind::LocalFunction { func, .. } => func.body.walk(on_stat, on_expr),
-                StatKind::Function { target, func } => {
-                    target.walk(on_stat, on_expr);
-                    func.body.walk(on_stat, on_expr);
-                }
-                StatKind::Assign { targets, values } => {
-                    targets.iter().for_each(|e| e.walk(on_stat, on_expr));
-                    values.iter().for_each(|e| e.walk(on_stat, on_expr));
-                }
-                StatKind::Compound { target, value, .. } => {
-                    target.walk(on_stat, on_expr);
-                    value.walk(on_stat, on_expr);
-                }
-                StatKind::Call(call) => call.walk(on_stat, on_expr),
-                StatKind::Do(block) => block.walk(on_stat, on_expr),
-                StatKind::While { cond, body } | StatKind::Repeat { body, cond } => {
-                    cond.walk(on_stat, on_expr);
-                    body.walk(on_stat, on_expr);
-                }
-                StatKind::If { arms, otherwise } => {
-                    for (cond, block) in arms {
-                        cond.walk(on_stat, on_expr);
-                        block.walk(on_stat, on_expr);
-                    }
-                    if let Some(block) = otherwise {
-                        block.walk(on_stat, on_expr);
-                    }
-                }
-                StatKind::NumericFor { from, to, step, body, .. } => {
-                    [Some(from), Some(to), step.as_ref()].into_iter().flatten().for_each(|e| e.walk(on_stat, on_expr));
-                    body.walk(on_stat, on_expr);
-                }
-                StatKind::GenericFor { values, body, .. } => {
-                    values.iter().for_each(|e| e.walk(on_stat, on_expr));
-                    body.walk(on_stat, on_expr);
-                }
-                StatKind::Break | StatKind::Continue | StatKind::Type | StatKind::Error => {}
-            }
+            stat.parts(&mut |part| part.walk(on_stat, on_expr));
         }
     }
 }
 
-impl Expr {
-    fn walk(&self, on_stat: &mut dyn FnMut(&Stat), on_expr: &mut dyn FnMut(&Expr)) {
-        on_expr(self);
-        match &self.kind {
-            ExprKind::Field(object, ..) => object.walk(on_stat, on_expr),
-            ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
-                a.walk(on_stat, on_expr);
-                b.walk(on_stat, on_expr);
+impl Part<'_> {
+    fn walk(self, on_stat: &mut dyn FnMut(&Stat), on_expr: &mut dyn FnMut(&Expr)) {
+        match self {
+            Part::Expr(expr) | Part::Maybe(expr) => {
+                on_expr(expr);
+                expr.parts(&mut |part| part.walk(on_stat, on_expr));
             }
-            ExprKind::Call(call) => {
-                call.func.walk(on_stat, on_expr);
-                call.args.iter().for_each(|arg| arg.walk(on_stat, on_expr));
+            Part::Target(expr) => {
+                on_expr(expr);
+                expr.target_parts(&mut |part| part.walk(on_stat, on_expr));
             }
-            ExprKind::Function(func) => func.body.walk(on_stat, on_expr),
-            ExprKind::Table(items) => {
-                for item in items {
-                    match item {
-                        TableItem::Positional(value) | TableItem::Named(_, _, value) => value.walk(on_stat, on_expr),
-                        TableItem::Keyed(key, value) => {
-                            key.walk(on_stat, on_expr);
-                            value.walk(on_stat, on_expr);
-                        }
-                    }
-                }
-            }
-            ExprKind::Unary(_, inner) | ExprKind::Group(inner) | ExprKind::Let(_, inner) => {
-                inner.walk(on_stat, on_expr)
-            }
-            ExprKind::IfElse(parts) => parts.iter().for_each(|part| part.walk(on_stat, on_expr)),
-            ExprKind::Interp(_, values) => values.iter().for_each(|value| value.walk(on_stat, on_expr)),
-            ExprKind::Nil
-            | ExprKind::Bool(_)
-            | ExprKind::Number(_)
-            | ExprKind::Str(_)
-            | ExprKind::Vararg
-            | ExprKind::Local(_)
-            | ExprKind::Global(_)
-            | ExprKind::Error => {}
+            Part::Block(block) => block.walk(on_stat, on_expr),
+            Part::Function(func) => func.body.walk(on_stat, on_expr),
+            Part::Reads(_) | Part::Writes(_) | Part::Declares(_) | Part::Calls(_) => {}
         }
     }
 }
