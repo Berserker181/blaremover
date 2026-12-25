@@ -41,7 +41,7 @@ pub enum Harm {
 }
 
 /// The check that a value went without.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Need {
     Text,
     Limit,
@@ -62,7 +62,7 @@ pub const IS_LISTED: Bits = 1 << 4;
 /// The limit is certain, whatever `open` says.
 pub const IS_CLOSED: Bits = 1 << 5;
 
-#[derive(Clone, Default, Debug)]
+#[derive(Clone, Default, Debug, PartialEq)]
 pub struct Checks<'a> {
     pub bits: Bits,
     /// Functions out of a table that forget about this value.
@@ -87,7 +87,7 @@ pub fn covers(bits: Bits, need: Need) -> bool {
 }
 
 /// Whether something is text that a player typed.
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
 pub enum Text {
     #[default]
     No,
@@ -106,7 +106,7 @@ impl Text {
 }
 
 /// A call, or a mention of a function that something else will call.
-#[derive(Clone, Default, Debug)]
+#[derive(Clone, Default, Debug, PartialEq)]
 pub struct Call<'a> {
     pub name: &'a str,
     pub module: Option<&'a str>,
@@ -133,7 +133,7 @@ pub struct Call<'a> {
 pub type Calls<'a> = Vec<Arc<Call<'a>>>;
 
 /// How a part of a table was filtered: certainly, or by one of these calls.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum How<'a> {
     Certain,
     By(Calls<'a>),
@@ -157,7 +157,7 @@ pub struct Step {
 }
 
 /// A place where a parameter does harm.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct End<'a> {
     pub harm: Harm,
     pub param: At,
@@ -173,7 +173,7 @@ pub struct End<'a> {
 }
 
 /// A place where a parameter is handed to another function.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Pass<'a> {
     pub call: Arc<Call<'a>>,
     pub argument: At,
@@ -188,7 +188,7 @@ pub struct Pass<'a> {
 }
 
 /// A place where a parameter is put away for later.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Store<'a> {
     pub key: Key,
     /// Set when the key itself is a parameter, as in: profile[key] = value
@@ -203,14 +203,14 @@ pub struct Store<'a> {
 }
 
 /// A place where something stored earlier is used again.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Reader<'a> {
     pub line: u32,
     pub through: Calls<'a>,
     pub does: Does<'a>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Does<'a> {
     Harm { harm: Harm, need: Need, record: Option<usize> },
     Pass { call: Arc<Call<'a>>, argument: At, text: bool, certain: bool, amount: bool, checks: Checks<'a> },
@@ -218,7 +218,7 @@ pub enum Does<'a> {
 }
 
 /// What a function hands back of the things it was given.
-#[derive(Clone, Default, Debug)]
+#[derive(Clone, Default, Debug, PartialEq)]
 pub struct Back<'a> {
     pub text: Text,
     pub amount: bool,
@@ -227,7 +227,7 @@ pub struct Back<'a> {
     pub parts: Option<Vec<&'a str>>,
 }
 
-#[derive(Clone, Default, Debug)]
+#[derive(Clone, Default, Debug, PartialEq)]
 pub struct Record<'a> {
     pub name: Option<&'a str>,
     pub owner: Option<&'a str>,
@@ -265,17 +265,17 @@ impl<'a> Record<'a> {
 }
 
 /// A function that runs when an event fires, in this script or another one.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Listener<'a> {
     Here(usize),
     There(Arc<Call<'a>>),
 }
 
 /// What one script does. The last record is the code outside every function.
-#[derive(Clone, Default, Debug)]
+#[derive(Clone, Default, Debug, PartialEq)]
 pub struct File<'a> {
     pub module: Option<&'a str>,
-    /// Which of the game's scripts it is.
+    /// Where it is in the list of the game's scripts. Only set while the script itself is checked.
     pub script: usize,
     pub records: Vec<Record<'a>>,
     pub siblings: Map<&'a str, usize>,
@@ -296,16 +296,15 @@ pub struct File<'a> {
 }
 
 /// Something that runs before the handlers of a router, or that is given to a helper.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Given<'a> {
-    pub file: FileId,
     /// The function that it is given to, unless that is pcall.
     pub to: Option<Arc<Call<'a>>>,
     pub what: Listener<'a>,
 }
 
 /// A script that loads commands in a loop and runs them for players.
-#[derive(Clone, Default, Debug)]
+#[derive(Clone, Default, Debug, PartialEq)]
 pub struct Dispatch<'a> {
     pub names: Set<&'a str>,
     pub any: bool,
@@ -313,34 +312,4 @@ pub struct Dispatch<'a> {
     /// How it checks who may run a command: always, or only if the command has this field.
     pub checked: bool,
     pub field: Option<&'a str>,
-}
-
-/// Everything that is known about the game.
-#[derive(Default)]
-pub struct Game<'a> {
-    pub files: Vec<File<'a>>,
-    pub by_name: Map<&'a str, Vec<Id>>,
-    pub by_module: Map<&'a str, Ordered<&'a str, Vec<Id>>>,
-    pub modules: Map<&'a str, Vec<FileId>>,
-    pub lower_names: Map<String, &'a str>,
-    pub listeners: Map<Key, Vec<(FileId, Listener<'a>)>>,
-    pub readers: Map<Key, Vec<(FileId, Arc<Reader<'a>>)>>,
-    /// Names of functions that something runs inside pcall.
-    pub protected: Set<&'a str>,
-    /// Functions that run inside pcall, by module and line.
-    pub safe: Set<(Option<&'a str>, u32)>,
-    pub handed: Vec<Given<'a>>,
-    pub before: Map<&'a str, Vec<Given<'a>>>,
-    /// Names of value objects that hold an asset number.
-    pub numbers: Set<&'a str>,
-    pub registrars: Set<&'a str>,
-    pub required: Set<&'a str>,
-    pub dispatch: Dispatch<'a>,
-    pub children: Map<&'a str, Vec<FileId>>,
-    pub reducers: Vec<Id>,
-    pub cleaned: Ordered<&'a str, (FileId, How<'a>)>,
-    pub closes: bool,
-    pub leaves: bool,
-    pub links: super::links::Links<'a>,
-    pub known: super::known::Known,
 }

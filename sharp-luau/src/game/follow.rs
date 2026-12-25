@@ -5,19 +5,21 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 use super::facts::{
-    self, At, Back, Call, Cleaned, Does, Facts, File, FileId, Game, Harm, How, Id, Key, Listener, Need, Reader, Record,
-    Step, Store, Text, OWN,
+    self, At, Back, Call, Cleaned, Does, Facts, File, FileId, Harm, How, Id, Key, Listener, Need, Reader, Record, Step,
+    Store, Text, OWN,
 };
 use super::known::{call_does, seems_to};
 use super::parse::last_word;
 use super::util::{has_any, Set};
+use super::whole::{Ask, Head};
 use super::work;
+use crate::budget;
 
 /// The script that is being read, and the game around it if that is known already.
 #[derive(Clone, Copy)]
 pub struct World<'w, 'a> {
     pub own: &'w File<'a>,
-    pub game: Option<&'w Game<'a>>,
+    pub game: Option<Ask<'w, 'a>>,
 }
 
 /// The functions that a call could mean.
@@ -111,7 +113,7 @@ fn is_common(key: &str) -> bool {
 }
 
 /// Two scripts can only share a stored value if one uses the other, or both use the same third script.
-fn related(from: &File, to: &File, key: &str, closely: bool) -> bool {
+fn related(from: Head, to: Head, key: &str, closely: bool) -> bool {
     if key.starts_with("()") || key.starts_with("_G.") || key.starts_with('&') || from.reduces && to.watches {
         return true;
     } else if let Some(holder) = key.strip_suffix(".Value") {
@@ -148,20 +150,23 @@ fn together<'a>(first: Option<&Cleaned<'a>>, second: Option<&Cleaned<'a>>) -> Op
 }
 
 impl<'w, 'a> World<'w, 'a> {
-    pub fn file(&self, id: FileId) -> &'w File<'a> {
-        match self.game {
-            Some(game) if id != OWN => &game.files[id as usize],
-            _ => self.own,
-        }
+    /// The game, if this is about one of its scripts and not about the one that is being read.
+    fn elsewhere(&self, id: FileId) -> Option<Ask<'w, 'a>> {
+        self.game.filter(|_| id != OWN)
+    }
+    pub fn head(&self, id: FileId) -> Head<'w, 'a> {
+        self.elsewhere(id).map_or_else(|| Head::new(self.own), |game| game.head(id))
+    }
+    fn sibling(&self, id: FileId, name: &str) -> Option<usize> {
+        self.elsewhere(id).map_or_else(|| self.own.siblings.get(name).copied(), |game| game.sibling(id, name))
     }
     pub fn record(&self, id: Id) -> &'w Record<'a> {
-        &self.file(id.file).records[id.index]
+        self.elsewhere(id.file).map_or_else(|| &self.own.records[id.index], |game| game.record(id))
     }
 
     /// "pet" or "currentPet" is most likely an object made by the module called Pet.
-    fn module_like(game: &Game<'a>, receiver: &str) -> Option<&'a str> {
-        let exact = game.lower_names.get(&receiver.to_ascii_lowercase());
-        exact.or_else(|| game.lower_names.get(&last_word(receiver)?.to_ascii_lowercase())).copied()
+    fn module_like(game: Ask<'w, 'a>, receiver: &str) -> Option<&'a str> {
+        game.module_in_any_case(receiver).or_else(|| game.module_in_any_case(last_word(receiver)?))
     }
 
     fn with_overrides(&self, call: &Call, records: &'w [Id], base: Option<&str>) -> Found<'w> {
@@ -169,13 +174,11 @@ impl<'w, 'a> World<'w, 'a> {
     }
     fn overridden(&self, call: &Call, records: Records<'w>, base: Option<&str>) -> Found<'w> {
         let mut found = Found { records, exact: true, each: false };
-        let children = base.and_then(|base| self.game?.children.get(base));
-        if let (Some(children), true) = (children, call.receiver.is_some()) {
+        if let (Some(game), Some(name), true) = (self.game, base, call.receiver.is_some()) {
             let mut all = Vec::new();
-            for child in children {
-                let file = self.file(*child);
-                if let Some(index) = file.siblings.get(call.name).filter(|_| file.module != base) {
-                    all.push(Id { file: *child, index: *index });
+            for child in game.children(name) {
+                if let Some(index) = game.sibling(*child, call.name).filter(|_| game.head(*child).module != base) {
+                    all.push(Id { file: *child, index });
                 }
             }
             if !all.is_empty() {
@@ -190,6 +193,7 @@ impl<'w, 'a> World<'w, 'a> {
     /// The functions a call could mean.
     pub fn candidates(&self, call: &Call<'a>, file_id: FileId) -> Found<'w> {
         work::count(|work| work.steps += 1);
+        budget::tick();
         if call.any {
             let mut all = Vec::new();
             for option in &call.options {
@@ -198,55 +202,52 @@ impl<'w, 'a> World<'w, 'a> {
                     all.extend_from_slice(&found);
                 }
             }
-            let known = call.module.and_then(|module| self.game?.by_module.get(module));
-            for (name, records) in known.iter().flat_map(|known| &known.items) {
+            let known = call.module.and_then(|module| Some(self.game?.functions(module)));
+            for (name, records) in known.into_iter().flatten() {
                 if *name == call.name || call.name == "*" {
                     all.extend(records.iter().filter(|id| self.record(**id).owner.is_some()));
                 }
             }
             return Found { records: Records::All(all), exact: true, each: true };
         }
-        let file = self.file(file_id);
-        let own = file.siblings.get(call.name).map(|index| Records::One(Id { file: file_id, index: *index }));
-        let is_self = call.receiver == Some("self") || call.module.is_some() && call.module == file.module;
+        let own = self.sibling(file_id, call.name).map(|index| Records::One(Id { file: file_id, index }));
+        let module = self.head(file_id).module;
+        let is_self = call.receiver == Some("self") || call.module.is_some() && call.module == module;
         let mut own = own;
         if is_self || call.receiver.is_none() {
             if let Some(own) = own.take() {
-                return self.overridden(call, own, if call.receiver == Some("self") { file.module } else { None });
+                return self.overridden(call, own, if call.receiver == Some("self") { module } else { None });
             }
         }
         if let Some(game) = self.game {
             if let Some(module) = call.module {
                 if call.receiver.is_none() {
-                    if let Some(first) = game.modules.get(module).and_then(|files| files.first()) {
-                        if let Some(index) = self.file(*first).whole {
-                            let whole = Records::One(Id { file: *first, index });
-                            return Found { records: whole, exact: true, each: false };
-                        }
+                    if let Some(whole) = game.whole(module) {
+                        return Found { records: Records::One(whole), exact: true, each: false };
                     }
                 }
-                if let Some(records) = game.by_module.get(module).and_then(|known| known.get(call.name)) {
+                if let Some(records) = game.function(module, call.name) {
                     return self.with_overrides(call, records, if call.colon { Some(module) } else { None });
                 }
             }
             let like = call.receiver.and_then(|receiver| Self::module_like(game, receiver));
-            if let Some(records) = like.and_then(|like| game.by_module.get(like)?.get(call.name)) {
+            if let Some(records) = like.and_then(|like| game.function(like, call.name)) {
                 return self.with_overrides(call, records, like.filter(|_| call.colon));
             }
         }
         if let Some(own) = own {
             return Found { records: own, exact: true, each: false };
         }
-        let named = self.game.and_then(|game| game.by_name.get(call.name));
-        Found { records: Records::Many(named.map_or(&[], Vec::as_slice)), exact: false, each: false }
+        let named = self.game.and_then(|game| game.named(call.name));
+        Found { records: Records::Many(named.unwrap_or_default()), exact: false, each: false }
     }
 
     // Facts about functions --------------------------------------------------------------------
 
     /// Does this function, or anything it calls, have the fact?
     fn has_fact(&self, id: Id, fact: Facts, exact_only: bool, visited: &mut Set<Id>) -> bool {
-        if let Some(game) = self.game.filter(|_| id.file != OWN) {
-            return game.known.has(game, id, fact, exact_only);
+        if let Some(game) = self.elsewhere(id.file) {
+            return game.does(id, fact, exact_only);
         }
         let record = self.record(id);
         if record.own & fact != 0 {
@@ -394,19 +395,22 @@ impl<'w, 'a> World<'w, 'a> {
         if !seen.stores.insert((key.clone(), harm)) {
             return None;
         }
-        let file = self.file(file_id);
-        for reader in file.readers.get(key).into_iter().flatten() {
+        let readers = self.elsewhere(file_id).map_or_else(
+            || self.own.readers.get(key).map_or(&[][..], Vec::as_slice),
+            |game| game.readers_in(file_id, key),
+        );
+        for reader in readers {
             let way = self.look(store, harm, file_id, reader, seen);
             if way.is_some() {
                 return way;
             }
         }
         let game = self.game?;
-        for (from, reader) in game.readers.get(key).into_iter().flatten() {
-            let other = self.file(*from);
-            let is_self = file.module.is_some() && other.module == file.module;
-            if !is_self && related(file, other, key, travels_as(harm) == Harm::Pick) {
-                let way = self.look(store, harm, *from, reader, seen);
+        let head = self.head(file_id);
+        for (from, reader, other) in game.readers(key) {
+            let is_self = head.module.is_some() && other.module == head.module;
+            if !is_self && related(head, other, key, travels_as(harm) == Harm::Pick) {
+                let way = self.look(store, harm, from, reader, seen);
                 if way.is_some() {
                     return way;
                 }
@@ -414,9 +418,9 @@ impl<'w, 'a> World<'w, 'a> {
         }
         // hidden.Wanted.Changed:Connect(function(tool) ... end)
         let name = key.strip_suffix(".Value").filter(|name| !name.is_empty())?;
-        for (from, listener) in game.listeners.get(format!("@{name}.Changed").as_str()).into_iter().flatten() {
+        for (from, listener) in game.listeners(&format!("@{name}.Changed")) {
             if let Listener::Here(index) = listener {
-                let id = Id { file: *from, index: *index };
+                let id = Id { file: from, index: *index };
                 let way = self.param_reaches(id, 1, harm, seen, false, None);
                 if let Some((need, _)) = &way {
                     if !store.checks.covers(*need) {
@@ -433,9 +437,12 @@ impl<'w, 'a> World<'w, 'a> {
         let is_only =
             |seen: &Seen, id: Id| -> Option<bool> { Some(seen.only.as_ref()?.contains(self.record(id).name?)) };
         if let Some(key) = call.key.as_ref().filter(|_| argument > call.shift) {
-            let own = self.file(file).listeners.get(key).into_iter().flatten().map(|listener| (file, listener));
-            let others = self.game.and_then(|game| game.listeners.get(key)).into_iter().flatten();
-            for (from, listener) in own.chain(others.map(|(from, listener)| (*from, listener))) {
+            let own = self.elsewhere(file).map_or_else(
+                || self.own.listeners.get(key).map_or(&[][..], Vec::as_slice),
+                |game| game.listeners_in(file, key),
+            );
+            let others = self.game.into_iter().flat_map(|game| game.listeners(key));
+            for (from, listener) in own.iter().map(|listener| (file, listener)).chain(others) {
                 let at = argument - call.shift;
                 let way = match listener {
                     Listener::Here(index) => {
@@ -455,9 +462,10 @@ impl<'w, 'a> World<'w, 'a> {
                 How::Certain => true,
                 How::By(calls) => self.cleaned(calls, from, Harm::Text, None),
             };
-            let safe = game.cleaned.items.iter().filter(|(_, (from, how))| is_safe(*from, how));
+            let (reducers, cleaned) = game.reducers();
+            let safe = cleaned.iter().filter(|(_, (from, how))| is_safe(*from, how));
             let safe: Cleaned = Arc::new(safe.map(|(part, _)| (*part, How::Certain)).collect());
-            for id in &game.reducers {
+            for id in reducers {
                 let is_only = is_only(seen, *id);
                 if is_only == Some(false) {
                     continue;
@@ -502,6 +510,7 @@ impl<'w, 'a> World<'w, 'a> {
         call: Option<(&Call<'a>, At)>,
     ) -> Way {
         work::count(|work| work.steps += 1);
+        budget::tick();
         let (record, file) = (self.record(id), id.file);
         if let Some(rest) = record.rest {
             param = param.min(rest);
@@ -575,9 +584,14 @@ impl<'w, 'a> World<'w, 'a> {
     // Protection -------------------------------------------------------------------------------
 
     /// Is the function run inside a pcall somewhere, even if that happens in another script?
-    pub fn is_protected(&self, record: &Record<'a>, module: Option<&'a str>) -> bool {
+    pub fn is_protected(&self, id: Id) -> bool {
+        let record = self.record(id);
         self.game.is_some_and(|game| {
-            record.name.is_some_and(|name| game.protected.contains(name)) || game.safe.contains(&(module, record.line))
+            record.name.is_some_and(|name| game.is_name_protected(name))
+                || match id.file {
+                    OWN => game.is_line_safe(self.own.script as FileId, record.line),
+                    _ => game.is_safe(id),
+                }
         })
     }
 
@@ -610,24 +624,25 @@ impl<'w, 'a> World<'w, 'a> {
     }
 }
 
-/// Which functions run inside a pcall, because they are given to one or called by such a function.
-pub fn find_safe<'a>(game: &Game<'a>) -> Set<(Option<&'a str>, u32)> {
+/// Which functions run inside a pcall, because they are given to one or called by such a function. One answer for each
+/// function of the game.
+pub fn find_safe(game: Ask) -> Vec<bool> {
     let nothing = File::default();
     let world = World { own: &nothing, game: Some(game) };
-    let (mut found, mut queue) = (Set::default(), Vec::new());
+    let (mut found, mut queue) = (vec![false; game.size()], Vec::new());
     let mut add = |ids: &[Id], queue: &mut Vec<Id>| {
         for id in ids {
-            if found.insert((world.file(id.file).module, world.record(*id).line)) {
+            if !std::mem::replace(&mut found[game.place(*id)], true) {
                 queue.push(*id);
             }
         }
     };
-    for item in &game.handed {
-        if item.to.as_ref().is_none_or(|call| world.call_surely_has(call, facts::GUARDS, item.file)) {
+    for (file, item) in game.handed() {
+        if item.to.as_ref().is_none_or(|call| world.call_surely_has(call, facts::GUARDS, file)) {
             match &item.what {
-                Listener::Here(index) => add(&[Id { file: item.file, index: *index }], &mut queue),
+                Listener::Here(index) => add(&[Id { file, index: *index }], &mut queue),
                 Listener::There(call) => {
-                    let records = world.candidates(call, item.file);
+                    let records = world.candidates(call, file);
                     if records.exact {
                         add(&records, &mut queue);
                     }

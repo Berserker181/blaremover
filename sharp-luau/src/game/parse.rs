@@ -367,6 +367,8 @@ impl<'a> Parsed<'a> {
     /// The name or symbol at `index`. Strings are never treated as code, so they give "".
     #[inline]
     pub fn code(&self, index: At) -> &'a str {
+        // Everything that walks through code comes by here.
+        crate::budget::tick();
         match self.token(index) {
             Some(token) if token.kind != Kind::Text => token.value,
             _ => "",
@@ -446,7 +448,7 @@ impl<'a> Parsed<'a> {
         }
     }
 
-    pub fn new(source: &'a str, module: Option<&'a str>, script: usize) -> (Self, File<'a>) {
+    pub fn new(source: &'a str, module: Option<&'a str>) -> (Self, File<'a>) {
         let tokens = without_types(tokenize(source));
         let mut known: Map<&str, Words> = Map::default();
         let mut words = Vec::with_capacity(tokens.len());
@@ -460,7 +462,7 @@ impl<'a> Parsed<'a> {
         }
         let blocks = match_blocks(&tokens);
         if blocks.depth > DEEPEST {
-            let (nothing, file) = Self::new("", module, script);
+            let (nothing, file) = Self::new("", module);
             return (Self { too_deep: true, ..nothing }, file);
         }
         let size = tokens.len() + 1;
@@ -497,7 +499,7 @@ impl<'a> Parsed<'a> {
             money_names: Set::default(),
             calls: RefCell::new(vec![None; size]),
         };
-        let mut file = File { module, script, ..File::default() };
+        let mut file = File { module, ..File::default() };
         parsed.find_functions();
         parsed.find_names(&mut file);
         parsed.find_bases(&mut file);

@@ -4,17 +4,18 @@
 use std::sync::Arc;
 
 use super::facts::{
-    self, At, Bits, Checks, Dispatch, Does, End, File, FileId, Game, Given, Harm, Id, Key, Listener, Need, Pass,
-    Reader, Store, Text, HAS_OWNER, OWN,
+    self, At, Bits, Checks, Dispatch, Does, End, File, Given, Harm, Id, Key, Listener, Need, Pass, Reader, Store, Text,
+    HAS_OWNER, OWN,
 };
 use super::follow::World;
 use super::parse::{is_store_call, Parsed};
 use super::trace::{each_param, trace, Harmed};
 use super::util::{self, is_player_name, Set};
+use super::whole::Ask;
 use super::work;
 
 /// Fills in what each function does with its parameters, so other functions can ask.
-pub fn record_flows<'a>(p: &Parsed<'a>, file: &mut File<'a>, game: Option<&Game<'a>>, is_early: bool) {
+pub fn record_flows<'a>(p: &Parsed<'a>, file: &mut File<'a>, game: Option<Ask<'_, 'a>>, is_early: bool) {
     // Middleware of a store: function(nextDispatch) return function(action) ... end end
     let is_middleware = p.functions.iter().any(|func| {
         let first = func.param(1).to_ascii_lowercase();
@@ -34,7 +35,7 @@ fn record_flow<'a>(
     p: &Parsed<'a>,
     file: &mut File<'a>,
     number: usize,
-    game: Option<&Game<'a>>,
+    game: Option<Ask<'_, 'a>>,
     is_early: bool,
     is_middleware: bool,
 ) {
@@ -280,22 +281,21 @@ impl<'a> Guards<'a> {
     }
 }
 
-/// What one script tells about the game, apart from its functions.
-#[derive(Default)]
+/// All that one script tells about itself. It only depends on its text, its name and where it runs, so it stays true
+/// whatever happens to other scripts.
+#[derive(Default, PartialEq)]
 pub struct Learned<'a> {
     pub file: File<'a>,
-    protected: Set<&'a str>,
-    handed: Vec<Given<'a>>,
-    before: Vec<(&'a str, Given<'a>)>,
-    dispatch: Dispatch<'a>,
-    closes: bool,
-    leaves: bool,
-    links: super::links::Learned<'a>,
+    pub protected: Set<&'a str>,
+    pub handed: Vec<Given<'a>>,
+    pub before: Vec<(&'a str, Given<'a>)>,
+    pub dispatch: Dispatch<'a>,
+    pub closes: bool,
+    pub links: super::links::Learned<'a>,
 }
 
 /// Learns one script. This can happen for many scripts at the same time.
 pub fn learn<'a>(p: &Parsed<'a>, mut file: File<'a>) -> Learned<'a> {
-    let id = file.script as FileId;
     record_flows(p, &mut file, None, true);
     let guards = Guards::find(p, World { own: &file, game: None });
     let mut all = Learned { protected: guards.names, ..Learned::default() };
@@ -342,27 +342,23 @@ pub fn learn<'a>(p: &Parsed<'a>, mut file: File<'a>) -> Learned<'a> {
         let catches = matches!(call.name, "pcall" | "xpcall");
         if catches || call.module.is_some() || call.receiver.is_none() {
             let to = if catches { None } else { Some(call.clone()) };
-            all.handed.push(Given { file: id, to, what: what.clone() });
+            all.handed.push(Given { to, what: what.clone() });
         }
         // Router.use(function(player) ... end) runs before every handler of that router.
         let lower = call.name.to_ascii_lowercase();
         let is_before =
             given.count == 1 || lower.starts_with("use") || lower.contains("middleware") || lower.starts_with("before");
         if let (Some(module), Some(_), true) = (call.module, call.receiver, is_before) {
-            all.before.push((module, Given { file: id, to: None, what }));
+            all.before.push((module, Given { to: None, what }));
         }
     }
     if p.loads_in_loop {
         learn_dispatch(p, &file, &mut all.dispatch);
     }
     for index in 1..=p.size() {
-        match p.code(index) {
-            "BindToClose" => all.closes |= p.code(index + 1) == "(",
-            "PlayerRemoving" => all.leaves |= p.code(index + 1) == ":",
-            _ => {}
-        }
+        all.closes |= p.code(index) == "BindToClose" && p.code(index + 1) == "(";
     }
-    all.links = super::links::learn(p, &file, id);
+    all.links = super::links::learn(p, &file);
     all.file = file;
     all
 }
@@ -436,78 +432,5 @@ fn learn_dispatch<'a>(p: &Parsed<'a>, file: &File<'a>, all: &mut Dispatch<'a>) {
                 }
             }
         }
-    }
-}
-
-impl<'a> Game<'a> {
-    /// Puts together what was learned about every script. They must be in order.
-    pub fn new(scripts: Vec<Learned<'a>>, numbers: Set<&'a str>) -> Self {
-        let mut game = Self { numbers, ..Self::default() };
-        for script in scripts {
-            game.add(script);
-        }
-        game.safe = super::follow::find_safe(&game);
-        game
-    }
-
-    fn add(&mut self, script: Learned<'a>) {
-        let file = script.file;
-        let (id, module) = (self.files.len() as FileId, file.module);
-        for (index, record) in file.records.iter().enumerate() {
-            let is_main = index + 1 == file.records.len();
-            let id = Id { file: id, index };
-            let first = record.params.first().map_or("", |first| *first);
-            if record.params.len() >= 2 && (first.eq_ignore_ascii_case("state") || first.eq_ignore_ascii_case("_state"))
-            {
-                self.reducers.push(id);
-            }
-            let Some(name) = record.name.filter(|_| !is_main) else { continue };
-            self.by_name.entry(name).or_default().push(id);
-            if matches!(record.owner, Some("_G" | "shared")) {
-                self.by_module.entry("_G").or_default().entry(&name).push(id);
-            }
-            if let Some(module) = module {
-                self.by_module.entry(module).or_default().entry(&name).push(id);
-            }
-            if !record.registers.is_empty() {
-                self.registrars.insert(name);
-            }
-        }
-        if let Some(module) = module {
-            self.modules.entry(module).or_default().push(id);
-            if self.by_module.contains_key(module) {
-                self.lower_names.insert(module.to_ascii_lowercase(), module);
-            }
-        }
-        for (key, listeners) in &file.listeners.items {
-            let list = self.listeners.entry(key.clone()).or_default();
-            list.extend(listeners.iter().map(|listener| (id, listener.clone())));
-        }
-        for (key, readers) in &file.readers.items {
-            let list = self.readers.entry(key.clone()).or_default();
-            list.extend(readers.iter().map(|reader| (id, reader.clone())));
-        }
-        self.required.extend(&file.requires);
-        for (part, how) in &file.cleans {
-            self.cleaned.insert(part, (id, how.clone()));
-        }
-        for base in &file.extends {
-            self.children.entry(base).or_default().push(id);
-        }
-        self.protected.extend(script.protected);
-        self.handed.extend(script.handed);
-        for (module, given) in script.before {
-            self.before.entry(module).or_default().push(given);
-        }
-        let (all, new) = (&mut self.dispatch, script.dispatch);
-        all.names.extend(new.names);
-        all.any |= new.any;
-        all.limited |= new.limited;
-        all.checked |= new.checked;
-        all.field = new.field.or(all.field);
-        self.closes |= script.closes;
-        self.leaves |= script.leaves;
-        self.links.add(script.links, module, id);
-        self.files.push(file);
     }
 }

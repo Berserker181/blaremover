@@ -1,0 +1,843 @@
+//! Everything that is known about the whole game, and who asks for which part of it.
+//!
+//! [`Game`] puts together what each script told about itself. It is always made again from scratch, in the order of
+//! the scripts, and never repaired. What the checks read of it goes through [`Ask`], and only through it:
+//!
+//! - Every step of the analysis is a [`Step`] that lists the kinds of facts it reads. Reading another kind stops the
+//!   program, so the list can't become wrong quietly.
+//! - The check of a script writes down which facts it asked for ([`Cell`]), also when the answer was "nothing".
+//!   When the game changes, [`changed`] tells which facts are different, and a script has to be checked again exactly
+//!   if it asked for one of these.
+//!
+//! A function of another script is only ever found through a list, such as all functions with one name. So a list
+//! counts as different when one of its functions does, and nobody has to write down each function.
+
+use std::cell::RefCell;
+use std::hash::Hash;
+use std::hash::Hasher;
+use std::sync::Arc;
+
+use super::facts::{Dispatch, Facts, File, FileId, Given, How, Id, Key, Listener, Reader, Record};
+use super::known::Known;
+use super::learn::Learned;
+use super::links::{Heard, Module};
+use super::shape::{self, print};
+use super::util::{Map, Ordered, Quick, Set};
+
+/// The kinds of facts, one bit for each.
+pub type Kinds = u32;
+/// All functions with one name.
+pub const NAMED: Kinds = 1;
+/// The functions with one name in a module, or in `_G`.
+pub const FUNCTION: Kinds = 1 << 1;
+/// All functions of a module.
+pub const FUNCTIONS: Kinds = 1 << 2;
+/// The function that a module is.
+pub const WHOLE: Kinds = 1 << 3;
+/// The module with a name, in any case.
+pub const ANY_CASE: Kinds = 1 << 4;
+/// The scripts that extend a class.
+pub const CHILDREN: Kinds = 1 << 5;
+/// What a script says about itself as a whole.
+pub const HEAD: Kinds = 1 << 6;
+/// What a name means inside another script.
+pub const SIBLING: Kinds = 1 << 7;
+/// Who uses a stored value, or listens to an event, inside another script.
+pub const INSIDE: Kinds = 1 << 8;
+/// Who uses a stored value anywhere.
+pub const READERS: Kinds = 1 << 9;
+/// Who listens to an event anywhere.
+pub const LISTENERS: Kinds = 1 << 10;
+/// Whether a function with this name registers handlers.
+pub const REGISTRAR: Kinds = 1 << 11;
+/// Whether something requires a module.
+pub const REQUIRED: Kinds = 1 << 12;
+/// What runs before the handlers of a router.
+pub const BEFORE: Kinds = 1 << 13;
+/// How commands that are loaded in a loop are run.
+pub const DISPATCH: Kinds = 1 << 14;
+/// The functions that change a store, and what is filtered before them.
+pub const REDUCERS: Kinds = 1 << 15;
+/// Names of value objects that hold an asset number.
+pub const NUMBER: Kinds = 1 << 16;
+/// Whether something saves when the server closes.
+pub const CLOSES: Kinds = 1 << 17;
+/// Whether something runs functions with this name inside pcall.
+pub const PROTECTED: Kinds = 1 << 18;
+/// What a module gives to others.
+pub const GIVES: Kinds = 1 << 19;
+/// Whether another script adds a function to a module.
+pub const PATCHED: Kinds = 1 << 20;
+/// Who listens to a remote.
+pub const HEARD: Kinds = 1 << 21;
+/// Whether a name is anywhere in the game.
+pub const MENTIONED: Kinds = 1 << 22;
+/// The text and the full name of a script, for showing a line of it.
+pub const TEXT: Kinds = 1 << 23;
+/// What each script gives to pcall and to helpers.
+pub const HANDED: Kinds = 1 << 24;
+/// What each module loads.
+pub const LOADS: Kinds = 1 << 25;
+/// What a function does together with all that it calls.
+pub const DOES: Kinds = 1 << 26;
+/// Whether a function runs inside pcall.
+pub const SAFE: Kinds = 1 << 27;
+/// The modules that can't be loaded without each other.
+pub const KNOT: Kinds = 1 << 28;
+/// Whether every function with a name belongs to objects, and to which.
+pub const METHODS: Kinds = 1 << 29;
+
+/// One step of the analysis: which facts about the game it reads, and which it makes.
+pub struct Step {
+    name: &'static str,
+    reads: Kinds,
+    /// Only the tests look at this: what a step reads has to be made by one before it.
+    #[cfg_attr(not(test), expect(dead_code))]
+    makes: Kinds,
+}
+
+/// What the functions that a call could mean depend on.
+const CALLS: Kinds = NAMED | FUNCTION | FUNCTIONS | WHOLE | ANY_CASE | CHILDREN | HEAD | SIBLING;
+
+/// Puts together what the scripts told about themselves.
+#[cfg_attr(not(test), expect(dead_code))]
+pub const JOIN: Step = Step { name: "join", reads: 0, makes: ((1 << 26) - 1) | METHODS };
+/// `known.rs`
+pub const KNOWN: Step = Step { name: "known", reads: CALLS, makes: DOES };
+/// `find_safe` in `follow.rs`
+pub const PROTECT: Step = Step { name: "protect", reads: CALLS | HANDED | DOES, makes: SAFE };
+/// [`knots`]
+pub const TIE: Step = Step { name: "tie", reads: GIVES | LOADS, makes: KNOT };
+/// The checks of one script.
+pub const CHECK: Step = Step {
+    name: "check",
+    reads: CALLS
+        | METHODS
+        | INSIDE
+        | READERS
+        | LISTENERS
+        | REGISTRAR
+        | REQUIRED
+        | BEFORE
+        | DISPATCH
+        | REDUCERS
+        | NUMBER
+        | CLOSES
+        | PROTECTED
+        | GIVES
+        | PATCHED
+        | HEARD
+        | MENTIONED
+        | TEXT
+        | LOADS
+        | DOES
+        | SAFE
+        | KNOT,
+    makes: 0,
+};
+
+/// One fact that somebody can ask for: its kind, and the name that it is about. If two of them get the same number,
+/// a script is checked once too often, and nothing is missed.
+pub type Cell = u64;
+
+fn cell(kind: Kinds, about: impl Hash) -> Cell {
+    let mut hasher = Quick::default();
+    (kind, about).hash(&mut hasher);
+    hasher.finish()
+}
+pub fn text_cell(number: usize) -> Cell {
+    cell(TEXT, number)
+}
+pub fn number_cell(name: &str) -> Cell {
+    cell(NUMBER, name)
+}
+
+/// Who asks, and what for.
+pub struct Asker {
+    step: &'static Step,
+    asked: Option<RefCell<Set<Cell>>>,
+}
+
+impl Asker {
+    pub fn new(step: &'static Step) -> Self {
+        Self { step, asked: None }
+    }
+    /// One that writes down what it asks for.
+    pub fn noting(step: &'static Step) -> Self {
+        Self { step, asked: Some(RefCell::default()) }
+    }
+    pub fn asked(self) -> Box<[Cell]> {
+        self.asked.map_or_else(Box::default, |asked| asked.into_inner().into_iter().collect())
+    }
+    fn may(&self, kind: Kinds) {
+        assert!(self.step.reads & kind == kind, "the step {:?} doesn't say that it reads {kind:#b}", self.step.name);
+    }
+    fn note(&self, kind: Kinds, about: impl Hash) {
+        self.may(kind);
+        if let Some(asked) = &self.asked {
+            asked.borrow_mut().insert(cell(kind, about));
+        }
+    }
+}
+
+/// All functions with one name, if each of them is written like "function Owner:name()".
+#[derive(Default)]
+pub struct Methods<'a> {
+    owners: Set<&'a str>,
+    lower_owners: Set<String>,
+    /// One of them is something else.
+    has_other: bool,
+    /// The most parameters that one of them has.
+    pub most: usize,
+}
+
+impl<'a> Methods<'a> {
+    fn add(&mut self, record: &Record<'a>) {
+        self.has_other |= !record.method;
+        self.most = self.most.max(record.params.len());
+        if let Some(owner) = record.owner.filter(|_| !self.has_other) {
+            if self.owners.insert(owner) {
+                self.lower_owners.insert(owner.to_ascii_lowercase());
+            }
+        }
+    }
+    /// Is this the name of an owner, but written in another way, like "profile" for Profile?
+    pub fn is_object(&self, name: &str) -> bool {
+        !self.owners.contains(name) && self.lower_owners.contains(&name.to_ascii_lowercase())
+    }
+}
+
+/// What follows from all scripts together, and doesn't change when only lines moved.
+#[derive(Default)]
+pub struct Derived<'a> {
+    known: Known,
+    /// For each function, whether it runs inside pcall.
+    safe: Vec<bool>,
+    /// For each module that is needed, over some way, by itself: which group it is in, and a number for the group.
+    knots: Map<&'a str, (u32, u64)>,
+}
+
+#[derive(Default)]
+pub struct Game<'a> {
+    scripts: Vec<Arc<Learned<'a>>>,
+    /// The number of each script, which stays the same when others come and go.
+    numbers: Vec<usize>,
+    /// The position of the first function of each script among all functions.
+    starts: Vec<u32>,
+    size: usize,
+    by_name: Map<&'a str, Vec<Id>>,
+    methods: Map<&'a str, Methods<'a>>,
+    by_module: Map<&'a str, Ordered<&'a str, Vec<Id>>>,
+    modules: Map<&'a str, Vec<FileId>>,
+    lower_names: Map<String, &'a str>,
+    listeners: Map<Key, Vec<(FileId, Listener<'a>)>>,
+    readers: Map<Key, Vec<(FileId, Arc<Reader<'a>>)>>,
+    protected: Set<&'a str>,
+    before: Map<&'a str, Vec<(FileId, Given<'a>)>>,
+    asset_numbers: Arc<Set<String>>,
+    registrars: Set<&'a str>,
+    required: Set<&'a str>,
+    dispatch: Dispatch<'a>,
+    children: Map<&'a str, Vec<FileId>>,
+    reducers: Vec<Id>,
+    cleaned: Ordered<&'a str, (FileId, How<'a>)>,
+    closes: bool,
+    patched: Set<(&'a str, &'a str)>,
+    /// The script, and the position in its list.
+    heard: Map<&'a str, (FileId, usize)>,
+    hears_any: bool,
+    mentioned: Set<&'a str>,
+    derived: Derived<'a>,
+}
+
+fn is_reducer(record: &Record) -> bool {
+    let first = record.params.first().map_or("", |first| *first);
+    record.params.len() >= 2 && (first.eq_ignore_ascii_case("state") || first.eq_ignore_ascii_case("_state"))
+}
+fn is_shared(record: &Record) -> bool {
+    matches!(record.owner, Some("_G" | "shared"))
+}
+
+impl<'a> Game<'a> {
+    /// Puts together what was learned about every script. They must be in order, and `numbers` are theirs.
+    /// `derived` is from the game before, if only lines are different.
+    pub fn new(
+        scripts: Vec<Arc<Learned<'a>>>,
+        numbers: Vec<usize>,
+        asset_numbers: Arc<Set<String>>,
+        derived: Option<Derived<'a>>,
+    ) -> Self {
+        let mut game = Self { numbers, asset_numbers, ..Self::default() };
+        for (script, id) in scripts.iter().zip(0..) {
+            game.add(script, id);
+        }
+        game.scripts = scripts;
+        if let Some(derived) = derived {
+            game.derived = derived;
+        } else {
+            game.derived.knots = knots(game.ask(&Asker::new(&TIE)));
+            game.derived.safe = super::follow::find_safe(game.ask(&Asker::new(&PROTECT)));
+        }
+        game
+    }
+
+    fn add(&mut self, script: &Learned<'a>, id: FileId) {
+        let (file, module) = (&script.file, script.file.module);
+        self.starts.push(self.size as u32);
+        self.size += file.records.len();
+        for (index, record) in file.records.iter().enumerate() {
+            let is_main = index + 1 == file.records.len();
+            let id = Id { file: id, index };
+            if is_reducer(record) {
+                self.reducers.push(id);
+            }
+            let Some(name) = record.name.filter(|_| !is_main) else { continue };
+            self.by_name.entry(name).or_default().push(id);
+            self.methods.entry(name).or_default().add(record);
+            if is_shared(record) {
+                self.by_module.entry("_G").or_default().entry(&name).push(id);
+            }
+            if let Some(module) = module {
+                self.by_module.entry(module).or_default().entry(&name).push(id);
+            }
+            if !record.registers.is_empty() {
+                self.registrars.insert(name);
+            }
+        }
+        if let Some(module) = module {
+            self.modules.entry(module).or_default().push(id);
+            if self.by_module.contains_key(module) {
+                self.lower_names.insert(module.to_ascii_lowercase(), module);
+            }
+        }
+        for (key, listeners) in &file.listeners.items {
+            let list = self.listeners.entry(key.clone()).or_default();
+            list.extend(listeners.iter().map(|listener| (id, listener.clone())));
+        }
+        for (key, readers) in &file.readers.items {
+            let list = self.readers.entry(key.clone()).or_default();
+            list.extend(readers.iter().map(|reader| (id, reader.clone())));
+        }
+        self.required.extend(&file.requires);
+        for (part, how) in &file.cleans {
+            self.cleaned.insert(part, (id, how.clone()));
+        }
+        for base in &file.extends {
+            self.children.entry(base).or_default().push(id);
+        }
+        self.protected.extend(&script.protected);
+        for (module, given) in &script.before {
+            self.before.entry(module).or_default().push((id, given.clone()));
+        }
+        let (all, new) = (&mut self.dispatch, &script.dispatch);
+        all.names.extend(&new.names);
+        all.any |= new.any;
+        all.limited |= new.limited;
+        all.checked |= new.checked;
+        all.field = new.field.or(all.field);
+        self.closes |= script.closes;
+        self.patched.extend(&script.links.patched);
+        self.heard.extend(script.links.heard.iter().enumerate().map(|(index, (name, _))| (*name, (id, index))));
+        self.hears_any |= script.links.hears_any;
+        self.mentioned.extend(&script.links.mentioned);
+    }
+
+    pub fn ask<'w>(&'w self, asker: &'w Asker) -> Ask<'w, 'a> {
+        Ask { game: self, asker }
+    }
+
+    pub fn set_asset_numbers(&mut self, numbers: Arc<Set<String>>) {
+        self.asset_numbers = numbers;
+    }
+
+    /// What can be used again if only lines change.
+    pub fn into_derived(self) -> Derived<'a> {
+        self.derived
+    }
+
+    /// Which facts about functions somebody asked for: see [`Known::solved`].
+    pub fn solved(&self) -> u32 {
+        self.derived.known.solved()
+    }
+
+    /// For each function, which of the facts in `solved` it has. The highest bit is for running inside pcall.
+    pub fn marks(&self, solved: u32) -> Marks<'a> {
+        let mut bits = self.derived.known.marks(self, self.size, solved);
+        for (bits, safe) in bits.iter_mut().zip(&self.derived.safe) {
+            *bits |= u32::from(*safe) << 31;
+        }
+        Marks { starts: self.starts.clone(), bits, knots: self.derived.knots.clone() }
+    }
+}
+
+/// What followed from the whole game about each function and module, to compare it with later.
+#[derive(Default)]
+pub struct Marks<'a> {
+    starts: Vec<u32>,
+    bits: Vec<u32>,
+    knots: Map<&'a str, (u32, u64)>,
+}
+
+impl<'a> Marks<'a> {
+    /// The ones of the script at this position.
+    pub fn of(&self, file: usize) -> &[u32] {
+        let end = self.starts.get(file + 1).map_or(self.bits.len(), |start| *start as usize);
+        &self.bits[self.starts[file] as usize..end]
+    }
+
+    /// The modules that are tied to others in another way than before.
+    pub fn retied(&self, before: &Self, cells: &mut Set<Cell>) {
+        for (one, other) in [(self, before), (before, self)] {
+            let is_new =
+                |(name, (_, print)): &(&&str, &(u32, u64))| other.knots.get(**name).is_none_or(|(_, old)| old != print);
+            cells.extend(one.knots.iter().filter(is_new).map(|(name, _)| cell(KNOT, name)));
+        }
+    }
+}
+
+/// A part of an action, and the script that filters it before the functions that change a store.
+pub type Clean<'a> = (&'a str, (FileId, How<'a>));
+
+/// Who asks about the game. Every way to read something about it is here, and says so to the asker.
+#[derive(Clone, Copy)]
+pub struct Ask<'w, 'a> {
+    game: &'w Game<'a>,
+    asker: &'w Asker,
+}
+
+/// What a script says about itself as a whole.
+#[derive(Clone, Copy)]
+pub struct Head<'w, 'a> {
+    pub module: Option<&'a str>,
+    pub limited: bool,
+    pub reduces: bool,
+    pub watches: bool,
+    pub requires: &'w Set<&'a str>,
+}
+
+impl<'w, 'a> Head<'w, 'a> {
+    pub fn new(file: &'w File<'a>) -> Self {
+        let File { module, limited, reduces, watches, ref requires, .. } = *file;
+        Self { module, limited, reduces, watches, requires }
+    }
+}
+
+impl<'w, 'a> Ask<'w, 'a> {
+    fn file(self, id: FileId) -> &'w File<'a> {
+        &self.game.scripts[id as usize].file
+    }
+    fn number(self, id: FileId) -> usize {
+        self.game.numbers[id as usize]
+    }
+
+    // Functions --------------------------------------------------------------------------------
+
+    /// This needs no note, because the way to an `Id` goes through a list, and those have one.
+    pub fn record(self, id: Id) -> &'w Record<'a> {
+        &self.file(id.file).records[id.index]
+    }
+    pub fn named(self, name: &str) -> Option<&'w [Id]> {
+        self.asker.note(NAMED, name);
+        self.game.by_name.get(name).map(Vec::as_slice)
+    }
+    /// The functions with a name, if all of them belong to objects.
+    pub fn methods(self, name: &str) -> Option<&'w Methods<'a>> {
+        self.asker.note(METHODS, name);
+        self.game.methods.get(name).filter(|methods| !methods.has_other)
+    }
+    pub fn function(self, module: &str, name: &str) -> Option<&'w [Id]> {
+        self.asker.note(FUNCTION, (module, name));
+        self.game.by_module.get(module)?.get(name).map(Vec::as_slice)
+    }
+    pub fn functions(self, module: &str) -> &'w [(&'a str, Vec<Id>)] {
+        self.asker.note(FUNCTIONS, module);
+        self.game.by_module.get(module).map_or(&[], |all| &all.items)
+    }
+    pub fn whole(self, module: &str) -> Option<Id> {
+        self.asker.note(WHOLE, module);
+        let file = *self.game.modules.get(module)?.first()?;
+        Some(Id { file, index: self.file(file).whole? })
+    }
+    pub fn module_in_any_case(self, name: &str) -> Option<&'a str> {
+        let name = name.to_ascii_lowercase();
+        self.asker.note(ANY_CASE, &name);
+        self.game.lower_names.get(&name).copied()
+    }
+    pub fn children(self, base: &str) -> &'w [FileId] {
+        self.asker.note(CHILDREN, base);
+        self.game.children.get(base).map_or(&[], Vec::as_slice)
+    }
+    pub fn is_registrar(self, name: &str) -> bool {
+        self.asker.note(REGISTRAR, name);
+        self.game.registrars.contains(name)
+    }
+    /// What a function does, itself or through what it calls.
+    pub fn does(self, id: Id, fact: Facts, exact_only: bool) -> bool {
+        self.asker.may(DOES);
+        self.game.derived.known.has(self.game, id, fact, exact_only)
+    }
+    /// The number of a function among all functions.
+    pub fn place(self, id: Id) -> usize {
+        self.game.starts[id.file as usize] as usize + id.index
+    }
+    pub fn size(self) -> usize {
+        self.game.size
+    }
+    /// All functions, in order. Only for what looks at the whole game anyway.
+    pub fn all_records(self) -> impl Iterator<Item = (FileId, &'w Record<'a>)> {
+        let files = self.game.scripts.iter().zip(0..);
+        files.flat_map(|(script, id)| script.file.records.iter().map(move |record| (id, record)))
+    }
+
+    // Inside another script --------------------------------------------------------------------
+
+    pub fn head(self, id: FileId) -> Head<'w, 'a> {
+        self.asker.note(HEAD, self.number(id));
+        Head::new(self.file(id))
+    }
+    pub fn sibling(self, id: FileId, name: &str) -> Option<usize> {
+        self.asker.note(SIBLING, (self.number(id), name));
+        self.file(id).siblings.get(name).copied()
+    }
+    pub fn readers_in(self, id: FileId, key: &Key) -> &'w [Arc<Reader<'a>>] {
+        self.asker.note(INSIDE, (0u8, self.number(id), key));
+        self.file(id).readers.get(key).map_or(&[], Vec::as_slice)
+    }
+    pub fn listeners_in(self, id: FileId, key: &Key) -> &'w [Listener<'a>] {
+        self.asker.note(INSIDE, (1u8, self.number(id), key));
+        self.file(id).listeners.get(key).map_or(&[], Vec::as_slice)
+    }
+
+    // Stored values and events -----------------------------------------------------------------
+
+    /// Everyone who uses a stored value, with what their scripts say about themselves.
+    pub fn readers(self, key: &str) -> impl Iterator<Item = (FileId, &'w Reader<'a>, Head<'w, 'a>)> {
+        self.asker.note(READERS, key);
+        let all = self.game.readers.get(key).into_iter().flatten();
+        all.map(move |(id, reader)| (*id, &**reader, Head::new(self.file(*id))))
+    }
+    pub fn listeners(self, key: &str) -> impl Iterator<Item = (FileId, &'w Listener<'a>)> {
+        self.asker.note(LISTENERS, key);
+        self.game.listeners.get(key).into_iter().flatten().map(|(id, listener)| (*id, listener))
+    }
+    pub fn before(self, module: &str) -> &'w [(FileId, Given<'a>)] {
+        self.asker.note(BEFORE, module);
+        self.game.before.get(module).map_or(&[], Vec::as_slice)
+    }
+    pub fn dispatch(self) -> &'w Dispatch<'a> {
+        self.asker.note(DISPATCH, ());
+        &self.game.dispatch
+    }
+    /// The functions that change a store, and the parts of an action that are filtered before.
+    pub fn reducers(self) -> (&'w [Id], &'w [Clean<'a>]) {
+        self.asker.note(REDUCERS, ());
+        (&self.game.reducers, &self.game.cleaned.items)
+    }
+
+    // The game as a whole ----------------------------------------------------------------------
+
+    pub fn is_required(self, module: &str) -> bool {
+        self.asker.note(REQUIRED, module);
+        self.game.required.contains(module)
+    }
+    pub fn is_asset_number(self, name: &str) -> bool {
+        self.asker.note(NUMBER, name);
+        self.game.asset_numbers.contains(name)
+    }
+    pub fn closes(self) -> bool {
+        self.asker.note(CLOSES, ());
+        self.game.closes
+    }
+    pub fn is_name_protected(self, name: &str) -> bool {
+        self.asker.note(PROTECTED, name);
+        self.game.protected.contains(name)
+    }
+    /// Does this function of another script run inside pcall?
+    pub fn is_safe(self, id: Id) -> bool {
+        self.asker.may(SAFE);
+        self.game.derived.safe[self.place(id)]
+    }
+    /// The same for the function that starts at a line of a script. While a fix is tried, the script has other
+    /// functions than the game knows, but the lines are the same.
+    pub fn is_line_safe(self, id: FileId, line: u32) -> bool {
+        self.asker.note(SAFE, self.number(id));
+        let records = &self.file(id).records;
+        // The last one is the code outside every function. The others are in order.
+        let functions = &records[..records.len().saturating_sub(1)];
+        let first = functions.partition_point(|record| record.line < line);
+        let on_line = functions[first..].iter().take_while(|record| record.line == line).count();
+        let main = records.last().filter(|main| main.line == line).map(|_| functions.len());
+        (first..first + on_line).chain(main).any(|index| self.is_safe(Id { file: id, index }))
+    }
+    /// What each script gives to pcall and to helpers.
+    pub fn handed(self) -> impl Iterator<Item = (FileId, &'w Given<'a>)> {
+        self.asker.may(HANDED);
+        let scripts = self.game.scripts.iter().zip(0..);
+        scripts.flat_map(|(script, id)| script.handed.iter().map(move |given| (id, given)))
+    }
+
+    // Connections ------------------------------------------------------------------------------
+
+    /// What a module gives to others, if no other module has its name.
+    pub fn only_module(self, name: &str) -> Option<&'w Module<'a>> {
+        self.asker.note(GIVES, name);
+        self.unique(name).map(|file| &self.game.scripts[file as usize].links.module)
+    }
+    fn unique(self, name: &str) -> Option<FileId> {
+        match self.game.modules.get(name)?[..] {
+            [file] => Some(file),
+            _ => None,
+        }
+    }
+    pub fn is_patched(self, module: &str, function: &str) -> bool {
+        self.asker.note(PATCHED, (module, function));
+        self.game.patched.contains(&(module, function))
+    }
+    pub fn heard(self, remote: &str) -> Option<(FileId, &'w Heard<'a>)> {
+        self.asker.note(HEARD, remote);
+        let (file, index) = *self.game.heard.get(remote)?;
+        Some((file, &self.game.scripts[file as usize].links.heard[index].1))
+    }
+    pub fn hears_any(self) -> bool {
+        self.asker.note(HEARD, ());
+        self.game.hears_any
+    }
+    pub fn is_mentioned(self, name: &str) -> bool {
+        self.asker.note(MENTIONED, name);
+        self.game.mentioned.contains(name)
+    }
+    /// The group of modules that can't be loaded without this one, and the other way round.
+    pub fn knot(self, module: &str) -> Option<u32> {
+        self.asker.note(KNOT, module);
+        self.game.derived.knots.get(module).map(|(group, _)| *group)
+    }
+    /// What a module in a knot loads. The number of its knot has these in it, so this needs no note.
+    pub fn loads(self, module: &str) -> &'w [(&'a str, u32)] {
+        self.asker.may(LOADS);
+        self.unique(module).map_or(&[], |file| &self.game.scripts[file as usize].links.module.loads)
+    }
+    pub fn file_of(self, module: &str) -> FileId {
+        self.asker.may(LOADS);
+        self.unique(module).expect("only modules with a name of their own are in knots")
+    }
+
+    /// A line of another script is about to be shown.
+    pub fn shows(self, id: FileId) {
+        self.asker.note(TEXT, self.number(id));
+    }
+}
+
+/// The modules that need themselves, over some way: groups in which each one needs all others.
+/// This is Tarjan's way to find them, without calling itself, because a chain of modules can be long.
+fn knots<'a>(game: Ask<'_, 'a>) -> Map<&'a str, (u32, u64)> {
+    game.asker.may(GIVES);
+    let modules = &game.game.modules;
+    let next = |file: FileId| {
+        let loads = game.game.scripts[file as usize].links.module.loads.iter();
+        loads.filter_map(|(name, _)| modules.get(name).filter(|files| files.len() == 1).map(|files| files[0]))
+    };
+    let size = game.game.scripts.len();
+    let (mut order, mut low) = (vec![0u32; size], vec![0u32; size]);
+    let (mut is_open, mut count) = (vec![false; size], 0);
+    let mut open: Vec<FileId> = Vec::new();
+    let mut found = Map::default();
+    // In the order of the scripts, so that the same game gives the same numbers.
+    for start in 0..size as FileId {
+        let name = game.file(start).module;
+        if order[start as usize] != 0 || name.and_then(|name| game.unique(name)).is_none() {
+            continue;
+        }
+        let mut path = vec![(start, None)];
+        while let Some((file, ways)) = path.last_mut() {
+            let at = *file as usize;
+            let ways = ways.get_or_insert_with(|| {
+                count += 1;
+                (order[at], low[at], is_open[at]) = (count, count, true);
+                open.push(at as FileId);
+                next(at as FileId)
+            });
+            if let Some(other) = ways.next() {
+                if order[other as usize] == 0 {
+                    path.push((other, None));
+                } else if is_open[other as usize] {
+                    low[at] = low[at].min(order[other as usize]);
+                }
+                continue;
+            }
+            path.pop();
+            if let Some((before, _)) = path.last() {
+                low[*before as usize] = low[*before as usize].min(low[at]);
+            }
+            if low[at] == order[at] {
+                let first = open.iter().rposition(|file| *file as usize == at).expect("it was opened");
+                let mut group = open.split_off(first);
+                group.sort_unstable();
+                for file in &group {
+                    is_open[*file as usize] = false;
+                }
+                if group.len() > 1 || next(group[0]).any(|other| other == group[0]) {
+                    let module = |file: &FileId| game.file(*file).module.expect("only modules get here");
+                    let loads = |file: &FileId| -> Vec<&str> {
+                        game.game.scripts[*file as usize].links.module.loads.iter().map(|(name, _)| *name).collect()
+                    };
+                    let print = print(&group.iter().map(|file| (module(file), loads(file))).collect::<Vec<_>>());
+                    found.extend(group.iter().map(|file| (module(file), (at as u32, print))));
+                }
+            }
+        }
+    }
+    found
+}
+
+/// What a script puts into each fact, in order. `marks` are for its functions: see [`Game::marks`].
+fn parts(script: &Learned, number: usize, marks: &[u32]) -> Vec<(Cell, u64)> {
+    let Learned { file, protected, handed, before, dispatch, closes, links } = script;
+    let mut all: Vec<(Cell, u64)> = Vec::new();
+    let functions: Vec<u64> = file.records.iter().zip(marks).map(|(record, marks)| print(&(record, marks))).collect();
+    let function = |index: usize| functions[index];
+    macro_rules! put {
+        ($kind:expr, $about:expr, $print:expr) => {
+            all.push((cell($kind, $about), $print))
+        };
+    }
+    let mut has_functions = false;
+    for (index, record) in file.records.iter().enumerate() {
+        if is_reducer(record) {
+            put!(REDUCERS, (), function(index));
+        }
+        put!(SAFE, number, u64::from(marks[index] >> 31));
+        let Some(name) = record.name.filter(|_| index + 1 < file.records.len()) else { continue };
+        has_functions = true;
+        put!(NAMED, name, function(index));
+        put!(METHODS, name, print(&(record.method, record.owner, record.params.len())));
+        for module in is_shared(record).then_some("_G").into_iter().chain(file.module) {
+            put!(FUNCTION, (module, name), function(index));
+            put!(FUNCTIONS, module, function(index));
+        }
+        if is_shared(record) {
+            put!(ANY_CASE, "_g", 0);
+        }
+        if !record.registers.is_empty() {
+            put!(REGISTRAR, name, 0);
+        }
+    }
+    if let Some(module) = file.module {
+        put!(ANY_CASE, module.to_ascii_lowercase(), print(&(module, has_functions)));
+        put!(WHOLE, module, file.whole.map_or(0, function));
+        put!(GIVES, module, shape::module(&links.module));
+        // The lines aren't in it.
+        let loads: Vec<&str> = links.module.loads.iter().map(|(name, _)| *name).collect();
+        put!(LOADS, module, print(&loads));
+    }
+    for (name, index) in &file.siblings {
+        put!(SIBLING, (number, name), function(*index));
+    }
+    let head = shape::head(file);
+    put!(HEAD, number, head);
+    for (key, listeners) in &file.listeners.items {
+        for listener in listeners {
+            let print = shape::listener(listener, function);
+            put!(LISTENERS, &**key, print);
+            put!(INSIDE, (1u8, number, key), print);
+        }
+    }
+    for (key, readers) in &file.readers.items {
+        for reader in readers {
+            let of = match &reader.does {
+                super::facts::Does::Harm { record: Some(index), .. } => function(*index),
+                _ => 0,
+            };
+            let print = print(&(reader, of, head));
+            put!(READERS, &**key, print);
+            put!(INSIDE, (0u8, number, key), print);
+        }
+    }
+    for name in &file.requires {
+        put!(REQUIRED, name, 0);
+    }
+    for clean in &file.cleans {
+        put!(REDUCERS, (), print(clean));
+    }
+    for base in &file.extends {
+        put!(CHILDREN, base, 0);
+    }
+    for name in protected {
+        put!(PROTECTED, name, 0);
+    }
+    for (module, given) in before {
+        put!(BEFORE, module, shape::given(given, function));
+    }
+    for given in handed {
+        put!(HANDED, (), shape::given(given, function));
+    }
+    if *dispatch != Dispatch::default() {
+        put!(DISPATCH, (), shape::dispatch(dispatch));
+    }
+    if *closes {
+        put!(CLOSES, (), 0);
+    }
+    for name in &links.patched {
+        put!(PATCHED, name, 0);
+    }
+    for (remote, heard) in &links.heard {
+        put!(HEARD, remote, print(heard));
+    }
+    if links.hears_any {
+        put!(HEARD, (), 0);
+    }
+    for name in &links.mentioned {
+        put!(MENTIONED, name, 0);
+    }
+    // Together what belongs to one fact, and otherwise as it was.
+    all.sort_by_key(|(cell, _)| *cell);
+    all
+}
+
+/// Adds the facts that are different when a script goes from `old` to `new`. Nothing stands for no script.
+pub fn changed(old: Option<(&Learned, &[u32])>, new: Option<(&Learned, &[u32])>, number: usize, cells: &mut Set<Cell>) {
+    let parts = |script: Option<(&Learned, &[u32])>| {
+        script.map_or_else(Vec::new, |(script, marks)| parts(script, number, marks))
+    };
+    let (old, new) = (parts(old), parts(new));
+    let (mut old, mut new) = (&old[..], &new[..]);
+    while let Some(cell) = old.first().into_iter().chain(new.first()).map(|(cell, _)| *cell).min() {
+        let count = |parts: &[(Cell, u64)]| parts.iter().take_while(|(other, _)| *other == cell).count();
+        let (before, after) = (old.split_at(count(old)), new.split_at(count(new)));
+        if before.0 != after.0 {
+            cells.insert(cell);
+        }
+        (old, new) = (before.1, after.1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_step_reads_is_made_by_one_before_it() {
+        let mut made = 0;
+        for step in [&JOIN, &KNOWN, &PROTECT, &TIE, &CHECK] {
+            assert_eq!(step.reads & !made, 0, "{} reads something that isn't there yet", step.name);
+            assert_eq!(step.makes & made, 0, "{} makes something that is there already", step.name);
+            made |= step.makes;
+        }
+        assert_eq!(made.count_ones(), 30, "every kind of fact is made by a step");
+    }
+
+    #[test]
+    #[should_panic(expected = "the step \"known\" doesn't say that it reads")]
+    fn asking_for_a_fact_that_the_step_does_not_list_stops_the_program() {
+        let asker = Asker::new(&KNOWN);
+        Game::default().ask(&asker).is_mentioned("Remote");
+    }
+
+    #[test]
+    fn an_asker_remembers_also_what_was_not_there() {
+        let asker = Asker::noting(&CHECK);
+        let game = Game::default();
+        assert!(game.ask(&asker).named("sell").is_none());
+        assert!(!game.ask(&asker).is_mentioned("sell"));
+        assert_eq!(asker.asked().len(), 2);
+    }
+}

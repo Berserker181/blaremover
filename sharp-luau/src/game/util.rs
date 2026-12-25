@@ -57,6 +57,12 @@ impl<K, V> Default for Ordered<K, V> {
     }
 }
 
+impl<K: PartialEq, V: PartialEq> PartialEq for Ordered<K, V> {
+    fn eq(&self, other: &Self) -> bool {
+        self.items == other.items
+    }
+}
+
 impl<K: Hash + Eq + Clone, V> Ordered<K, V> {
     pub fn get<Q: Hash + Eq + ?Sized>(&self, key: &Q) -> Option<&V>
     where

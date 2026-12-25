@@ -14,6 +14,7 @@
 //! ```
 
 pub mod ast;
+pub mod budget;
 mod code;
 mod compile;
 pub mod diag;

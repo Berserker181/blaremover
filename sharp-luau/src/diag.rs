@@ -49,6 +49,14 @@ impl LineMap {
         self.starts.partition_point(|start| *start <= offset) as u32
     }
 
+    /// The text on a line, without the end of the line. Empty if there is no such line.
+    pub fn text<'s>(&self, source: &'s str, line: u32) -> &'s str {
+        let line = line.max(1) as usize;
+        let Some(start) = self.starts.get(line - 1) else { return "" };
+        let end = self.starts.get(line).map_or(source.len(), |next| *next as usize - 1);
+        &source[*start as usize..end]
+    }
+
     pub fn position(&self, offset: u32) -> (u32, u32) {
         let line = self.line(offset);
         (line, offset - self.starts[line as usize - 1] + 1)

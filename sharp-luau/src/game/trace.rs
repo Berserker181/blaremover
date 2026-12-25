@@ -7,13 +7,14 @@ use std::sync::Arc;
 
 use super::checks::{find_checks, Checked};
 use super::facts::{
-    self, At, Back, Bits, Call, Calls, Checks, Cleaned, Does, File, Game, How, Id, Key, Need, Reader, Step, Text,
-    HAS_LIMIT, HAS_OWNER, HAS_SIGN, IS_CLOSED, IS_LISTED, IS_OBJECT, OWN,
+    self, At, Back, Bits, Call, Calls, Checks, Cleaned, Does, File, How, Id, Key, Need, Reader, Step, Text, HAS_LIMIT,
+    HAS_OWNER, HAS_SIGN, IS_CLOSED, IS_LISTED, IS_OBJECT, OWN,
 };
 use super::follow::{shift_of, World};
 use super::parse::{is_connect, is_filter_name, not_operand, player_like, Func, Parsed, Range};
 use super::token::Kind;
 use super::util::{self, add, has, has_any, is_money, Map, Set};
+use super::whole::Ask;
 
 /// The parameters that a value came from, one bit for each.
 pub type Params = u64;
@@ -269,7 +270,7 @@ struct Around<'a> {
 pub struct Tracer<'t, 'a> {
     p: &'t Parsed<'a>,
     file: &'t mut File<'a>,
-    game: Option<&'t Game<'a>>,
+    game: Option<Ask<'t, 'a>>,
     func: &'t Func<'a>,
     number: usize,
     skip: At,
@@ -293,7 +294,7 @@ pub fn trace<'a>(
     file: &mut File<'a>,
     number: usize,
     skip: At,
-    game: Option<&Game<'a>>,
+    game: Option<Ask<'_, 'a>>,
     is_early: bool,
 ) -> Trace<'a> {
     let func = &p.functions[number];

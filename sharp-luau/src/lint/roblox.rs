@@ -159,6 +159,7 @@ pub fn closest<'a>(name: &str, candidates: impl IntoIterator<Item = &'a str>) ->
     candidates
         .into_iter()
         .filter_map(|candidate| {
+            crate::budget::tick();
             let distance = if candidate.eq_ignore_ascii_case(name) { 0 } else { distance(name, candidate) };
             (candidate != name && distance <= limit).then_some((distance, candidate))
         })

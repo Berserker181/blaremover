@@ -1,6 +1,6 @@
 //! The checks of one script, once every script in the game was learned.
 
-use super::facts::{self, At, Call, File, Game, Harm, Id, Key, Listener, Need, Step, Text, OWN};
+use super::facts::{self, At, Call, File, Harm, Id, Key, Listener, Need, Step, Text, OWN};
 use super::follow::{Seen, World};
 use super::learn::{kept, note_saves, record_flows, stored, Guards};
 use super::parse::{Func, Parsed};
@@ -9,6 +9,7 @@ use super::side::Side;
 use super::token::Kind;
 use super::trace::{own, trace, Harmed};
 use super::util::{self, add, has_any, is_player_name, Set};
+use super::whole::Ask;
 
 /// A change to the text of a script. `start` and `end` are bytes.
 #[derive(Clone, Debug)]
@@ -101,14 +102,14 @@ pub enum Handler {
 pub struct Checking<'t, 'a> {
     pub p: &'t Parsed<'a>,
     pub file: &'t mut File<'a>,
-    pub game: Option<&'t Game<'a>>,
+    pub game: Option<Ask<'t, 'a>>,
     seen: Set<(&'static str, u32)>,
     handled: Set<usize>,
     problems: Vec<Problem>,
 }
 
 /// Checks one script. `file` must be fresh: nothing may have been recorded in it yet.
-pub fn check<'a>(p: &Parsed<'a>, mut file: File<'a>, game: Option<&Game<'a>>) -> Vec<Problem> {
+pub fn check<'a>(p: &Parsed<'a>, mut file: File<'a>, game: Option<Ask<'_, 'a>>) -> Vec<Problem> {
     if p.too_deep {
         return vec![Problem::new("unread-script", 1)];
     }
@@ -122,6 +123,7 @@ pub fn check<'a>(p: &Parsed<'a>, mut file: File<'a>, game: Option<&Game<'a>>) ->
     checking.check_bugs(&guards);
     checking.check_links();
     checking.check_old();
+    checking.problems.iter().for_each(|problem| checking.notes(&problem.trail));
     let mut problems = checking.problems;
     problems.sort_by_key(|problem| (problem.line, problem.rule));
     problems
@@ -130,6 +132,13 @@ pub fn check<'a>(p: &Parsed<'a>, mut file: File<'a>, game: Option<&Game<'a>>) ->
 impl<'a> Checking<'_, 'a> {
     pub fn world(&self) -> World<'_, 'a> {
         World { own: self.file, game: self.game }
+    }
+
+    /// The lines of these steps are used, so this script has to be checked again when they move.
+    pub fn notes(&self, trail: &[Step]) {
+        if let Some(game) = self.game {
+            trail.iter().filter(|step| step.file != OWN).for_each(|step| game.shows(step.file));
+        }
     }
 
     /// Each rule is reported once for each line.
@@ -224,8 +233,7 @@ impl<'a> Checking<'_, 'a> {
     }
     /// The player can reach every function in this module.
     fn check_module(&mut self, index: At, module: &'a str, receiver: &'a str) {
-        let Some(names) = self.game.and_then(|game| game.by_module.get(module)) else { return };
-        for (name, _) in &names.items {
+        for (name, _) in self.game.map_or(&[][..], |game| game.functions(module)) {
             let call = Call { name, module: Some(module), receiver: Some(receiver), ..Call::default() };
             self.check_elsewhere(index, &call);
         }
@@ -524,7 +532,7 @@ impl<'a> Checking<'_, 'a> {
                 if p.is_name(index) && p.code(index + 1) == "(" && p.code(index - 1) != "function" {
                     let name = p.code(index);
                     let own = p.function_named(name).map(|own| &self.file.records[own]);
-                    if self.game.is_some_and(|game| game.registrars.contains(name))
+                    if self.game.is_some_and(|game| game.is_registrar(name))
                         || own.is_some_and(|own| !own.registers.is_empty())
                     {
                         self.check_registered(index);
@@ -544,13 +552,13 @@ impl<'a> Checking<'_, 'a> {
         let is_sure = found.exact || found.len() == 1 && !world.record(found[0]).registers.is_empty();
         let mut routes: Vec<(Vec<At>, Trust)> = Vec::new();
         for id in found.iter().filter(|_| is_sure) {
-            let (record, file) = (world.record(*id), world.file(id.file));
+            let (record, file) = (world.record(*id), world.head(id.file));
             let (mut limited, mut is_checked) = (file.limited, false);
-            let before = file.module.and_then(|module| self.game?.before.get(module));
-            for item in before.into_iter().flatten() {
+            let before = file.module.and_then(|module| Some(self.game?.before(module)));
+            for (from, item) in before.into_iter().flatten() {
                 let has = |fact| match &item.what {
-                    Listener::Here(index) => world.has(Id { file: item.file, index: *index }, fact),
-                    Listener::There(call) => world.call_has(call, fact, item.file),
+                    Listener::Here(index) => world.has(Id { file: *from, index: *index }, fact),
+                    Listener::There(call) => world.call_has(call, fact, *from),
                 };
                 limited = limited || has(facts::LIMITS);
                 is_checked = is_checked || has(facts::INSPECTS);
@@ -591,8 +599,8 @@ impl<'a> Checking<'_, 'a> {
     /// A script loaded by a loop such as "commands[module.Name] = require(module)", then run for players.
     fn check_loaded(&mut self) {
         let (p, Some(game), Some(module)) = (self.p, self.game, self.p.module) else { return };
-        let dispatch = &game.dispatch;
-        if dispatch.names.is_empty() && !dispatch.any || game.required.contains(module) {
+        let dispatch = game.dispatch();
+        if dispatch.names.is_empty() && !dispatch.any || game.is_required(module) {
             return;
         }
         let is_gated = dispatch.field.is_some_and(|field| p.mentions.contains(field));
