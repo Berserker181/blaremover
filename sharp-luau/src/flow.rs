@@ -65,8 +65,10 @@ fn join(one: &State, other: &State) -> State {
     if Rc::ptr_eq(one, other) || one == other {
         return one.clone();
     }
-    let both = one.iter().map(|(variable, kinds)| (*variable, kinds | known(other, *variable)));
-    Rc::new(both.filter(|(_, kinds)| *kinds != ANY).collect())
+    let mut both = Vec::with_capacity(one.len().min(other.len()));
+    let met = one.iter().map(|(variable, kinds)| (*variable, kinds | known(other, *variable)));
+    both.extend(met.filter(|(_, kinds)| *kinds != ANY));
+    Rc::new(both)
 }
 
 /// With more spots times variables than this, nothing is said either: every spot has a list of the variables.

@@ -31,7 +31,7 @@ struct Mark {
 }
 
 /// A check that is behind us, and what the answer was, if that decided where to go.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 struct Gone {
     mark: u32,
     answer: Option<bool>,
@@ -42,8 +42,9 @@ const EACH: u32 = u32::MAX;
 /// The script itself wrote the value down, so there is nothing to check.
 const FIXED: Gone = Gone { mark: EACH, answer: None, bits: Bits::MAX };
 
-/// For each variable the checks that it has gone through, in the order of the variables.
-type State = Rc<Vec<(u32, Rc<[Gone]>)>>;
+/// The checks that each variable has gone through, in the order of the variables, and then of the checks. One flat
+/// list, because a list for each variable needs so many small pieces of memory that the program for Windows is slow.
+type State = Rc<Vec<(u32, Gone)>>;
 
 /// Going around loops more often than this doesn't happen in code that people write.
 const ROUNDS: usize = 20;
@@ -176,38 +177,64 @@ enum Event<'p> {
     Function(u32),
 }
 
-fn get(state: &State, variable: u32) -> &[Gone] {
-    state.binary_search_by_key(&variable, |(id, _)| *id).map_or(&[], |at| &state[at].1)
+/// Where a variable is in the list.
+fn place(state: &State, variable: u32) -> std::ops::Range<usize> {
+    let first = state.partition_point(|(id, _)| *id < variable);
+    first..first + state[first..].iter().take_while(|(id, _)| *id == variable).count()
 }
 
-fn set(state: &mut State, variable: u32, gone: Vec<Gone>) {
-    match (state.binary_search_by_key(&variable, |(id, _)| *id), gone.is_empty()) {
-        (Ok(at), true) => _ = Rc::make_mut(state).remove(at),
-        (Ok(at), false) => Rc::make_mut(state)[at].1 = gone.into(),
-        (Err(_), true) => {}
-        (Err(at), false) => Rc::make_mut(state).insert(at, (variable, gone.into())),
+fn get(state: &State, variable: u32) -> &[(u32, Gone)] {
+    &state[place(state, variable)]
+}
+
+fn set(state: &mut State, variable: u32, gone: impl IntoIterator<Item = Gone>) {
+    let place = place(state, variable);
+    let mut gone = gone.into_iter().peekable();
+    if !place.is_empty() || gone.peek().is_some() {
+        Rc::make_mut(state).splice(place, gone.map(|one| (variable, one)));
     }
 }
 
-fn all_bits(gone: &[Gone]) -> Bits {
-    gone.iter().fold(0, |bits, one| bits | one.bits)
+/// One more check, or another answer to it.
+fn add(state: &mut State, variable: u32, one: Gone) {
+    let place = place(state, variable);
+    let known = &state[place.clone()];
+    // Around a loop it is there already.
+    if known.iter().filter(|(_, gone)| gone.mark == one.mark).eq([&(variable, one)]) {
+        return;
+    }
+    remove(state, variable, one.mark);
+    let at = state.partition_point(|other| *other < (variable, one));
+    Rc::make_mut(state).insert(at, (variable, one));
 }
 
-/// What holds on both of two paths.
-fn meet(one: &[Gone], other: &[Gone]) -> Vec<Gone> {
-    let mut both: Vec<Gone> = one.iter().filter(|gone| other.contains(gone)).copied().collect();
+fn remove(state: &mut State, variable: u32, mark: u32) {
+    let is_it = |(id, gone): &(u32, Gone)| *id == variable && gone.mark == mark;
+    if state.iter().any(is_it) {
+        Rc::make_mut(state).retain(|one| !is_it(one));
+    }
+}
+
+fn all_bits(gone: &[(u32, Gone)]) -> Bits {
+    gone.iter().fold(0, |bits, (_, one)| bits | one.bits)
+}
+
+/// What holds for a variable on both of two paths, added to `both`.
+fn meet(variable: u32, one: &[(u32, Gone)], other: &[(u32, Gone)], both: &mut Vec<(u32, Gone)>) {
+    let first = both.len();
+    both.extend(one.iter().filter(|gone| other.contains(gone)));
     // A check that went one way here and the other way there has decided nothing.
-    let alone = |gone: &[Gone], other: &[Gone]| {
-        let is_open = |gone: &&Gone| {
-            gone.mark == EACH || !other.iter().any(|other| other.mark == gone.mark && other.answer != gone.answer)
+    let alone = |gone: &[(u32, Gone)], other: &[(u32, Gone)]| {
+        let is_open = |(_, gone): &&(u32, Gone)| {
+            gone.mark == EACH || !other.iter().any(|(_, other)| other.mark == gone.mark && other.answer != gone.answer)
         };
-        gone.iter().filter(is_open).fold(0, |bits, gone| bits | gone.bits)
+        gone.iter().filter(is_open).fold(0, |bits, (_, gone)| bits | gone.bits)
     };
-    let bits = alone(one, other) & alone(other, one) & !all_bits(&both);
+    let bits = alone(one, other) & alone(other, one) & !all_bits(&both[first..]);
     if bits != 0 {
-        both.push(Gone { mark: EACH, answer: None, bits });
+        both.push((variable, Gone { mark: EACH, answer: None, bits }));
+        both[first..].sort_unstable();
     }
-    both
 }
 
 impl<'p> Walk<'p> {
@@ -260,20 +287,18 @@ impl<'p> Walk<'p> {
     }
 
     fn join(&self, one: &State, other: &State) -> State {
-        if Rc::ptr_eq(one, other) {
+        if Rc::ptr_eq(one, other) || one == other {
             return one.clone();
         }
-        let mut both = Vec::with_capacity(one.len().min(other.len()));
-        for (variable, gone) in one.iter() {
+        let mut both = Vec::with_capacity(one.len().min(other.len()) + 1);
+        for gone in one.chunk_by(|a, b| a.0 == b.0) {
             self.steps.tick();
-            let others = get(other, *variable);
-            if **gone == *others {
-                both.push((*variable, gone.clone()));
+            let variable = gone[0].0;
+            let others = get(other, variable);
+            if gone == others {
+                both.extend_from_slice(gone);
             } else {
-                let gone = meet(gone, others);
-                if !gone.is_empty() {
-                    both.push((*variable, gone.into()));
-                }
+                meet(variable, gone, others, &mut both);
             }
         }
         Rc::new(both)
@@ -299,13 +324,12 @@ impl<'p> Walk<'p> {
                 if self.paths.is_changed(mark.variable, said.end, asked) {
                     continue;
                 }
-                let mut gone = get(&state, mark.variable).to_vec();
-                gone.retain(|gone| gone.mark != number as u32);
+                let number = number as u32;
                 if mark.good != Some(!said.is) {
-                    gone.push(Gone { mark: number as u32, answer: Some(said.is), bits: mark.bits });
+                    add(&mut state, mark.variable, Gone { mark: number, answer: Some(said.is), bits: mark.bits });
+                } else {
+                    remove(&mut state, mark.variable, number);
                 }
-                gone.sort_unstable_by_key(|gone| (gone.mark, gone.answer, gone.bits));
-                set(&mut state, mark.variable, gone);
             }
         }
         state
@@ -382,23 +406,13 @@ impl<'p> Walk<'p> {
 
     fn pass(&self, state: &mut State, number: u32) {
         let mark = &self.marks[number as usize];
-        let one = Gone { mark: number, answer: None, bits: mark.bits };
-        let before = get(state, mark.variable);
-        // Around a loop it is there already.
-        if before.iter().filter(|gone| gone.mark == number).eq([&one]) {
-            return;
-        }
-        let mut gone = before.to_vec();
-        gone.retain(|gone| gone.mark != number);
-        gone.push(one);
-        gone.sort_unstable_by_key(|gone| (gone.mark, gone.answer, gone.bits));
-        set(state, mark.variable, gone);
+        add(state, mark.variable, Gone { mark: number, answer: None, bits: mark.bits });
     }
 
     /// The new value has gone through what the values that it is made of went through.
     fn change(&self, state: &mut State, change: &Change) {
         if change.is_fixed {
-            return set(state, change.variable, vec![FIXED]);
+            return set(state, change.variable, [FIXED]);
         }
         let sources = self.paths.sources_of(change);
         let mut gone: Vec<Gone> = Vec::new();
@@ -407,7 +421,7 @@ impl<'p> Walk<'p> {
                 gone.push(one);
             }
         };
-        sources.iter().flat_map(|source| get(state, *source)).for_each(|one| add(*one));
+        sources.iter().flat_map(|source| get(state, *source)).for_each(|(_, one)| add(*one));
         // "count = count > 10 and 10 or count" and "local plot = plots:find(x)" have their check in the statement itself.
         for number in self.marks_in(change.start, change.end) {
             let mark = &self.marks[number];
@@ -415,7 +429,7 @@ impl<'p> Walk<'p> {
                 add(Gone { mark: number as u32, answer: None, bits: mark.bits });
             }
         }
-        gone.sort_unstable_by_key(|gone| (gone.mark, gone.answer, gone.bits));
+        gone.sort_unstable();
         set(state, change.variable, gone);
     }
 
@@ -425,8 +439,11 @@ impl<'p> Walk<'p> {
         if route.in_place {
             return state.clone();
         }
-        let stays = |(variable, _): &&(u32, Rc<[Gone]>)| self.paths.lasts[*variable as usize] < route.start;
-        Rc::new(state.iter().filter(stays).cloned().collect())
+        let stays = |(variable, _): &&(u32, Gone)| self.paths.lasts[*variable as usize] < route.start;
+        if state.iter().all(|one| stays(&one)) {
+            return state.clone();
+        }
+        Rc::new(state.iter().filter(stays).copied().collect())
     }
 
     fn bits(&self, states: &[Option<State>], name: Name, at: u32) -> Bits {
