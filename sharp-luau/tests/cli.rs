@@ -124,3 +124,22 @@ fn wrong_use_has_its_own_status() {
     assert_eq!(folder.run(&["--help"]).0, 0);
     assert!(folder.run(&["rules"]).1.contains("UnknownGlobal"));
 }
+
+#[test]
+fn serve_takes_a_port_and_refuses_nonsense() {
+    let folder = Folder::new("serve", &[("a.luau", "")]);
+    for args in [&["serve", "--port"][..], &["serve", "--port", "0"], &["serve", "--port", "70000"], &["serve", "now"]] {
+        let (status, _, err) = folder.run(args);
+        assert_eq!(status, 2, "{args:?}: {err}");
+    }
+    let free = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port").local_addr().expect("its number").port();
+    let mut program = Command::new(env!("CARGO_BIN_EXE_sharp-luau"));
+    let mut program = program.args(["serve", "--port", &free.to_string()]).stdout(Stdio::null()).spawn().expect("it starts");
+    let answers = (0..100).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::net::TcpStream::connect(("127.0.0.1", free)).is_ok()
+    });
+    program.kill().expect("it still runs");
+    let _ = program.wait();
+    assert!(answers);
+}

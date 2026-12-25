@@ -1,7 +1,8 @@
 // Makes a test game and a self-testing copy of the plugin, to try it in the real Roblox Studio.
 // Usage: node build.mjs && node tests/studio-test.mjs <output folder> [scripts.json]
-// Then start the program, copy SelfTest.rbxmx into Studio's Plugins folder, open TestGame.rbxlx, and read the lines
-// starting with "CRC" in Studio's Output window. Remove SelfTest.rbxmx when you're done.
+// Then copy SelfTest.rbxmx into Studio's Plugins folder, run tests/studio-run.mjs, and open TestGame.rbxlx.
+// Remove SelfTest.rbxmx when you're done. The self-test uses its own port and its own settings, so an installed
+// plugin and its program can stay as they are.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -25,13 +26,16 @@ const sample = {
 	Reward: "local Signs = require(script.Parent.Signs)\ngame.ReplicatedStorage.Reward.OnServerEvent:Connect(function(player, amount)\n\tplayer.leaderstats.Coins.Value += amount\n\tSigns.wriet(workspace.Sign, 'Reward!')\nend)",
 	Spinner: "while true do\n\tscript.Parent.CFrame *= CFrame.Angles(0, 1, 0)\nend",
 	HalfWritten: "local door = script.Parent\nif door.Locked.Value then\n\tprint('locked')",
+	NewSyntax: "if local door = workspace:FindFirstChild('Door') then\n\tdoor:Destroy()\nend",
 	OldBytes: "-- caf\u00e9\nworkspce.Door:Destroy()",
 };
 const scripts = process.argv[3] ? JSON.parse(readFileSync(process.argv[3], "utf8")) : sample;
 const items = Object.entries(scripts).map(([name, source]) => item(/^return [\w{]|\nreturn [\w{]/.test(source) ? "ModuleScript" : /LocalPlayer|:FireServer\(/.test(source) ? "LocalScript" : "Script", name, source));
-writeFileSync(join(out, "TestGame.rbxlx"), file([item("ServerScriptService", "ServerScriptService", "", items.join("\n")), item("ServerStorage", "ServerStorage", "", item("Folder", "ChatRuleCheckerSelfTest"))]));
+writeFileSync(join(out, "TestGame.rbxlx"), file([item("ServerScriptService", "ServerScriptService", "", items.join("\n")), item("ServerStorage", "ServerStorage", "", item("Folder", "ChatRuleCheckerTestPlace"))]));
 
-const plugin = readFileSync(join(root, "dist/ChatRuleChecker.luau"), "utf8");
-const check = readFileSync(join(root, "tests/studio-check.luau"), "utf8");
-writeFileSync(join(out, "SelfTest.rbxmx"), file([item("Script", "ChatRuleCheckerSelfTest", `${plugin}\n${check}`)]));
+const read = (name) => readFileSync(join(root, name), "utf8").replaceAll("\r\n", "\n");
+const plugin = read("dist/ChatRuleChecker.luau").replace("localhost:34910", "localhost:34911").replaceAll('"ChatRuleChecker_', '"ChatRuleCheckerSelfTest_');
+const modules = [...plugin.matchAll(/^local (\w+)Module = /gm)].map(([, name]) => `${name} = ${name}Module`);
+const parts = [plugin, read("tests/runner.luau"), `local P = { ${modules.join(", ")}, session = session }`, read("tests/shared-tests.luau"), read("tests/studio-check.luau")];
+writeFileSync(join(out, "SelfTest.rbxmx"), file([item("Script", "ChatRuleCheckerSelfTest", parts.join("\n"))]));
 console.log(`Wrote TestGame.rbxlx (${Object.keys(scripts).length} scripts) and SelfTest.rbxmx to ${out}`);

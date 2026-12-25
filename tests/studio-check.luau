@@ -1,7 +1,7 @@
 -- Added after the plugin and the shared tests by tests/studio-test.mjs. Runs in the real Studio, only in the test
 -- place, and prints what it finds, because a script can't press a plugin's buttons for us.
 -- "CRC WANT off" and "CRC WANT on" ask tests/studio-run.mjs to stop and start the checker program.
-local marker = game:GetService("ServerStorage"):FindFirstChild("ChatRuleCheckerSelfTest")
+local marker = game:GetService("ServerStorage"):FindFirstChild("ChatRuleCheckerTestPlace")
 local StudioTestService: any = game:GetService("StudioTestService" :: any)
 if marker and RunService:IsRunning() then
 	-- This copy of the plugin is inside the playtest that the one below starts.

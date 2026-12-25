@@ -21,12 +21,13 @@ Usage:
   sharp-luau check [--json] [--strict] [--errors] PATH...
   sharp-luau run [--steps N] [--memory MEGABYTES] FILE [ARGUMENT...]
   sharp-luau rules
-  sharp-luau serve
+  sharp-luau serve [--port N]
   sharp-luau
 
 serve   Checks games for the Studio plugin, until it is closed.
         Without a command it does the same, but first puts the plugin into Roblox
         Studio. So a double click is all it takes.
+          --port     another port, for tests. The plugin uses 34910
 check   Looks for mistakes without running anything. PATH is a script, a folder
         (searched for .luau and .lua files), or - for standard input.
           --json     print one JSON object per problem and line
@@ -51,14 +52,21 @@ fn main() -> ExitCode {
                 "check" => check(rest),
                 "run" => run(rest),
                 "rules" => rules(),
-                "serve" => serve(),
+                "serve" => match rest {
+                    [] => serve(server::PORT),
+                    [option, port] if option == "--port" => match port.parse() {
+                        Ok(port) if port > 0 => serve(port),
+                        _ => Err("--port needs a number from 1 to 65535".into()),
+                    },
+                    _ => Err("serve takes nothing but --port and a number".into()),
+                },
                 "help" | "-h" | "--help" => print(USAGE),
                 "-V" | "--version" => print(concat!("sharp-luau ", env!("CARGO_PKG_VERSION"), "\n")),
                 _ => Err(format!("unknown command '{command}'\n\n{USAGE}")),
             },
             None => {
                 print(&format!("{}\n\n", studio::install_and_tell()))?;
-                serve()
+                serve(server::PORT)
             }
         }
     });
@@ -94,8 +102,8 @@ fn rules() -> Outcome {
 
 // ------------------------------------------------------------------ serving
 
-fn serve() -> Outcome {
-    let listeners = match server::listen(server::PORT) {
+fn serve(port: u16) -> Outcome {
+    let listeners = match server::listen(port) {
         Ok(listeners) => listeners,
         Err(error) => {
             let reason = if error.kind() == std::io::ErrorKind::AddrInUse {
