@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/checks-37-e2441b?style=for-the-badge" alt="37 checks">
+  <img src="https://img.shields.io/badge/checks-47-e2441b?style=for-the-badge" alt="47 checks">
   <img src="https://img.shields.io/badge/made%20with-Rust-b7410e?style=for-the-badge&amp;logo=rust" alt="Made with Rust">
   <img src="https://img.shields.io/badge/plugin-Luau-2563eb?style=for-the-badge&amp;logo=lua" alt="Plugin in Luau">
   <img src="https://img.shields.io/badge/license-MIT%20or%20Apache%202.0-16a34a?style=for-the-badge" alt="License: MIT or Apache 2.0">
@@ -31,6 +31,7 @@
 - **Safe for your game.** It never changes anything without asking. It shows you each fix first, and you can undo it.
 - **Private.** Your code stays on your computer. The checker doesn't use AI.
 - **It looks at your whole game.** It follows a value from script to script, and shows you the route.
+- **It keeps watching.** After the first check, the list updates by itself while you work, and it warns you when a model you add has hidden code.
 
 <p align="center"><img src="docs/checker-trace.svg" alt="A hacker sends a made-up price through three scripts. Chat Rule Checker finds the whole route and says what to do"></p>
 
@@ -40,12 +41,13 @@
 2. [See a report](#see-a-report)
 3. [Download](#download)
 4. [Tutorial: check your first game](#tutorial-check-your-first-game)
-5. [Examples](#examples)
-6. [How it follows a whole game](#how-it-follows-a-whole-game)
-7. [What it can't do](#what-it-cant-do)
-8. [Help](#help)
-9. [For developers](#for-developers)
-10. [License](#license)
+5. [Work faster in a big game](#work-faster-in-a-big-game)
+6. [Examples](#examples)
+7. [How it follows a whole game](#how-it-follows-a-whole-game)
+8. [What it can't do](#what-it-cant-do)
+9. [Help](#help)
+10. [For developers](#for-developers)
+11. [License](#license)
 
 ## What it can do
 
@@ -59,6 +61,8 @@
 | **Broken scripts** | code that Roblox can't read, so nothing in it runs, and lines that always stop with an error, such as a misspelled name |
 | **Bugs** | progress lost when saving or loading fails or a server closes, loops that freeze the game or pile up, stats changed on the wrong side, and an old text filter that now returns nothing |
 | **Broken connections** | functions that don't exist in the module they're called from, `.` and `:` mixed up, modules that wait for each other forever, remotes that nobody listens to, and the player sent twice |
+| **Spawns and tools** | spawns that are blocked, loose, outside the world or that nobody can use, tools that can't be held, and scripts in a place where they never run |
+| **Playtests** | errors that stop a script while you test, and players who appear in the wrong place, fall or die right away |
 | **2027 changes** | chat code and avatar code that Roblox says will stop working |
 
 Every problem gets one of these labels:
@@ -152,7 +156,23 @@ Windows may warn that it doesn't know who made the program, because it isn't sig
 - **Ask your AI:** writes a message about the problem that you can paste into any AI. It includes about 30 lines of your code.
 - **Ignore:** hides something you've looked at and know is fine. You can show ignored items again at any time.
 
-**6. Playtest, then check again.** Do this after every fix. After you restart your computer, open `ChatRuleChecker.exe` again first.
+**6. Playtest.** Do this after every fix. When you stop the playtest, errors and wrong spawns from it are added to the list. After you restart your computer, open `ChatRuleChecker.exe` again first.
+
+## Work faster in a big game
+
+| You want to | Do this |
+|---|---|
+| See only some problems | Click **Security**, **Roblox rules** or **Broken things**, a label, **New**, **Can be fixed** or **Open script** |
+| Search | Type words from a problem, a script's name or code. `-shop` leaves out everything with "shop", and `"wait for"` keeps words together |
+| Keep a search | Click **Save this search** |
+| Check a part of the game | Select it in the Explorer, then tick **Only what is selected in the Explorer** |
+| Fix many problems at once | Click **Fix all**. You can stop halfway, and undo everything in one step |
+| Take a fix back | Click **Undo last fix**, or press Ctrl+Z in Studio |
+| Stop seeing a kind of problem | Click **Turn this check off** under it. **Settings** has a link to turn it on again |
+| Work with keys | Choose your own in **File > Customize Shortcuts**: check, search, next and previous problem, undo and redo |
+| Use the same settings on another computer | **Settings > Copy my settings**, then paste them there |
+
+If the checker program stops, nothing in your game is lost: undo still works, and the list catches up when the program is back.
 
 ## Examples
 
@@ -251,6 +271,8 @@ This is how the parts work together:
 - It isn't a virus scanner. A well-hidden back door can get past it.
 - It can't see code that loads while the game is running, or other places in the same game.
 - It can be wrong. Read the code before you change it.
+- It only changes the text of scripts. It doesn't move, rename or build things in your game.
+- After you close Studio, it can't undo older fixes any more.
 
 Based on Roblox's own docs: [Chat system guidelines](https://create.roblox.com/docs/chat/guidelines), [Text filtering](https://create.roblox.com/docs/ui/text-filtering), [Security](https://create.roblox.com/docs/scripting/security/security-tactics) and the [May 2027 change](https://devforum.roblox.com/t/4948433).
 
@@ -267,7 +289,11 @@ This is a community project. It isn't made or approved by Roblox.
 
 ### If it says that the checker program isn't running
 
-Open `ChatRuleChecker.exe` again. If it can't start, an old `sharp-luau` window may still be open. Close that first.
+Open `ChatRuleChecker.exe` again. The list then updates by itself. If it can't start, an old `sharp-luau` window may still be open. Close that first.
+
+### If something else goes wrong
+
+Open **Settings** in the panel, click **Copy details for help**, and paste the text in [a new issue](https://github.com/Berserker181/chat-rule-checker/issues). It has no code and no names from your game.
 
 ### Update, stop or remove it
 
@@ -298,7 +324,8 @@ The checks are in `sharp-luau/src/game`, and their wording is in `rules.rs` ther
 | [`src`](src) | The Studio plugin, in Luau |
 | [`sharp-luau`](sharp-luau) | The checker, in Rust |
 | [`tests`](tests) | Tests of the plugin, also in the real Studio |
-| [`docs/design.md`](docs/design.md) | How it works, and why |
+| [`docs/design.md`](docs/design.md) | How it works, why, and how to add to it |
+| [`docs/testing.md`](docs/testing.md) | The kinds of tests, and how to run them, also in the real Studio |
 
 ## License
 

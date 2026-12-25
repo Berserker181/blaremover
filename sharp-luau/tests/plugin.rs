@@ -4,7 +4,8 @@
 
 mod support;
 
-const MODULES: &str = "local P = { Cleaner = CleanerModule, Paths = PathsModule, Fixes = FixesModule, Program = ProgramModule, \
+const MODULES: &str =
+    "local P = { Cleaner = CleanerModule, Paths = PathsModule, Fixes = FixesModule, Program = ProgramModule, \
     Settings = SettingsModule, Report = ReportModule, Objects = ObjectsModule, Scanner = ScannerModule, \
     Playtest = PlaytestModule, session = session }";
 
@@ -46,7 +47,7 @@ fn the_plugin_passes_its_tests() {
     support::run("plugin", &source);
 }
 
-/// Measures how long the plugin takes. Run it with `node tests/benchmark.mjs`.
+/// Measures how long the plugin takes. See docs/testing.md.
 #[test]
 #[ignore = "this measures, and proves nothing"]
 fn benchmark() {

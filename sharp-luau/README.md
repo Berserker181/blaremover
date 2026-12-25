@@ -21,7 +21,7 @@ is what Windows users download: only the part for the Studio plugin, without a w
     sharp-luau rules                # what `check` looks for
 
 Without a command it puts the plugin into Roblox Studio and then waits for it, on `localhost:34910`. Only programs on
-the same computer can reach it, and it refuses requests from web pages.
+the same computer can reach it, and it refuses requests from web pages. `sharp-luau serve --port 34911` uses another port, for tests.
 `src/server.rs` describes the requests.
 
 `check` only reads scripts, it never runs them:
@@ -65,7 +65,7 @@ Scripts run this way cannot reach files, the network or other programs.
 - Local time is UTC in `os.date`.
 - Callbacks of `coroutine.finally` cannot yield.
 - `utf8.graphemes` and the `nfc`/`nfd` functions are missing.
-- Syntax that Luau only has as an experiment (`class`, `if local`) is refused.
+- Syntax that Luau only has as an experiment, such as `class`, is refused.
 - It interprets code and has no machine code generation, so it is slower.
 
 `check` knows Roblox's classes, services, enums and data types from

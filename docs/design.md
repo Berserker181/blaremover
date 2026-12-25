@@ -111,11 +111,43 @@ These replace anything above that says otherwise.
 - **The logo is our own.** A checked box in red and orange, made for this plugin (`docs/logo.svg`). The first idea was Roblox Studio's logo in other colours, but Roblox keeps its logos for itself and chosen partners. The toolbar button shows a picture that comes with Studio until the logo is uploaded to Roblox.
 - **The goal is wider than chat.** The owner wants a tool that points out anything wrong with a game while it's being made. Next: free models as they are added, players spawning in the wrong place during a playtest, and watching all the time instead of after a button.
 
+## Version 5 changes (2026-12-25)
+
+- **The list follows the game.** After the first check, edits, new things, new names and moved spawns update it. Studio has no event for some of these, so the plugin also looks every three seconds while its window is open, for a tenth of the time at most and in pieces of 5 ms.
+- **The plugin writes exactly what it showed.** The program sends small text edits with a finding (`edits`, protocol 3). The plugin shows them, and applies those same edits. Before that it asks `/fix`, which refuses a fix that leaves the problem, causes another one or breaks the script.
+- **The plugin owns undo.** It keeps the text before and after each fix, so undo works without the program. A script that the person edited afterwards is never overwritten. Every fix, also one of many scripts, is one step in Studio's own history (`ChangeHistoryService`).
+- **Interruptions are normal.** The program can stop at any moment. The session keeps what it couldn't send, notices a restarted program (answer 410) and sends everything again.
+- **What the person clicks comes first.** Clicks wait for quiet work instead of being ignored, and an update doesn't close an open preview or wipe an answer.
+- **A model is checked when it's added,** apart from the rest of the game. Only hidden and hackable code gives a warning.
+- **A playtest is another copy of the game,** with its own copy of the plugin. That copy leaves errors and wrong spawns with the program (`/report`), and the copy in the editor picks them up (`/reports`).
+- **Presets are saved searches that come with the plugin.** Both are the same kind of table, so a preset is a few words in `Report.PRESETS`.
+- **`if local` and `while local`** are read like any other code.
+- **Left out on purpose:** templates for building things. The plugin reads a game and changes script text, nothing else. Undo steps aren't kept after Studio closes, because the scripts may have changed in the meantime.
+
+## How to add something
+
+| What | Where |
+|---|---|
+| A check on scripts | A failing test in `sharp-luau/tests/game/single.luau`, the words in `game/rules.rs`, and the check in the file of its kind (see below). The plugin shows it without a change |
+| A check on things that aren't scripts | `src/Objects.luau` or `Scanner.check` notes the rule's name and the object. The words are in `rules.rs` too |
+| A fix | Give the `Problem` its `edits`. Preview, applying, "Fix all" and undo then work |
+| A preset | `Report.PRESETS` |
+| A setting | Its name and first value in `src/Settings.luau`, and its text in `src/Window.luau`. Saving and copying to another computer then work |
+| A shortcut | The table of actions in `src/Plugin.luau` |
+
 ## Files
 
-- `src/Plugin.luau`: the Studio window, and what reads and changes the game
+- `src/Plugin.luau`: starts everything and connects the parts
+- `src/Session.luau`: the checked game: what the program knows, the findings, fixes, undo and redo
+- `src/Scanner.luau`, `src/Objects.luau`: read the game: scripts, text boxes, spawns and tools
+- `src/Watcher.luau`: notices changes while the person works
+- `src/Playtest.luau`: the part that runs inside a playtest
 - `src/Program.luau`: talks to the checker program
-- `src/Report.luau`: grouping, summary, the copied report and the question for an AI
+- `src/Fixes.luau`: shows and applies text edits
+- `src/Report.luau`: grouping, search, presets, summary, the copied report and the question for an AI
+- `src/Settings.luau`: what is remembered
+- `src/Window.luau`: everything on screen, and nothing else
+- `src/Paths.luau`, `src/Cleaner.luau`: names of places in the game, and cleaning up
 - `sharp-luau/src/server.rs`: answers the plugin
 - `sharp-luau/src/studio.rs`: puts the plugin into Studio
 - `sharp-luau/src/bin/ChatRuleChecker.rs`: the download for Windows
@@ -132,7 +164,5 @@ These replace anything above that says otherwise.
 - `sharp-luau/tests/game/complex.luau`: small games of several connected scripts, each with a clean twin where possible, then the same scripts damaged at random to make sure nothing stops the checker
 - `sharp-luau/tests/big_game.rs`: speed, and problems buried in 2,000 scripts
 - `sharp-luau/tests/server.rs`: the connection, and who may use it
-- `tests/fake-studio.luau` and `tests/plugin-check.luau`: run the finished plugin in a stand-in for Studio, with the real checker (`sharp-luau/tests/plugin.rs`)
-- `tests/studio-check.luau` and `tests/studio-test.mjs`: build a test place and a small helper plugin, to try the finished plugin in the real Studio
-
-This version passed the test in the real Studio on Windows on 2026-12-25.
+- [testing.md](testing.md): the tests of the plugin, in the stand-in for Studio and in the real one
+@@STUDIO@@
