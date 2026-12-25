@@ -432,6 +432,7 @@ impl<'a> Linter<'a> {
     }
 
     fn stat(&mut self, stat: &Stat) {
+        crate::budget::tick();
         match &stat.kind {
             StatKind::Local { vars, values } => {
                 values.iter().for_each(|value| self.expr(value));

@@ -41,9 +41,7 @@ impl<'a> Checking<'_, 'a> {
     fn is_guarded(&self, guards: &Guards, index: At) -> bool {
         let (p, world) = (self.p, self.world());
         p.real_functions().iter().enumerate().any(|(number, func)| {
-            func.holds(index)
-                && (guards.functions.contains(&number)
-                    || world.is_protected(&self.file.records[number], self.file.module))
+            func.holds(index) && (guards.functions.contains(&number) || world.is_protected(own(number)))
         })
     }
 
@@ -128,7 +126,7 @@ impl<'a> Checking<'_, 'a> {
     /// Progress is saved when a player leaves, but nothing saves it when the whole server stops.
     fn check_closing(&mut self) {
         let p = self.p;
-        if self.game.map_or_else(|| p.mentions.contains("BindToClose"), |game| game.closes) {
+        if self.game.map_or_else(|| p.mentions.contains("BindToClose"), |game| game.closes()) {
             return;
         }
         for handler in self.handlers_of("PlayerRemoving") {
@@ -189,10 +187,8 @@ impl<'a> Checking<'_, 'a> {
             let world = self.world();
             let found = world.candidates(&p.call_at(index), OWN);
             let Some(id) = found.first().filter(|_| found.exact && found.len() == 1) else { continue };
-            let record = world.record(*id);
-            let Some(raw_line) = record.raw_line else { continue };
-            let module = world.file(id.file).module;
-            if world.is_protected(record, module) && !self.is_guarded(guards, index) {
+            let Some(raw_line) = world.record(*id).raw_line else { continue };
+            if world.is_protected(*id) && !self.is_guarded(guards, index) {
                 let line = p.line(index);
                 let trail = vec![Step { file: OWN, line }, Step { file: id.file, line: raw_line }];
                 self.report(Problem { trail, ..Problem::new("unprotected-save", line) });
@@ -225,7 +221,7 @@ impl<'a> Checking<'_, 'a> {
                     }
                     // We can't see inside a required module that wasn't read, so don't guess.
                     let receiver = if p.is_part(index) { p.code(index - 2) } else { value };
-                    let is_known = self.game.is_some_and(|game| game.by_name.contains_key(value));
+                    let is_known = self.game.is_some_and(|game| game.named(value).is_some());
                     if p.aliases.contains_key(receiver) && !is_known {
                         return false;
                     }
@@ -332,7 +328,8 @@ impl<'a> Checking<'_, 'a> {
             }
             let way = world.way_to(found[0], |record| record.stack_line, false, &mut Set::default());
             let Some(mut way) = way else { continue };
-            let is_elsewhere = way[0].file != OWN && world.file(way[0].file).module != self.file.module;
+            let is_elsewhere = way[0].file != OWN && world.head(way[0].file).module != self.file.module;
+            self.notes(&way);
             if way.len() > 1 || is_elsewhere {
                 way.insert(0, Step { file: OWN, line: call.line });
                 self.report(Problem { trail: way, ..Problem::new("stacking-loop", call.line) });

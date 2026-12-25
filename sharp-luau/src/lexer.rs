@@ -60,6 +60,7 @@ pub fn lex(source: &[u8]) -> Lexed {
     }
     let mut tokens = Vec::new();
     loop {
+        crate::budget::tick();
         lexer.skip_trivia();
         let start = lexer.pos;
         let tok = lexer.next();

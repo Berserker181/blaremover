@@ -39,6 +39,7 @@ pub fn tokenize(source: &str) -> Vec<Token<'_>> {
     let mut reader =
         Reader { source, bytes: source.as_bytes(), at: 0, line: 1, tokens: Vec::new(), braces: Vec::new() };
     while reader.at < source.len() {
+        crate::budget::tick();
         reader.next();
     }
     reader.tokens

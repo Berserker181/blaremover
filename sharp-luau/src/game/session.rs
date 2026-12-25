@@ -1,0 +1,579 @@
+//! Checks one game again and again while it changes, and does only what each change needs.
+//!
+//! For every script the session keeps what was learned about it, its findings, and which facts about the rest of the
+//! game they came from. When something changes:
+//!
+//! 1. Only scripts with another text, name or place to run are read and learned again.
+//! 2. What they told before is compared with what they tell now ([`whole::changed`]). Lines don't count.
+//! 3. If nothing is different, the game as a whole stays what it was. Otherwise it is put together again.
+//! 4. A script is checked again if it changed itself, or asked for a fact that is different now.
+//!
+//! If more than half of the scripts changed, everything is checked, because comparing would cost more than it saves.
+//!
+//! What is kept points into the texts, so these have to stay for as long as it does. They are in [`Texts`], on the stack
+//! of a thread that belongs to the session: Rust then makes sure that nothing points to a text that is gone. Old texts
+//! can't leave one by one, so when there are too many of them, everything is thrown away and made again.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+use super::facts::{Call, End, Pass, Record, Store};
+use super::learn::{learn, Learned};
+use super::side::Runs;
+use super::util::Set;
+use super::whole::{changed, number_cell, text_cell, Asker, Cell, Game, CHECK};
+use super::{check_fix, check_one, mistakes, on_all_cores, parse, read, Finding, Mistake, Read, Script, STACK};
+use crate::budget::{within, Budget, Over};
+
+/// A script of the game, as it is now.
+#[derive(Clone, Debug)]
+pub struct Item {
+    /// Stays the same for as long as the script exists. The scripts are in the order of their numbers.
+    pub number: usize,
+    pub name: Arc<str>,
+    pub path: Arc<str>,
+    pub source: Arc<str>,
+    pub runs: Runs,
+}
+
+/// What a check did, and what it could leave alone.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Counts {
+    pub scripts: usize,
+    /// Scripts that are new, gone, or have another text, name or setting.
+    pub changed: usize,
+    /// How often a script was read.
+    pub parsed: usize,
+    pub checked: usize,
+    /// Scripts that didn't change, but were checked again because of others.
+    pub invalidated: usize,
+    /// Scripts for which nothing was done.
+    pub reused: usize,
+    /// The findings of these.
+    pub kept_findings: usize,
+    /// Everything was checked, because it was the first time, too much changed, or old texts had to go.
+    pub is_complete: bool,
+    /// How many bytes are kept for the next time, roughly.
+    pub memory: usize,
+    pub took: Duration,
+}
+
+pub struct Answer {
+    /// In the order of the scripts. Each `script` in them is the number of an [`Item`].
+    pub findings: Vec<Finding>,
+    /// The scripts that took more than the budget allowed. Nothing is known about their problems.
+    pub unfinished: Vec<usize>,
+    pub counts: Counts,
+}
+
+/// Why there is no answer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stopped {
+    Cancelled,
+    /// A mistake in this program. The session starts from the beginning the next time.
+    Broken,
+}
+
+enum Job {
+    Check { items: Vec<Item>, numbers: Vec<String>, budget: Arc<Budget>, reply: Sender<Result<Answer, Stopped>> },
+    Fix { findings: Vec<Finding>, budget: Arc<Budget>, reply: Sender<Result<Vec<bool>, Stopped>> },
+}
+
+/// One game that is checked again and again.
+#[derive(Default)]
+pub struct Session {
+    /// To its thread, which ends when nobody can ask any more.
+    jobs: Option<Sender<Job>>,
+}
+
+impl Session {
+    /// Checks the game as it is now. `numbers` are the names of value objects that hold an asset number.
+    pub fn check(&mut self, items: Vec<Item>, numbers: Vec<String>, budget: Arc<Budget>) -> Result<Answer, Stopped> {
+        self.ask(|reply| Job::Check { items, numbers, budget, reply })
+    }
+
+    /// The same as [`check_fixes`](super::check_fixes), for findings of the last check.
+    pub fn check_fixes(&mut self, findings: Vec<Finding>, budget: Arc<Budget>) -> Result<Vec<bool>, Stopped> {
+        self.ask(|reply| Job::Fix { findings, budget, reply })
+    }
+
+    fn ask<T>(&mut self, job: impl FnOnce(Sender<Result<T, Stopped>>) -> Job) -> Result<T, Stopped> {
+        if self.jobs.is_none() {
+            let (jobs, received) = channel();
+            let thread = std::thread::Builder::new().name("session".into()).stack_size(STACK);
+            thread.spawn(move || serve(&received)).map_err(|_| Stopped::Broken)?;
+            self.jobs = Some(jobs);
+        }
+        let (reply, answer) = channel();
+        let sent = self.jobs.as_ref().and_then(|jobs| jobs.send(job(reply)).ok());
+        sent.and_then(|()| answer.recv().ok()).unwrap_or_else(|| {
+            self.jobs = None;
+            Err(Stopped::Broken)
+        })
+    }
+}
+
+fn serve(jobs: &Receiver<Job>) {
+    let mut next = jobs.recv().ok();
+    while let Some(job) = next {
+        let scripts = if let Job::Check { items, .. } = &job { items.len() } else { 0 };
+        let texts = Texts::new(4 * scripts + 4096);
+        next = Index::new(&texts).work(job, jobs);
+    }
+}
+
+/// The texts that everything else points into.
+struct Texts {
+    slots: Box<[OnceLock<Arc<str>>]>,
+    used: AtomicUsize,
+    bytes: AtomicUsize,
+}
+
+impl Texts {
+    fn new(room: usize) -> Self {
+        let slots = (0..room).map(|_| OnceLock::new()).collect();
+        Self { slots, used: AtomicUsize::new(0), bytes: AtomicUsize::new(0) }
+    }
+    fn keep(&self, text: &Arc<str>) -> &str {
+        self.bytes.fetch_add(text.len(), Ordering::Relaxed);
+        let slot = &self.slots[self.used.fetch_add(1, Ordering::Relaxed)];
+        slot.get_or_init(|| text.clone())
+    }
+    fn used(&self) -> usize {
+        self.used.load(Ordering::Relaxed)
+    }
+    fn bytes(&self) -> usize {
+        self.bytes.load(Ordering::Relaxed)
+    }
+}
+
+/// So many bytes of old texts can always stay.
+const FEW_OLD_BYTES: usize = 16 << 20;
+
+/// What is kept about one script.
+struct Entry<'a> {
+    item: Item,
+    name: &'a str,
+    source: &'a str,
+    learned: Arc<Learned<'a>>,
+    /// It took too long to learn, so `learned` is empty.
+    is_unread: bool,
+    mistakes: Option<Vec<Mistake>>,
+    findings: Vec<Finding>,
+    /// The facts about the game that the findings came from, also those that weren't there.
+    asked: Box<[Cell]>,
+    /// The findings aren't true any more, or were never made.
+    is_due: bool,
+    bytes: usize,
+}
+
+impl<'a> Entry<'a> {
+    fn script(&self) -> Script<'_> {
+        Script { path: Some(&self.item.path), ..self.text() }
+    }
+    fn text(&self) -> Script<'a> {
+        Script { name: Some(self.name), path: None, source: self.source, runs: self.item.runs }
+    }
+    /// Does it still say the same about itself?
+    fn is_same(&self, item: &Item) -> bool {
+        let is_same = |old: &Arc<str>, new: &Arc<str>| Arc::ptr_eq(old, new) || old == new;
+        !self.is_unread
+            && self.item.runs.side == item.runs.side
+            && is_same(&self.item.name, &item.name)
+            && is_same(&self.item.source, &item.source)
+    }
+}
+
+struct Index<'a> {
+    texts: &'a Texts,
+    entries: Vec<Entry<'a>>,
+    game: Option<Game<'a>>,
+    asset_numbers: Arc<Set<String>>,
+    /// More is kept than was allowed.
+    is_over: bool,
+}
+
+/// What an update finds out about one script before anything is changed.
+enum Plan<'a> {
+    Keep(Item),
+    Learn(Item, Script<'a>),
+}
+
+impl<'a> Index<'a> {
+    fn new(texts: &'a Texts) -> Self {
+        Self { texts, entries: Vec::new(), game: None, asset_numbers: Arc::default(), is_over: false }
+    }
+
+    /// Does one job after the other. Gives back the one for which everything has to be made again.
+    fn work(mut self, mut job: Job, jobs: &Receiver<Job>) -> Option<Job> {
+        loop {
+            // If nobody waits for an answer any more, it isn't needed.
+            match job {
+                Job::Check { ref items, .. } if self.is_worn(items) => return Some(job),
+                Job::Check { items, numbers, budget, reply } => _ = reply.send(self.check(items, numbers, &budget)),
+                Job::Fix { findings, budget, reply } => _ = reply.send(self.check_fixes(&findings, &budget)),
+            }
+            job = jobs.recv().ok()?;
+        }
+    }
+
+    /// Is there no more room for these, or too much that nobody needs?
+    fn is_worn(&self, items: &[Item]) -> bool {
+        if self.game.is_none() {
+            return false;
+        }
+        let live: usize = self.entries.iter().map(|entry| entry.source.len()).sum();
+        // Each script needs at most two texts, and only new ones need any.
+        let new = items.len().saturating_sub(self.entries.len()) + self.changed(items);
+        self.is_over
+            || self.texts.used() + 2 * new > self.texts.slots.len()
+            || self.texts.bytes() - live > live.max(FEW_OLD_BYTES)
+    }
+
+    fn position(&self, number: usize) -> Option<usize> {
+        self.entries.binary_search_by_key(&number, |entry| entry.item.number).ok()
+    }
+
+    fn changed(&self, items: &[Item]) -> usize {
+        let is_same = |item: &&Item| self.position(item.number).is_some_and(|at| self.entries[at].is_same(item));
+        items.len() - items.iter().filter(is_same).count()
+    }
+
+    fn check(&mut self, mut items: Vec<Item>, numbers: Vec<String>, budget: &Arc<Budget>) -> Result<Answer, Stopped> {
+        let started = Instant::now();
+        items.sort_by_key(|item| item.number);
+        items.dedup_by_key(|item| item.number);
+        let mut counts = Counts { scripts: items.len(), ..Counts::default() };
+        let reads = self.update(items, numbers.into_iter().collect(), budget, &mut counts)?;
+        self.check_due(reads, budget, &mut counts)?;
+        counts.memory = self.memory();
+        self.is_over = counts.memory > budget.memory;
+        counts.took = started.elapsed();
+        Ok(Answer {
+            findings: self.entries.iter().flat_map(|entry| &entry.findings).cloned().collect(),
+            unfinished: self.entries.iter().filter(|entry| entry.is_due).map(|entry| entry.item.number).collect(),
+            counts,
+        })
+    }
+
+    // Learning ---------------------------------------------------------------------------------
+
+    /// Takes over what changed, and marks what has to be checked. Until everything is learned, nothing is different,
+    /// so this can be stopped. Gives what was read, for each script, because the checks need it again.
+    fn update(
+        &mut self,
+        items: Vec<Item>,
+        asset_numbers: Set<String>,
+        budget: &Arc<Budget>,
+        counts: &mut Counts,
+    ) -> Result<Vec<Option<Read<'a>>>, Stopped> {
+        let plans: Vec<Plan> = items
+            .into_iter()
+            .map(|item| match self.position(item.number).map(|at| &self.entries[at]) {
+                Some(entry) if entry.is_same(&item) => Plan::Keep(item),
+                old => {
+                    let name = old.filter(|old| old.item.name == item.name);
+                    let source = old.filter(|old| old.item.source == item.source);
+                    let script = Script {
+                        name: Some(name.map_or_else(|| self.texts.keep(&item.name), |old| old.name)),
+                        source: source.map_or_else(|| self.texts.keep(&item.source), |old| old.source),
+                        path: None,
+                        runs: item.runs,
+                    };
+                    Plan::Learn(item, script)
+                }
+            })
+            .collect();
+        let scripts =
+            plans.iter().filter_map(|plan| if let Plan::Learn(_, script) = plan { Some(*script) } else { None });
+        let learned = on_all_cores(scripts.collect(), |script| {
+            within(budget, || {
+                let (parsed, file) = read(&script);
+                let learned = learn(&parsed, file.clone());
+                ((parsed, file), learned)
+            })
+        });
+        if budget.is_cancelled() {
+            return Err(Stopped::Cancelled);
+        }
+        counts.parsed += learned.len();
+        let (news, reads) = self.take_over(plans, learned.into_iter(), counts);
+        self.join(news, asset_numbers, counts);
+        Ok(reads)
+    }
+
+    /// Puts the new scripts next to the ones that stay. Says what is different, and gives what was read.
+    fn take_over(
+        &mut self,
+        plans: Vec<Plan<'a>>,
+        mut learned: impl Iterator<Item = Result<(Read<'a>, Learned<'a>), Over>>,
+        counts: &mut Counts,
+    ) -> (News<'a>, Vec<Option<Read<'a>>>) {
+        let mut old = std::mem::take(&mut self.entries).into_iter().enumerate().peekable();
+        let mut reads = Vec::with_capacity(plans.len());
+        let mut news = News::default();
+        for plan in plans {
+            let (item, script) = match plan {
+                Plan::Keep(item) => (item, None),
+                Plan::Learn(item, script) => (item, Some(script)),
+            };
+            while let Some((at, gone)) = old.next_if(|(_, entry)| entry.item.number < item.number) {
+                news.leave(at, &gone);
+            }
+            let (at, before) = old.next_if(|(_, entry)| entry.item.number == item.number).unzip();
+            news.was_at.push(at);
+            let is_moved = before.as_ref().is_none_or(|before| before.item.path != item.path);
+            let is_text_new =
+                script.is_some_and(|script| before.as_ref().is_none_or(|old| old.source != script.source));
+            if is_moved || is_text_new {
+                news.cells.insert(text_cell(item.number));
+            }
+            let Some(script) = script else {
+                let mut entry = before.expect("what is kept was there");
+                let is_switched = entry.item.runs != item.runs;
+                counts.changed += usize::from(is_switched || is_moved);
+                entry.is_due |= is_switched;
+                entry.item = item;
+                self.entries.push(entry);
+                reads.push(None);
+                continue;
+            };
+            counts.changed += 1;
+            let (read, new) = match learned.next().expect("one for each") {
+                Ok((read, new)) => (Some(read), new),
+                // The others see an empty script for now, and the next check tries again.
+                Err(_) => {
+                    let (parsed, file) = parse(&Script { source: "", ..script });
+                    (None, learn(&parsed, file))
+                }
+            };
+            let (told, mistakes) = before.map_or((None, None), |before| {
+                // The mistakes only depend on the text.
+                (Some(before.learned), if is_text_new { None } else { before.mistakes })
+            });
+            // If it says exactly the same as before, the game as a whole stays as it is.
+            let learned = match &told {
+                Some(told) if **told == new => told.clone(),
+                _ => {
+                    news.told.push(Told { number: item.number, was: at.zip(told), is: self.entries.len() });
+                    Arc::new(new)
+                }
+            };
+            self.entries.push(Entry {
+                name: script.name.unwrap_or_default(),
+                source: script.source,
+                bytes: size(&learned),
+                learned,
+                is_unread: read.is_none(),
+                mistakes,
+                findings: Vec::new(),
+                asked: Box::default(),
+                is_due: true,
+                item,
+            });
+            reads.push(read);
+        }
+        old.for_each(|(at, gone)| news.leave(at, &gone));
+        counts.changed += news.gone.len();
+        (news, reads)
+    }
+
+    /// Makes the game as a whole new, if that is needed, and marks which scripts have to be checked again for it.
+    fn join(&mut self, news: News<'a>, asset_numbers: Set<String>, counts: &mut Counts) {
+        let News { told, gone, was_at, mut cells } = news;
+        let has_numbers = asset_numbers != *self.asset_numbers;
+        if has_numbers {
+            cells.extend(asset_numbers.symmetric_difference(&self.asset_numbers).map(|name| number_cell(name)));
+            self.asset_numbers = asset_numbers.into();
+        }
+        let old = self.game.take();
+        let make = |derived| {
+            let scripts = self.entries.iter().map(|entry| entry.learned.clone()).collect();
+            let numbers = self.entries.iter().map(|entry| entry.item.number).collect();
+            Game::new(scripts, numbers, self.asset_numbers.clone(), derived)
+        };
+        let old = match old {
+            Some(old) if (told.len() + gone.len()) * 2 <= self.entries.len() => old,
+            old => {
+                drop(old);
+                self.game = Some(make(None));
+                counts.is_complete = true;
+                self.entries.iter_mut().for_each(|entry| entry.is_due = true);
+                return;
+            }
+        };
+        let game = if told.is_empty() && gone.is_empty() {
+            let mut old = old;
+            old.set_asset_numbers(self.asset_numbers.clone());
+            old
+        } else {
+            // First without what follows from the whole game.
+            let mut own: Set<Cell> = Set::default();
+            for Told { number, was, is } in &told {
+                let is = &self.entries[*is].learned;
+                let marks =
+                    vec![0; is.file.records.len().max(was.as_ref().map_or(0, |(_, was)| was.file.records.len()))];
+                let was = was.as_ref().map(|(_, was)| (&**was, &marks[..was.file.records.len()]));
+                changed(was, Some((is, &marks[..is.file.records.len()])), *number, &mut own);
+            }
+            let has_same_scripts = gone.is_empty() && was_at.iter().all(Option::is_some);
+            if own.is_empty() && has_same_scripts {
+                make(Some(old.into_derived()))
+            } else {
+                let solved = old.solved();
+                let before = old.marks(solved);
+                drop(old);
+                let game = make(None);
+                let after = game.marks(solved);
+                let mut told = told.into_iter().peekable();
+                for (is, was_at) in was_at.iter().enumerate() {
+                    let entry = &self.entries[is];
+                    let was = match told.next_if(|told| told.is == is) {
+                        Some(told) => told.was,
+                        None => {
+                            was_at.filter(|at| before.of(*at) != after.of(is)).map(|at| (at, entry.learned.clone()))
+                        }
+                    };
+                    let is_new = was_at.is_none();
+                    if is_new || was.is_some() {
+                        let was = was.as_ref().map(|(at, was)| (&**was, before.of(*at)));
+                        changed(was, Some((&entry.learned, after.of(is))), entry.item.number, &mut cells);
+                    }
+                }
+                for (number, at, was) in &gone {
+                    changed(Some((was, before.of(*at))), None, *number, &mut cells);
+                }
+                after.retied(&before, &mut cells);
+                game
+            }
+        };
+        self.game = Some(game);
+        for entry in self.entries.iter_mut().filter(|entry| !entry.is_due) {
+            entry.is_due = asks_any(&entry.asked, &cells);
+            counts.invalidated += usize::from(entry.is_due);
+        }
+    }
+
+    // Checking ---------------------------------------------------------------------------------
+
+    /// Checks every script that is due. What is finished stays, also if the rest is stopped.
+    fn check_due(
+        &mut self,
+        mut reads: Vec<Option<Read<'a>>>,
+        budget: &Arc<Budget>,
+        counts: &mut Counts,
+    ) -> Result<(), Stopped> {
+        let Self { entries, game, .. } = &mut *self;
+        let game = game.as_ref().expect("it was just put together");
+        let due: Vec<usize> = (0..entries.len()).filter(|at| entries[*at].is_due && !entries[*at].is_unread).collect();
+        counts.reused = entries.len() - entries.iter().filter(|entry| entry.is_due).count();
+        counts.kept_findings = entries.iter().filter(|entry| !entry.is_due).map(|entry| entry.findings.len()).sum();
+        let scripts: Vec<Script> = entries.iter().map(Entry::script).collect();
+        let work = due.iter().map(|at| (*at, reads[*at].take())).collect();
+        let checked = on_all_cores(work, |(at, given): (usize, Option<Read<'a>>)| {
+            let entry = &entries[at];
+            let is_given = given.is_some();
+            let result = within(budget, || {
+                let read = given.unwrap_or_else(|| read(&entry.text()));
+                let made = if entry.mistakes.is_none() { Some(mistakes(entry.source)) } else { None };
+                let known = entry.mistakes.as_ref().or(made.as_ref()).map_or(&[][..], Vec::as_slice);
+                let asker = Asker::noting(&CHECK);
+                let findings = check_one(&scripts, at, &read, known, game, &asker);
+                (findings, asker.asked(), made)
+            });
+            (result, is_given)
+        });
+        drop(scripts);
+        for (at, (result, is_given)) in due.into_iter().zip(checked) {
+            counts.parsed += usize::from(!is_given);
+            entries[at].findings.clear();
+            let Ok((mut findings, asked, mistakes)) = result else { continue };
+            counts.checked += 1;
+            findings.retain(|finding| finding.rule.on);
+            for finding in &mut findings {
+                for place in std::iter::once(&mut finding.place).chain(&mut finding.path) {
+                    place.script = entries[place.script].item.number;
+                }
+            }
+            let entry = &mut entries[at];
+            (entry.findings, entry.asked, entry.is_due) = (findings, asked, false);
+            entry.mistakes = mistakes.or(entry.mistakes.take());
+        }
+        if budget.is_cancelled() && entries.iter().any(|entry| entry.is_due) {
+            return Err(Stopped::Cancelled);
+        }
+        Ok(())
+    }
+
+    fn check_fixes(&self, findings: &[Finding], budget: &Arc<Budget>) -> Result<Vec<bool>, Stopped> {
+        let good = on_all_cores(findings.iter().collect(), |finding: &Finding| {
+            let (Some(at), Some(game)) = (self.position(finding.place.script), &self.game) else { return false };
+            within(budget, || check_fix(&self.entries[at].text(), at, finding, game)).unwrap_or(false)
+        });
+        if budget.is_cancelled() {
+            Err(Stopped::Cancelled)
+        } else {
+            Ok(good)
+        }
+    }
+
+    /// How many bytes all of it takes, roughly.
+    fn memory(&self) -> usize {
+        let of = |entry: &Entry| {
+            let findings = entry.findings.len() * 2 * size_of::<Finding>();
+            size_of::<Entry>() + entry.bytes + findings + size_of_val(&*entry.asked)
+        };
+        self.texts.bytes() + self.entries.iter().map(of).sum::<usize>()
+    }
+}
+
+/// Did a script ask for one of these?
+fn asks_any(asked: &[Cell], cells: &Set<Cell>) -> bool {
+    !cells.is_empty() && asked.iter().any(|cell| cells.contains(cell))
+}
+
+/// A script that tells something else than before.
+struct Told<'a> {
+    number: usize,
+    /// Its position and what it told before, if it was there.
+    was: Option<(usize, Arc<Learned<'a>>)>,
+    /// Its position now.
+    is: usize,
+}
+
+/// What is different from the last time.
+#[derive(Default)]
+struct News<'a> {
+    told: Vec<Told<'a>>,
+    /// The scripts that aren't there any more: number, position, and what they told.
+    gone: Vec<(usize, usize, Arc<Learned<'a>>)>,
+    /// For each script now, its position before.
+    was_at: Vec<Option<usize>>,
+    /// The facts that are different. Texts and full names are already in here.
+    cells: Set<Cell>,
+}
+
+impl<'a> News<'a> {
+    fn leave(&mut self, at: usize, entry: &Entry<'a>) {
+        self.cells.insert(text_cell(entry.item.number));
+        self.gone.push((entry.item.number, at, entry.learned.clone()));
+    }
+}
+
+/// How many bytes one script's facts take, roughly.
+fn size(learned: &Learned) -> usize {
+    let file = &learned.file;
+    let of = |record: &Record| {
+        size_of::<Record>()
+            + record.calls.len() * size_of::<Call>()
+            + record.ends.len() * size_of::<End>()
+            + record.passes.len() * size_of::<Pass>()
+            + record.stores.len() * size_of::<Store>()
+            + record.params.len() * size_of::<&str>()
+    };
+    let names = learned.links.mentioned.len() + file.siblings.len() + file.requires.len();
+    // A set keeps some room free.
+    size_of::<Learned>() + file.records.iter().map(of).sum::<usize>() + names * 2 * size_of::<&str>()
+}

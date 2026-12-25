@@ -4,7 +4,7 @@
 //! Studio: see "Which scripts run where" in docs/testing.md.
 
 /// The computer that a script runs on.
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
 pub enum Side {
     /// Nobody said what kind of script it is, or it can be both, as most modules can.
     #[default]

@@ -272,7 +272,7 @@ impl<'a> Checking<'_, 'a> {
         let name = p.code(last);
         if p.is_name(last) {
             return names.numbers.contains(name)
-                || name == "Value" && self.game.is_some_and(|game| game.numbers.contains(p.code(last - 2)));
+                || name == "Value" && self.game.is_some_and(|game| game.is_asset_number(p.code(last - 2)));
         }
         if let (")", Some(open)) = (name, p.open_of(last)) {
             if open > first && p.is_name(open - 1) {

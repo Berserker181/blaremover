@@ -108,6 +108,7 @@ impl Parser {
     }
 
     fn advance(&mut self) {
+        crate::budget::tick();
         if self.index + 1 < self.tokens.len() {
             self.index += 1;
         }

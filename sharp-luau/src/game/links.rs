@@ -4,72 +4,47 @@
 use std::sync::Arc;
 
 use super::checker::{Checking, Edit, Problem};
-use super::facts::{At, Call, File, FileId, Step};
+use super::facts::{At, Call, File, Step};
 use super::parse::{Parsed, Range};
 use super::token::Kind;
 use super::util::{has_any, Map, Set};
+use super::whole::Ask;
+use crate::budget;
 
 /// A function that a module gives to other scripts. We can't always see its parameters.
-#[derive(Clone, Default, Debug)]
+#[derive(Clone, Default, PartialEq, Hash, Debug)]
 pub struct Def<'a> {
     method: bool,
     params: Option<Vec<&'a str>>,
 }
 
 /// What a module gives to the scripts that require it.
-#[derive(Clone, Default, Debug)]
+#[derive(Clone, Default, PartialEq, Debug)]
 pub struct Module<'a> {
-    /// How many modules have this name.
-    count: usize,
     /// We can't be sure of the whole list.
-    open: bool,
-    defs: Map<&'a str, Def<'a>>,
-    loads: Vec<(&'a str, u32)>,
-    file: FileId,
+    pub open: bool,
+    pub defs: Map<&'a str, Def<'a>>,
+    /// The modules that it needs right away, and in which line.
+    pub loads: Vec<(&'a str, u32)>,
 }
 
 /// Who listens to a remote.
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Hash, Debug)]
 pub struct Heard<'a> {
     params: Vec<&'a str>,
     call: Option<Arc<Call<'a>>>,
-    file: FileId,
 }
 
-#[derive(Default, Debug)]
-pub struct Links<'a> {
-    modules: Map<&'a str, Module<'a>>,
-    /// Functions that other scripts add to a module.
-    patched: Map<&'a str, Set<&'a str>>,
-    heard: Map<&'a str, Heard<'a>>,
-    /// Someone listens to remotes that we can't name, so don't guess.
-    hears_any: bool,
-    mentioned: Set<&'a str>,
-}
-
-/// What one script adds to that.
-#[derive(Default)]
+/// What one script tells about its connections to others.
+#[derive(Default, PartialEq)]
 pub struct Learned<'a> {
-    module: Module<'a>,
-    patched: Vec<(&'a str, &'a str)>,
-    heard: Vec<(&'a str, Heard<'a>)>,
-    hears_any: bool,
-    mentioned: Set<&'a str>,
-}
-
-impl<'a> Links<'a> {
-    pub fn add(&mut self, script: Learned<'a>, name: Option<&'a str>, file: FileId) {
-        if let Some(name) = name {
-            let module = self.modules.entry(name).or_insert_with(|| Module { count: 0, file, ..script.module });
-            module.count += 1;
-        }
-        for (module, function) in script.patched {
-            self.patched.entry(module).or_default().insert(function);
-        }
-        self.heard.extend(script.heard);
-        self.hears_any |= script.hears_any;
-        self.mentioned.extend(script.mentioned);
-    }
+    pub module: Module<'a>,
+    /// Functions that this script adds to a module.
+    pub patched: Vec<(&'a str, &'a str)>,
+    pub heard: Vec<(&'a str, Heard<'a>)>,
+    /// It listens to remotes that we can't name, so don't guess.
+    pub hears_any: bool,
+    pub mentioned: Set<&'a str>,
 }
 
 /// The names inside "{ start = f, stop = g }".
@@ -164,7 +139,7 @@ fn is_bare(p: &Parsed, index: At) -> bool {
     p.is_name(index) && !p.is_part(index)
 }
 
-pub fn learn<'a>(p: &Parsed<'a>, file: &File<'a>, id: FileId) -> Learned<'a> {
+pub fn learn<'a>(p: &Parsed<'a>, file: &File<'a>) -> Learned<'a> {
     let mut all = Learned::default();
     if file.module.is_some() {
         all.module = describe(p);
@@ -184,7 +159,7 @@ pub fn learn<'a>(p: &Parsed<'a>, file: &File<'a>, id: FileId) -> Learned<'a> {
         if let Some(name) = fires_at(p, index) {
             fired.insert(name);
         } else if matches!(value, "OnServerEvent" | "OnServerInvoke") && p.code(index - 1) == "." {
-            learn_listener(p, index, id, &mut all);
+            learn_listener(p, index, &mut all);
         } else if p.code(index + 1) == "." && (p.code(index + 3) == "=" || p.code(index - 1) == "function") {
             if let Some(patched) = p.aliases.get(value) {
                 all.patched.push((patched, p.code(index + 2)));
@@ -195,19 +170,19 @@ pub fn learn<'a>(p: &Parsed<'a>, file: &File<'a>, id: FileId) -> Learned<'a> {
     all
 }
 
-fn learn_listener<'a>(p: &Parsed<'a>, index: At, file: FileId, all: &mut Learned<'a>) {
+fn learn_listener<'a>(p: &Parsed<'a>, index: At, all: &mut Learned<'a>) {
     // for name, handler in handlers do folder[name].OnServerEvent:Connect(handler) end
     let open = p.open_of(index - 2).filter(|open| p.is_name(open + 1) && p.end_of(*open) == open + 2);
     if let Some(holder) = open.and_then(|open| p.loop_table.get(p.code(open + 1))) {
         let before = all.heard.len();
         for func in p.real_functions().iter().filter(|func| func.owner == Some(holder)) {
             if let Some(name) = func.name {
-                all.heard.push((name, Heard { params: func.params.clone(), call: None, file }));
+                all.heard.push((name, Heard { params: func.params.clone(), call: None }));
             }
         }
         for at in p.refs.get(holder).into_iter().flatten() {
             if p.code(at - 3) == "=" && p.is_name(at - 4) {
-                let heard = Heard { params: Vec::new(), call: Some(p.call_at(*at)), file };
+                let heard = Heard { params: Vec::new(), call: Some(p.call_at(*at)) };
                 all.heard.push((p.code(at - 4), heard));
             }
         }
@@ -228,7 +203,6 @@ fn learn_listener<'a>(p: &Parsed<'a>, index: At, file: FileId, all: &mut Learned
     let heard = Heard {
         params: func.map_or_else(Vec::new, |func| p.functions[func].params.clone()),
         call: is_elsewhere.then(|| p.call_at(at + 2)),
-        file,
     };
     all.heard.push((remote, heard));
 }
@@ -253,14 +227,15 @@ fn closest<'a>(name: &str, defs: &Map<&'a str, Def<'a>>) -> Option<&'a str> {
     scores.filter(|(score, _)| *score <= most).min().map(|(_, name)| name)
 }
 
-/// The shortest circle of modules that starts and ends at this one.
-fn circle<'a>(start: &'a str, modules: &Map<&'a str, Module<'a>>) -> Option<Vec<&'a str>> {
+/// The shortest circle of modules that starts and ends at this one. It has to be in one.
+fn circle<'a>(start: &'a str, game: Ask<'_, 'a>) -> Option<Vec<&'a str>> {
     let mut came_from: Map<&str, &str> = Map::default();
     let (mut queue, mut position) = (vec![start], 0);
     while position < queue.len().min(4999) {
         let current = queue[position];
         position += 1;
-        for (name, _) in &modules[current].loads {
+        budget::tick();
+        for (name, _) in game.loads(current) {
             if *name == start {
                 let (mut path, mut at) = (vec![start, current], current);
                 while at != start {
@@ -270,7 +245,8 @@ fn circle<'a>(start: &'a str, modules: &Map<&'a str, Module<'a>>) -> Option<Vec<
                 path.reverse();
                 return Some(path);
             }
-            if modules.get(name).is_some_and(|module| module.count == 1) && !came_from.contains_key(name) {
+            // Whatever isn't in the same knot can't lead back.
+            if game.knot(name).is_some() && game.knot(name) == game.knot(start) && !came_from.contains_key(name) {
                 came_from.insert(name, current);
                 queue.push(name);
             }
@@ -303,25 +279,24 @@ impl<'a> Checking<'_, 'a> {
                 }
             }
             if let Some(remote) = fires_at(p, index) {
-                self.check_message(index, remote, &game.links);
+                self.check_message(index, remote, game);
             }
         }
     }
 
     fn check_circle(&mut self) {
         let (Some(game), Some(module)) = (self.game, self.p.module) else { return };
-        let modules = &game.links.modules;
-        if modules.get(module).is_none_or(|own| own.count != 1) {
+        if game.knot(module).is_none() {
             return;
         }
-        let Some(path) = circle(module, modules) else { return };
+        let Some(path) = circle(module, game) else { return };
         if path.iter().any(|name| module > *name) {
             return; // Report each circle once.
         }
         let step = |(position, name): (usize, &&'a str)| {
-            let (info, next) = (&modules[name], path.get(position + 1).unwrap_or(&path[1]));
-            let line = info.loads.iter().find(|(other, _)| other == next).map_or(0, |(_, line)| *line);
-            Step { file: info.file, line }
+            let next = path.get(position + 1).unwrap_or(&path[1]);
+            let line = game.loads(name).iter().find(|(other, _)| other == next).map_or(0, |(_, line)| *line);
+            Step { file: game.file_of(name), line }
         };
         let trail: Vec<Step> = path.iter().enumerate().map(step).collect();
         self.report(Problem { trail: trail.clone(), ..Problem::new("load-loop", trail[0].line) });
@@ -353,13 +328,13 @@ impl<'a> Checking<'_, 'a> {
     }
 
     fn check_module_call(&mut self, index: At, module: &'a str) {
-        let (p, links) = (self.p, &self.game.expect("only called with a game").links);
+        let (p, game) = (self.p, self.game.expect("only called with a game"));
         let (name, separator, called) = (p.code(index), p.code(index + 1), p.code(index + 2));
-        let Some(info) = links.modules.get(module).filter(|info| info.count == 1) else { return };
+        let Some(info) = game.only_module(module) else { return };
         let Some(def) = info.defs.get(called) else {
             // "Maid: typeof(Maid)" is a type, not a call.
             let is_type = separator == ":" && called == "typeof";
-            let is_patched = links.patched.get(module).is_some_and(|names| names.contains(called));
+            let is_patched = game.is_patched(module, called);
             if !info.open && !is_patched && !is_type && !self.asks_for(index) {
                 let todo = closest(called, &info.defs)
                     .map(|meant| format!("Did you mean \"{meant}\"? If not, add \"{called}\" to {module}."));
@@ -401,24 +376,10 @@ impl<'a> Checking<'_, 'a> {
     fn check_object_call(&mut self, index: At) {
         let (p, game) = (self.p, self.game.expect("only called with a game"));
         let name = p.code(index);
-        let Some(ids) = game.by_name.get(p.code(index + 2)) else { return };
-        let world = self.world();
-        let (mut is_class, mut most) = (false, 0);
-        for id in ids {
-            let record = world.record(*id);
-            is_class = is_class || record.owner.is_some_and(|owner| owner.eq_ignore_ascii_case(name));
-            most = most.max(record.params.len());
-        }
-        let is_method = ids.iter().all(|id| {
-            let record = world.record(*id);
-            record.method && record.owner != Some(name)
-        });
-        if !is_class || !is_method {
-            return;
-        }
+        let Some(methods) = game.methods(p.code(index + 2)).filter(|methods| methods.is_object(name)) else { return };
         let given = p.arguments(index + 3);
         let passes_object = given.first().is_some_and(|first| p.code(first.last) == name);
-        if given.len() <= most && !passes_object && !is_rest(p, &given) {
+        if given.len() <= methods.most && !passes_object && !is_rest(p, &given) {
             self.report(self.wrong_dot(index));
         }
     }
@@ -427,8 +388,8 @@ impl<'a> Checking<'_, 'a> {
     fn check_part_call(&mut self, index: At) {
         let (p, game) = (self.p, self.game.expect("only called with a game"));
         let name = p.code(index);
-        let Some(like) = game.lower_names.get(&name.to_ascii_lowercase()) else { return };
-        let class = game.links.modules.get(like).filter(|class| class.count == 1 && Some(*like) != p.module);
+        let Some(like) = game.module_in_any_case(name) else { return };
+        let class = game.only_module(like).filter(|_| Some(like) != p.module);
         let method = class.and_then(|class| class.defs.get(p.code(index + 2))).filter(|def| def.method);
         let Some(params) = method.and_then(|method| method.params.as_ref()) else { return };
         let given = p.arguments(index + 3);
@@ -438,12 +399,11 @@ impl<'a> Checking<'_, 'a> {
         }
     }
 
-    fn check_message(&mut self, index: At, remote: &str, links: &Links<'a>) {
+    fn check_message(&mut self, index: At, remote: &str, game: Ask<'_, 'a>) {
         let p = self.p;
         let is_known = !is_bare(p, index - 2) || p.paths.contains_key(p.code(index - 2));
-        let listener = links.heard.get(remote);
-        let Some(listener) = listener else {
-            if is_known && !links.hears_any && !links.mentioned.contains(remote) {
+        let Some((file, listener)) = game.heard(remote) else {
+            if is_known && !game.hears_any() && !game.is_mentioned(remote) {
                 self.report(Problem::new("unheard-remote", p.line(index)));
             }
             return;
@@ -451,7 +411,7 @@ impl<'a> Checking<'_, 'a> {
         let mut params = &listener.params;
         if let Some(call) = &listener.call {
             let world = self.world();
-            let found = world.candidates(call, listener.file);
+            let found = world.candidates(call, file);
             if found.exact && found.len() == 1 {
                 params = &world.record(found[0]).params;
             }

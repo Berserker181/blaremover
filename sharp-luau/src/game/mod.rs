@@ -2,6 +2,8 @@
 //!
 //! First every script is learned, then each one is checked with what is known about all of them, because a
 //! problem often starts in one script and ends in another. Both steps use every core of the computer.
+//!
+//! [`check`] does all of it once. A [`session::Session`] keeps what it learned, and does only what a change needs.
 
 mod bugs;
 mod checker;
@@ -14,23 +16,29 @@ mod learn;
 mod links;
 mod parse;
 pub mod rules;
+pub mod session;
+mod shape;
 pub mod side;
 mod token;
 mod trace;
 mod util;
+mod whole;
 #[doc(hidden)]
 pub mod work;
 
 use std::num::NonZero;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub use checker::Edit;
 use checker::Problem;
-use facts::{File, Game, OWN};
+use facts::{File, OWN};
+use learn::Learned;
 use parse::Parsed;
 use rules::{rule, Rule};
 use side::Runs;
+use util::{Map, Set};
+use whole::{Asker, Game, CHECK};
 
 use crate::diag::{LineMap, Severity};
 use crate::lint;
@@ -102,9 +110,8 @@ fn on_all_cores<T: Send, R: Send>(items: Vec<T>, work: impl Fn(T) -> R + Sync) -
 /// Enough for the most deeply nested code that the parsers accept.
 pub(crate) const STACK: usize = 64 << 20;
 
-/// The text on a line, without the space around it and not too long.
-fn code_at(source: &str, line: u32) -> String {
-    let text = source.split('\n').nth(line.saturating_sub(1) as usize).unwrap_or("");
+/// The text of a line, without the space around it and not too long.
+fn shorten(text: &str) -> String {
     let text = text.trim_matches(|c: char| c.is_ascii_whitespace() || c == '\u{b}');
     if text.len() <= 90 {
         return text.to_owned();
@@ -117,8 +124,15 @@ fn code_at(source: &str, line: u32) -> String {
 /// Such a script is often left over. It can still be turned on or copied, so its problems are not hidden.
 const SWITCHED_OFF: &str = "This script is switched off (Enabled), so nothing happens until something turns it on.";
 
-fn finding(scripts: &[Script], script: usize, problem: Problem) -> Finding {
-    let place = |script: usize, line: u32| Place { script, line, code: code_at(scripts[script].source, line) };
+/// Where the lines of the scripts begin, for those that were needed so far.
+type Lines = Map<usize, LineMap>;
+
+fn finding(scripts: &[Script], lines: &mut Lines, script: usize, problem: Problem) -> Finding {
+    let mut place = |script: usize, line: u32| {
+        let source = scripts[script].source;
+        let lines = lines.entry(script).or_insert_with(|| LineMap::new(source.as_bytes()));
+        Place { script, line, code: shorten(lines.text(source, line)) }
+    };
     let rule = rule(problem.rule);
     let name = |script: usize| scripts[script].path.or(scripts[script].name);
     let mut path: Vec<Place> = Vec::new();
@@ -142,44 +156,74 @@ fn finding(scripts: &[Script], script: usize, problem: Problem) -> Finding {
 
 type Read<'a> = (Parsed<'a>, File<'a>);
 
-fn parse<'a>(script: &Script<'a>, index: usize) -> Read<'a> {
-    let (parsed, file) = Parsed::new(script.source, script.name, index);
+fn parse<'a>(script: &Script<'a>) -> Read<'a> {
+    let (parsed, file) = Parsed::new(script.source, script.name);
     (parsed, File { side: script.runs.side, ..file })
 }
 
-fn read<'a>(script: &Script<'a>, index: usize) -> Read<'a> {
+fn read<'a>(script: &Script<'a>) -> Read<'a> {
     work::count(|work| work.scripts += 1);
-    parse(script, index)
+    parse(script)
 }
 
 /// Learns every script. `numbers` are the names of value objects that hold an asset number.
-fn learn<'a>(scripts: &[Script<'a>], numbers: &[&'a str]) -> (Vec<Read<'a>>, Game<'a>) {
-    let all = on_all_cores(scripts.iter().enumerate().collect(), |(index, script)| {
-        let (parsed, file) = read(script, index);
-        let learned = learn::learn(&parsed, file.clone());
+fn learn<'a>(scripts: &[Script<'a>], numbers: &[&str]) -> (Vec<Read<'a>>, Game<'a>) {
+    let all = on_all_cores(scripts.iter().collect(), |script| {
+        let (parsed, file) = read(script);
+        let learned = Arc::new(learn::learn(&parsed, file.clone()));
         ((parsed, file), learned)
     });
-    let (reads, learned): (Vec<_>, Vec<_>) = all.into_iter().unzip();
-    (reads, Game::new(learned, numbers.iter().copied().collect()))
+    let (reads, learned): (Vec<_>, Vec<Arc<Learned>>) = all.into_iter().unzip();
+    let numbers: Set<String> = numbers.iter().map(|name| (*name).to_owned()).collect();
+    (reads, Game::new(learned, (0..scripts.len()).collect(), numbers.into(), None))
 }
 
-/// The mistakes that stop a script, unless `known` already has something about that line.
-fn errors(scripts: &[Script], index: usize, known: &[Finding]) -> Vec<Finding> {
-    let source = scripts[index].source;
+/// A mistake that stops a script. It only depends on the text of that script.
+struct Mistake {
+    line: u32,
+    rule: &'static str,
+    message: String,
+}
+
+fn mistakes(source: &str) -> Vec<Mistake> {
     let lines = LineMap::new(source.as_bytes());
-    let mut found: Vec<Finding> = Vec::new();
+    let mut found: Vec<Mistake> = Vec::new();
     for error in lint::check(source.as_bytes()) {
         let line = lines.line(error.span.start);
-        if error.severity != Severity::Error || known.iter().chain(&found).any(|other| other.place.line == line) {
+        if error.severity != Severity::Error {
             continue;
         }
         let unreadable = error.rule == "Syntax";
         let rule = if unreadable { "broken-script" } else { "failing-line" };
-        let problem = Problem::new(rule, line);
-        let found_here = finding(scripts, index, problem);
-        let note = found_here.note.map_or_else(|| error.message.clone(), |off| format!("{}. {off}", error.message));
-        found.push(Finding { note: Some(note), ..found_here });
-        if unreadable {
+        found.push(Mistake { line, rule, message: error.message });
+    }
+    found
+}
+
+/// Checks one script of a game, once all of them were learned.
+fn check_one<'a>(
+    scripts: &[Script],
+    index: usize,
+    (parsed, file): &Read<'a>,
+    mistakes: &[Mistake],
+    game: &Game<'a>,
+    asker: &Asker,
+) -> Vec<Finding> {
+    let file = File { script: index, ..file.clone() };
+    let problems = checker::check(parsed, file, Some(game.ask(asker)));
+    let mut lines = Lines::default();
+    let mut found: Vec<Finding> =
+        problems.into_iter().map(|problem| finding(scripts, &mut lines, index, problem)).collect();
+    // What stops the script, unless there is already something about that line.
+    for mistake in mistakes {
+        if found.iter().any(|other| other.place.line == mistake.line) {
+            continue;
+        }
+        let here = finding(scripts, &mut lines, index, Problem::new(mistake.rule, mistake.line));
+        let message = &mistake.message;
+        let note = here.note.map_or_else(|| message.clone(), |off| format!("{message}. {off}"));
+        found.push(Finding { note: Some(note), ..here });
+        if mistake.rule == "broken-script" {
             break; // One mistake often causes more of these further down.
         }
     }
@@ -196,11 +240,8 @@ pub fn check(scripts: &[Script], numbers: &[&str]) -> Vec<Finding> {
 /// The same with the rules that are still being tried out, to measure them.
 pub fn check_with_all(scripts: &[Script], numbers: &[&str]) -> Vec<Finding> {
     let (reads, game) = learn(scripts, numbers);
-    let checked = on_all_cores(reads.into_iter().enumerate().collect(), |(index, (parsed, file))| {
-        let problems = checker::check(&parsed, file, Some(&game));
-        let mut found: Vec<_> = problems.into_iter().map(|problem| finding(scripts, index, problem)).collect();
-        found.extend(errors(scripts, index, &found));
-        found
+    let checked = on_all_cores(reads.into_iter().enumerate().collect(), |(index, read)| {
+        check_one(scripts, index, &read, &mistakes(scripts[index].source), &game, &Asker::new(&CHECK))
     });
     checked.into_iter().flatten().collect()
 }
@@ -225,19 +266,23 @@ pub fn check_fixes(scripts: &[Script], numbers: &[&str], findings: &[&Finding]) 
     let (_, game) = learn(scripts, numbers);
     on_all_cores(findings.to_vec(), |finding| {
         let index = finding.place.script;
-        let Some(script) = scripts.get(index) else { return false };
-        let Some(fixed) = apply(script.source, finding) else { return false };
-        let count = |source: &str| {
-            let (parsed, file) = parse(&Script { source, ..*script }, index);
-            let problems = checker::check(&parsed, file, Some(&game));
-            let errors = lint::check(source.as_bytes());
-            let errors = || errors.iter().filter(|error| error.severity == Severity::Error);
-            // An unreadable script shows no other errors, so the two are counted apart.
-            let unreadable = errors().filter(|error| error.rule == "Syntax").count();
-            let same = problems.iter().filter(|problem| problem.rule == finding.rule.name).count();
-            [same, problems.len(), unreadable, errors().count() - unreadable]
-        };
-        let (before, after) = (count(script.source), count(&fixed));
-        after[0] < before[0] && after[1] < before[1] && after[2] <= before[2] && after[3] <= before[3]
+        scripts.get(index).is_some_and(|script| check_fix(script, index, finding, &game))
     })
+}
+
+fn check_fix(script: &Script, index: usize, finding: &Finding, game: &Game) -> bool {
+    let Some(fixed) = apply(script.source, finding) else { return false };
+    let count = |source: &str| {
+        let (parsed, file) = parse(&Script { source, ..*script });
+        let asker = Asker::new(&CHECK);
+        let problems = checker::check(&parsed, File { script: index, ..file }, Some(game.ask(&asker)));
+        let errors = lint::check(source.as_bytes());
+        let errors = || errors.iter().filter(|error| error.severity == Severity::Error);
+        // An unreadable script shows no other errors, so the two are counted apart.
+        let unreadable = errors().filter(|error| error.rule == "Syntax").count();
+        let same = problems.iter().filter(|problem| problem.rule == finding.rule.name).count();
+        [same, problems.len(), unreadable, errors().count() - unreadable]
+    };
+    let (before, after) = (count(script.source), count(&fixed));
+    after[0] < before[0] && after[1] < before[1] && after[2] <= before[2] && after[3] <= before[3]
 }
