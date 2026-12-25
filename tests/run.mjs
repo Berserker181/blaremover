@@ -443,6 +443,18 @@ function measuringProgram() {
 	return programs[0].executable;
 }
 
+/** How the scripts of a game can hang together. */
+const SHAPES = [
+	"independent scripts",
+	"one long chain",
+	"a wide graph",
+	"a central module",
+	"a central module that changes",
+	"one large circle",
+	"many event handlers",
+	"deeply nested modules",
+];
+
 async function bench() {
 	const program = measuringProgram();
 	if (!program) return;
@@ -462,6 +474,7 @@ async function bench() {
 	for (const kind of ["change inside a function", "change that others notice"]) for (const size of large) await run(["edit", `${size}`, kind]);
 	for (const size of large) await run(["fix-now", `${size}`]);
 	for (const size of [1000, 5000]) await run(["copies", `${size}`]);
+	for (const shape of SHAPES) for (const size of sizes) await run(["shape", `${size}`, shape]);
 	const kinds = ["functions", "handlers", "data store calls", "frame events", "misspelled names", "table rows", "problems", "modules in circles"];
 	for (const kind of kinds) for (const size of options.large ? [1000, 2000, 4000, 8000] : [1000, 2000, 4000]) await run(["growth", `${size}`, kind]);
 	await build();

@@ -175,7 +175,7 @@ fn learn_listener<'a>(p: &Parsed<'a>, index: At, all: &mut Learned<'a>) {
     let open = p.open_of(index - 2).filter(|open| p.is_name(open + 1) && p.end_of(*open) == open + 2);
     if let Some(holder) = open.and_then(|open| p.loop_table.get(p.code(open + 1))) {
         let before = all.heard.len();
-        for func in p.real_functions().iter().filter(|func| func.owner == Some(holder)) {
+        for func in p.owned_by(holder).iter().map(|number| &p.functions[*number]) {
             if let Some(name) = func.name {
                 all.heard.push((name, Heard { params: func.params.clone(), call: None }));
             }

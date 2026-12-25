@@ -70,6 +70,12 @@ pub struct Parsed<'a> {
     /// The functions in order. The last one stands for the code outside every function.
     pub functions: Vec<Func<'a>>,
     function_at: Vec<u32>,
+    /// For each function, the closest one before it that ends later, as one more than its number, or 0.
+    longer: Vec<u32>,
+    /// The first token of every function, in order.
+    firsts: Vec<At>,
+    /// The functions of each table, in order.
+    owned: Map<&'a str, Vec<usize>>,
     function_named: Map<&'a str, usize>,
     /// Which function each "return" belongs to.
     pub returns_from: Map<At, usize>,
@@ -481,6 +487,9 @@ impl<'a> Parsed<'a> {
             in_function: vec![false; size],
             owner_at: blocks.owner_at,
             mentions: known.into_keys().collect(),
+            longer: Vec::new(),
+            firsts: Vec::new(),
+            owned: Map::default(),
             functions: Vec::new(),
             function_at: vec![0; size],
             function_named: Map::default(),
@@ -602,8 +611,18 @@ impl<'a> Parsed<'a> {
             if let Some(name) = func.name {
                 self.function_named.insert(name, number);
             }
+            if let Some(owner) = func.owner {
+                self.owned.entry(owner).or_default().push(number);
+            }
+            let mut longer = number;
+            while longer > 0 && self.functions[longer - 1].last <= func.last {
+                longer = self.longer[longer - 1] as usize;
+            }
+            self.longer.push(longer as u32);
+            self.firsts.push(func.first);
             self.functions.push(func);
         }
+        self.firsts.sort_unstable();
         let mut covered = 0;
         for func in &self.functions {
             if func.start > covered {
@@ -1167,7 +1186,7 @@ impl<'a> Parsed<'a> {
     pub fn starts_statement(&self, index: At) -> bool {
         let Some(before) = self.token(index - 1) else { return true };
         matches!(before.value, "do" | "then" | "else" | ";")
-            || self.real_functions().iter().any(|func| func.first == index)
+            || self.firsts.binary_search(&index).is_ok()
             || before.line < self.line(index)
                 && !matches!(before.value, "=" | "," | "(" | "return" | "and" | "or" | "{" | "not" | "[")
     }
@@ -1543,7 +1562,32 @@ impl<'a> Parsed<'a> {
 
     /// The function that surrounds a token most closely.
     pub fn enclosing(&self, index: At) -> Option<&Func<'a>> {
-        self.real_functions().iter().filter(|func| func.holds(index)).max_by_key(|func| func.first)
+        self.around(index).map(|number| &self.functions[number]).max_by_key(|func| func.first)
+    }
+
+    /// The numbers of the functions around a token, from the last one to the first. It looks only at those and at
+    /// the ones right before them, not at every function of the script.
+    pub fn around(&self, index: At) -> impl Iterator<Item = usize> + use<'_, 'a> {
+        let mut after = self.real_functions().partition_point(|func| func.start <= index);
+        std::iter::from_fn(move || {
+            while after > 0 {
+                let number = after - 1;
+                if self.functions[number].last < index {
+                    after = self.longer[number] as usize; // Those between the two end even earlier.
+                    continue;
+                }
+                after = number;
+                if self.functions[number].holds(index) {
+                    return Some(number);
+                }
+            }
+            None
+        })
+    }
+
+    /// The numbers of the functions of a table, such as Shop.buy and Shop:sell.
+    pub fn owned_by(&self, owner: &str) -> &[usize] {
+        self.owned.get(owner).map_or(&[], Vec::as_slice)
     }
 }
 

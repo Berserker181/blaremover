@@ -98,13 +98,18 @@ fn ask(server: &Server, path: &str, body: &Json) -> Json {
 }
 
 fn send(server: &Server, name: &Json, game: &[(String, String)], first: usize) {
+    send_inside(server, name, game, first, &|_| 0);
+}
+
+/// `parent` gives the number of what a script is inside of, for the number of the script.
+fn send_inside(server: &Server, name: &Json, game: &[(String, String)], first: usize, parent: &dyn Fn(usize) -> usize) {
     let script = |(index, (name, source)): (usize, &(String, String))| {
         let name = name.as_str();
         map([
             ("id", (first + index).into()),
             ("name", name.into()),
             ("class", "ModuleScript".into()),
-            ("parent", 0.into()),
+            ("parent", parent(first + index).into()),
             ("text", source.len().into()),
             ("source", source.as_str().into()),
         ])
@@ -215,6 +220,86 @@ fn fix(n: usize) {
 }
 
 /// How the time grows when one script, or one kind of thing in it, doubles.
+/// The script with this number, counted from 1, in a game of `n` scripts.
+fn shaped(shape: &str, number: usize, n: usize) -> String {
+    let own = |needs: &str, call: &str| {
+        module(number)
+            .replace("local Other = require(script.Parent.Module", "local Unused = (nil :: Module")
+            .replace("local Players", &format!("{needs}\nlocal Players"))
+            .replace("Other.step", call)
+    };
+    match shape {
+        "independent scripts" => own("", "item.step"),
+        "one long chain" => module(number),
+        // Every script needs eight of those after it, so the graph is wide and only a few levels deep.
+        "a wide graph" => {
+            let first = number * 8 - 6;
+            let needs = (first..first + 8).filter(|at| *at <= n);
+            own(
+                &needs.map(|at| format!("local Other{at} = require(script.Parent.Module{at})\n")).collect::<String>(),
+                &if first > n { "item.step".into() } else { format!("Other{first}.step") },
+            )
+        }
+        _ if shape.starts_with("a central module") => match number {
+            1 => own("", "item.step"),
+            _ => own("local Shared = require(script.Parent.Module1)", "Shared.step"),
+        },
+        "one large circle" => match number {
+            _ if number == n => module(number).replace(&format!("Module{}", n + 1), "Module1"),
+            _ => module(number),
+        },
+        "many event handlers" => {
+            let handler = |at| {
+                format!("Remotes.Event{at}.OnServerEvent:Connect(function(player, id, amount)\n\tif typeof(amount) ~= \"number\" then return end\n\tprices[id] = amount\n\tEvents.fire(player, id)\nend)\n")
+            };
+            let events = "local Remotes = game.ReplicatedStorage.Remotes\nlocal Events, prices = require(script.Parent.Module1), {}\n";
+            match number {
+                1 => own("", "item.step") + "\n",
+                _ => {
+                    events.to_owned()
+                        + &(number * 20..number * 20 + 20).map(handler).collect::<String>()
+                        + "return prices"
+                }
+            }
+        }
+        // Each one needs the one that it is inside of.
+        "deeply nested modules" => match number % DEPTH {
+            1 => own("", "item.step"),
+            _ => module(number).replace(&format!("script.Parent.Module{}", number + 1), "script.Parent"),
+        },
+        _ => panic!("unknown: {shape}"),
+    }
+}
+
+/// How many modules are inside each other in "deeply nested modules".
+const DEPTH: usize = 50;
+
+/// A whole check and then 20 changes in a game of this shape.
+fn shape(n: usize, shape: &str) {
+    let is_nested = shape == "deeply nested modules";
+    let parent = |id: usize| if is_nested && id % DEPTH != 1 { id - 1 } else { 0 };
+    let mut game: Game = (1..=n).map(|number| (format!("Module{number}"), shaped(shape, number, n))).collect();
+    let server = Server::default();
+    let name = ask(&server, "/start", &map([("protocol", 4.into())])).get("check").expect("a name").clone();
+    for (index, part) in game.chunks(60).enumerate() {
+        send_inside(&server, &name, part, index * 60 + 1, &parent);
+    }
+    let (ms, found) = measure(1, |_| answer(&server, &name));
+    let (times, _) = measure_all(20, |round| {
+        let at = if shape.ends_with("changes") { 0 } else { (n / 2 + round * 7) % n };
+        game[at].1 =
+            shaped(shape, at + 1, n).replace("value * 2", &format!("value * {}", round + 3)) + &format!("\n-- {round}");
+        send_inside(&server, &name, &game[at..=at], at + 1, &parent);
+        checked(&server, &name)
+    });
+    println!(
+        "{{\"name\":\"{shape}\",\"n\":{n},\"ms\":{ms:.1},\"edit_ms\":{:.1},\"edit_p95_ms\":{:.1},\"findings\":{found},\"peak_mb\":{}}}",
+        times[times.len() / 2],
+        times[times.len() * 95 / 100],
+        shown(memory("VmHWM")),
+    );
+}
+
 fn growth(n: usize, only: &str) {
     let repeat = |piece: &dyn Fn(usize) -> String| (0..n).map(piece).collect::<String>();
     let source = match only {
@@ -292,11 +377,12 @@ fn main() {
             Some("copies") => copies(number()),
             Some("fix-now") => fix_now(number()),
             Some("fix") => fix(number()),
+            Some("shape") => shape(number(), args.get(2).expect("which shape")),
             Some("growth") => growth(number(), args.get(2).expect("of what")),
             Some("soak") => soak(number() as u64),
             _ => {
                 eprintln!(
-                    "Usage: size N | edit N [KIND] | copies N | fix N | fix-now N | growth N WHAT | soak SECONDS"
+                    "Usage: size N | edit N [KIND] | copies N | fix N | fix-now N | shape N WHICH | growth N WHAT | soak SECONDS"
                 );
                 std::process::exit(2);
             }

@@ -42,9 +42,7 @@ impl<'a> Checking<'_, 'a> {
 
     fn is_guarded(&self, guards: &Guards, index: At) -> bool {
         let (p, world) = (self.p, self.world());
-        p.real_functions().iter().enumerate().any(|(number, func)| {
-            func.holds(index) && (guards.functions.contains(&number) || world.is_protected(own(number)))
-        })
+        p.around(index).any(|number| guards.functions.contains(&number) || world.is_protected(own(number)))
     }
 
     /// A save that stands alone can be wrapped. If its result is used, the owner must decide what to do.
@@ -71,10 +69,9 @@ impl<'a> Checking<'_, 'a> {
     }
 
     /// "local ok, data = pcall(...)" where ok is never looked at again.
-    fn check_load(&mut self, index: At) {
+    /// `back` is the last pcall before it.
+    fn check_load(&mut self, index: At, back: At) {
         let p = self.p;
-        let is_pcall = |at: &At| matches!(p.code(*at), "pcall" | "xpcall") && p.code(at + 1) == "(";
-        let Some(back) = (1..=index).rev().find(is_pcall) else { return };
         let close = p.end_of(back + 1);
         if close >= index
             && p.code(back - 1) == "="
@@ -101,7 +98,11 @@ impl<'a> Checking<'_, 'a> {
                 }
             }
         }
+        let mut guard = None;
         for index in 1..=if may_store { p.size() } else { 0 } {
+            if matches!(p.code(index), "pcall" | "xpcall") && p.code(index + 1) == "(" {
+                guard = Some(index);
+            }
             let Some(writes) = writes(p.code(index)).filter(|_| p.is_part(index)) else { continue };
             let open = p.open_of(index - 2);
             let is_store = match (p.code(index - 2), open) {
@@ -112,8 +113,8 @@ impl<'a> Checking<'_, 'a> {
             if !is_store {
                 continue;
             }
-            if !writes {
-                self.check_load(index);
+            if let (Some(guard), false) = (guard, writes) {
+                self.check_load(index, guard);
             }
             if p.code(index - 1) == ":" && p.code(index + 1) == "(" && !self.is_guarded(guards, index) {
                 let edits = if writes && p.is_name(index - 2) { self.save_fix(index) } else { Vec::new() };
@@ -303,7 +304,7 @@ impl<'a> Checking<'_, 'a> {
         let p = self.p;
         let is_given = |at: At| p.code(at - 1) == "(" && repeats(p.code(at - 4));
         let find = || (1..=p.size()).filter(|at| p.code(at + 1) == ")" && is_given(*at)).map(|at| p.code(at)).collect();
-        let starts_again = p.real_functions().iter().filter(|func| func.holds(index)).any(|func| {
+        let starts_again = p.around(index).map(|number| &p.functions[number]).any(|func| {
             is_given(func.start) || func.name.is_some_and(|name| handlers.get_or_init(find).contains(name))
         });
         if starts_again {

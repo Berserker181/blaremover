@@ -94,27 +94,37 @@ fn travels_as(harm: Harm) -> Harm {
 
 /// Names too common to connect two scripts that only share a third one.
 fn is_common(key: &str) -> bool {
-    matches!(
-        key.to_ascii_lowercase().as_str(),
-        "text"
-            | "name"
-            | "message"
-            | "title"
-            | "value"
-            | "data"
-            | "id"
-            | "state"
-            | "amount"
-            | "count"
-            | "type"
-            | "owner"
-            | "description"
-    )
+    const COMMON: [&str; 13] = [
+        "text",
+        "name",
+        "message",
+        "title",
+        "value",
+        "data",
+        "id",
+        "state",
+        "amount",
+        "count",
+        "type",
+        "owner",
+        "description",
+    ];
+    COMMON.iter().any(|name| key.eq_ignore_ascii_case(name))
+}
+
+/// These are stored in one place for the whole game.
+pub fn is_for_all(key: &str) -> bool {
+    key.starts_with("()") || key.starts_with("_G.") || key.starts_with('&')
+}
+
+/// Two scripts that use this name don't mean the same thing only because both use a third script.
+pub fn says_little(key: &str) -> bool {
+    is_common(key) || key.starts_with('$') || key.ends_with("[]")
 }
 
 /// Two scripts can only share a stored value if one uses the other, or both use the same third script.
-fn related(from: Head, to: Head, key: &str, closely: bool) -> bool {
-    if key.starts_with("()") || key.starts_with("_G.") || key.starts_with('&') || from.reduces && to.watches {
+pub fn related(from: Head, to: Head, key: &str, closely: bool) -> bool {
+    if is_for_all(key) || from.reduces && to.watches {
         return true;
     } else if let Some(holder) = key.strip_suffix(".Value") {
         return !is_common(holder);
@@ -124,7 +134,7 @@ fn related(from: Head, to: Head, key: &str, closely: bool) -> bool {
     {
         return true;
     }
-    if closely || is_common(key) || key.starts_with('$') || key.ends_with("[]") {
+    if closely || says_little(key) {
         return false;
     }
     from.requires.iter().any(|name| to.requires.contains(name))
@@ -407,13 +417,10 @@ impl<'w, 'a> World<'w, 'a> {
         }
         let game = self.game?;
         let head = self.head(file_id);
-        for (from, reader, other) in game.readers(key) {
-            let is_self = head.module.is_some() && other.module == head.module;
-            if !is_self && related(head, other, key, travels_as(harm) == Harm::Pick) {
-                let way = self.look(store, harm, from, reader, seen);
-                if way.is_some() {
-                    return way;
-                }
+        for (from, reader) in game.readers(head, key, travels_as(harm) == Harm::Pick) {
+            let way = self.look(store, harm, from, reader, seen);
+            if way.is_some() {
+                return way;
             }
         }
         // hidden.Wanted.Changed:Connect(function(tool) ... end)

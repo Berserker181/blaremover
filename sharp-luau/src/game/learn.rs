@@ -326,7 +326,7 @@ pub fn learn<'a>(p: &Parsed<'a>, mut file: File<'a>) -> Learned<'a> {
     if mentions("GetDataStore") || mentions("GetOrderedDataStore") {
         for index in 1..=p.size() {
             if is_store_call(p.code(index)) && p.code(index - 1) == ":" && p.code(index + 1) == "(" {
-                let inner = p.real_functions().iter().rposition(|func| func.holds(index));
+                let inner = p.around(index).next();
                 if let Some(number) = inner.filter(|number| p.functions[*number].name.is_some()) {
                     file.records[number].raw_line = Some(p.line(index));
                 }
@@ -371,10 +371,8 @@ pub fn note_saves(p: &Parsed, file: &mut File) {
     }
     for index in 1..=p.size() {
         if matches!(p.code(index), "SetAsync" | "UpdateAsync" | "IncrementAsync") && p.is_part(index) {
-            for (number, func) in p.real_functions().iter().enumerate() {
-                if func.holds(index) {
-                    file.records[number].save_line.get_or_insert(p.line(index));
-                }
+            for number in p.around(index) {
+                file.records[number].save_line.get_or_insert(p.line(index));
             }
         }
     }

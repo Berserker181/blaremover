@@ -15,9 +15,10 @@
 use std::cell::RefCell;
 use std::hash::Hash;
 use std::hash::Hasher;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use super::facts::{Dispatch, Facts, File, FileId, Given, How, Id, Key, Listener, Reader, Record};
+use super::follow::{is_for_all, related, says_little};
 use super::known::Known;
 use super::learn::Learned;
 use super::links::{Heard, Module};
@@ -251,6 +252,8 @@ pub struct Game<'a> {
     asset_numbers: Arc<Set<String>>,
     registrars: Set<&'a str>,
     required: Set<&'a str>,
+    /// The scripts that need each module, once somebody asks.
+    needed_by: OnceLock<Map<String, Vec<FileId>>>,
     dispatch: Dispatch<'a>,
     children: Map<&'a str, Vec<FileId>>,
     reducers: Vec<Id>,
@@ -532,10 +535,60 @@ impl<'w, 'a> Ask<'w, 'a> {
     // Stored values and events -----------------------------------------------------------------
 
     /// Everyone who uses a stored value, with what their scripts say about themselves.
-    pub fn readers(self, key: &str) -> impl Iterator<Item = (FileId, &'w Reader<'a>, Head<'w, 'a>)> {
+    /// Everything that reads a stored value, in the scripts that share it with the one that `from` is about: see
+    /// [`related`]. A name like "prices[]" can be in thousands of scripts that have nothing to do with each other.
+    pub fn readers(self, from: Head<'w, 'a>, key: &str, closely: bool) -> Vec<(FileId, &'w Reader<'a>)> {
         self.asker.note(READERS, key);
-        let all = self.game.readers.get(key).into_iter().flatten();
-        all.map(move |(id, reader)| (*id, &**reader, Head::new(self.file(*id))))
+        let Some(all) = self.game.readers.get(key) else { return Vec::new() };
+        let is_shared = |id: FileId| {
+            let to = Head::new(self.file(id));
+            (from.module.is_none() || to.module != from.module) && related(from, to, key, closely)
+        };
+        let mut found = Vec::new();
+        let mut take = |readers: &'w [(FileId, Arc<Reader<'a>>)]| {
+            if readers.first().is_some_and(|(id, _)| is_shared(*id)) {
+                found.extend(readers.iter().map(|(id, reader)| (*id, &**reader)));
+            }
+        };
+        match self.may_share(from, key, closely, all.len()) {
+            Some(files) => {
+                for file in files {
+                    let first = all.partition_point(|(id, _)| *id < file);
+                    let count = all[first..].partition_point(|(id, _)| *id == file);
+                    take(&all[first..first + count]);
+                }
+            }
+            None => all.chunk_by(|(id, _), (other, _)| id == other).for_each(take),
+        }
+        found
+    }
+
+    /// The scripts that can be [`related`], in order. Nothing if that takes longer than to look at `most` of them.
+    fn may_share(self, from: Head<'w, 'a>, key: &str, closely: bool, most: usize) -> Option<Vec<FileId>> {
+        if most < 32 || is_for_all(key) || key.ends_with(".Value") || from.reduces {
+            return None;
+        }
+        let needed_by = self.game.needed_by.get_or_init(|| {
+            let mut all: Map<String, Vec<FileId>> = Map::default();
+            for (script, id) in self.game.scripts.iter().zip(0..) {
+                script.file.requires.iter().for_each(|module| all.entry((*module).to_owned()).or_default().push(id));
+            }
+            all
+        });
+        let mut files: Vec<FileId> = Vec::new();
+        let with_these = from.requires.iter().filter_map(|module| self.game.modules.get(module));
+        let with_this = from.module.and_then(|module| needed_by.get(module));
+        let with_same =
+            from.requires.iter().filter(|_| !closely && !says_little(key)).filter_map(|module| needed_by.get(*module));
+        for some in with_these.chain(with_this).chain(with_same) {
+            if files.len() + some.len() > most {
+                return None;
+            }
+            files.extend(some);
+        }
+        files.sort_unstable();
+        files.dedup();
+        Some(files)
     }
     pub fn listeners(self, key: &str) -> impl Iterator<Item = (FileId, &'w Listener<'a>)> {
         self.asker.note(LISTENERS, key);

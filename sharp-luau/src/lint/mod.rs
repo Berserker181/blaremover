@@ -775,6 +775,7 @@ impl<'a> Linter<'a> {
         }
         // TestEZ also has "fail", but only in its tests.
         let is_test = first.contains_key("it") || first.contains_key("describe");
+        let mut unknown = Unknown::default();
         for global in &uses {
             let name = &*global.name;
             let builtin = self.api.globals.get(name);
@@ -788,7 +789,7 @@ impl<'a> Linter<'a> {
                     self.warn("DeprecatedGlobal", global.span, deprecation(name, replacement));
                 }
             } else if !self.assigned.contains(name) && !TEST_GLOBALS.contains(&name) && !(name == "fail" && is_test) {
-                self.unknown_global(global);
+                self.unknown_global(global, &mut unknown);
             }
         }
         for (name, start) in first {
@@ -800,15 +801,22 @@ impl<'a> Linter<'a> {
         }
     }
 
-    fn unknown_global(&mut self, global: &GlobalUse) {
+    fn unknown_global(&mut self, global: &GlobalUse, seen: &mut Unknown<'a>) {
         let severity = if global.kind == Use::Needed { Severity::Error } else { Severity::Warning };
         if self.only_errors && severity == Severity::Warning {
             return;
         }
         let name = &*global.name;
-        let local = self.ast.locals.iter().filter(|local| &*local.name == name).min_by_key(|local| {
-            // The closest declaration, one above if possible.
-            (local.span.start > global.span.start, local.span.start.abs_diff(global.span.start))
+        if seen.locals.is_empty() {
+            for local in &self.ast.locals {
+                seen.locals.entry(&local.name).or_default().push(local);
+            }
+            seen.locals.values_mut().for_each(|locals| locals.sort_by_key(|local| local.span.start));
+        }
+        // The closest declaration, one above if possible.
+        let local = seen.locals.get(name).map(|locals| {
+            let above = locals.partition_point(|local| local.span.start <= global.span.start);
+            locals[above.saturating_sub(1)]
         });
         let explanation = match local {
             Some(local) => {
@@ -823,28 +831,45 @@ impl<'a> Linter<'a> {
                     _ => format!("the one declared on line {line} only exists inside its own block"),
                 }
             }
-            None => {
-                let locals = self.ast.locals.iter().map(|local| &*local.name);
-                let known = self.api.globals.iter().filter(|(_, old)| old.is_none()).map(|(name, _)| *name);
-                let library = self.api.libraries.iter().find(|(library, members)| {
-                    !self.api.types.contains_key(*library) && members.contains_key(name) && name.len() > 2
-                });
-                match closest(name, locals.chain(known).chain(self.assigned.iter().map(|name| &**name))) {
-                    Some(hint) => format!("did you mean '{hint}'?"),
-                    None if self.api.enums.contains_key(name) => format!("did you mean 'Enum.{name}'?"),
-                    None if self.api.types.get(name).is_some_and(|ty| ty.service) => {
-                        format!("get the service with game:GetService(\"{name}\") first")
-                    }
-                    None => match library {
-                        Some((library, _)) => format!("did you mean '{library}.{name}'?"),
-                        None => "nothing in this script sets it".into(),
-                    },
+            None => match seen.explanations.get(name) {
+                Some(explanation) => explanation.clone(),
+                None => {
+                    let explanation = self.explain(name, seen.locals.keys().copied());
+                    seen.explanations.insert(name.to_owned(), explanation.clone());
+                    explanation
                 }
-            }
+            },
         };
         let message = format!("'{name}' does not exist here: {explanation}");
         self.report(severity, "UnknownGlobal", global.span, message);
     }
+
+    /// What somebody who wrote a name that nothing declares may have meant.
+    fn explain<'n>(&'n self, name: &str, locals: impl Iterator<Item = &'n str>) -> String {
+        let known = self.api.globals.iter().filter(|(_, old)| old.is_none()).map(|(name, _)| *name);
+        let library = self.api.libraries.iter().find(|(library, members)| {
+            !self.api.types.contains_key(*library) && members.contains_key(name) && name.len() > 2
+        });
+        match closest(name, locals.chain(known).chain(self.assigned.iter().map(|name| &**name))) {
+            Some(hint) => format!("did you mean '{hint}'?"),
+            None if self.api.enums.contains_key(name) => format!("did you mean 'Enum.{name}'?"),
+            None if self.api.types.get(name).is_some_and(|ty| ty.service) => {
+                format!("get the service with game:GetService(\"{name}\") first")
+            }
+            None => match library {
+                Some((library, _)) => format!("did you mean '{library}.{name}'?"),
+                None => "nothing in this script sets it".into(),
+            },
+        }
+    }
+}
+
+/// What the messages about unknown globals share, so that a script with thousands of them stays quick.
+#[derive(Default)]
+struct Unknown<'a> {
+    /// Every local by its name, from top to bottom.
+    locals: HashMap<&'a str, Vec<&'a Local>>,
+    explanations: HashMap<String, String>,
 }
 
 /// Writes out a number of arguments.

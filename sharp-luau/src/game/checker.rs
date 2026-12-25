@@ -372,9 +372,9 @@ impl<'a> Checking<'_, 'a> {
             let looped = if is_looped { p.loop_table.get(p.code(index)).copied() } else { None };
             let is_lookup = p.code(index) == "[" && p.is_name(index - 1) && p.is_name(index + 1);
             let Some(owner) = looped.or(is_lookup.then(|| p.code(index - 1))) else { continue };
-            for (other, inner) in p.real_functions().iter().enumerate() {
-                if inner.owner == Some(owner) && other != number {
-                    let skip = match inner.param(1) {
+            for &other in p.owned_by(owner) {
+                if other != number {
+                    let skip = match p.functions[other].param(1) {
                         "self" => 2,
                         first => At::from(is_player_name(first)),
                     };
@@ -466,9 +466,7 @@ impl<'a> Checking<'_, 'a> {
             all.push(Handler::Here(func));
         } else if let Some(holder) = p.loop_table.get(p.code(last)).filter(|_| last == start) {
             // for name, handler in handlers do remotes[name].OnServerEvent:Connect(handler) end
-            let functions = p.real_functions().iter().enumerate();
-            let inside = functions.filter(|(_, func)| func.owner == Some(holder));
-            all.extend(inside.map(|(number, _)| Handler::Here(number)));
+            all.extend(p.owned_by(holder).iter().map(|number| Handler::Here(*number)));
             all.extend(p.refs.get(holder).into_iter().flatten().map(|at| Handler::Elsewhere(*at)));
         } else {
             all.push(Handler::Elsewhere(last));

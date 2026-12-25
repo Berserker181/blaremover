@@ -409,8 +409,8 @@ fn asked<'a>(p: &Parsed<'a>, number: usize, index: At, is_option: bool, all: &mu
     // "local check = checks[action.type]": some of those functions may forget about the amount.
     let mut forgets: Vec<(&str, usize, Checked)> = Vec::new();
     if let (Some(table), false) = (p.picked_from.get(value), is_option) {
-        for (other, option) in p.real_functions().iter().enumerate() {
-            if let (Some(name), true, true) = (option.name, option.owner == Some(*table), other != number) {
+        for &other in p.owned_by(table) {
+            if let (Some(name), true) = (p.functions[other].name, other != number) {
                 let checks = find_checks(p, other, true);
                 match forgets.iter_mut().find(|(known, ..)| *known == name) {
                     Some(known) => *known = (name, other, checks),

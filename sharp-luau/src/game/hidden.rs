@@ -218,8 +218,8 @@ impl<'a> Decoded<'a> {
             all.any = true;
             all.take(p, index + 1, p.end_of(index + 1));
             // decode(codes), where decode uses string.char
-            for func in p.real_functions().iter().filter(|func| func.holds(index)) {
-                let Some(name) = func.name else { continue };
+            for number in p.around(index) {
+                let Some(name) = p.functions[number].name else { continue };
                 for call in (1..=p.size()).filter(|at| p.code(*at) == name && p.code(at + 1) == "(") {
                     all.take(p, call + 1, p.end_of(call + 1));
                 }
