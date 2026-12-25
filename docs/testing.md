@@ -149,6 +149,18 @@ on Windows, at least two minutes after another test in Studio, because it also r
 saves a picture of each state, and `CRC` lines tell about text that is cut off or hard to read. Look at the
 pictures too: Studio can leave something out and still report it as shown. Remove `LookTest.rbxmx` afterwards.
 
+## Do the tests notice a mistake?
+
+`cargo-mutants` (a tool for developers, `cargo install cargo-mutants --locked`) changes our code in small ways, such as `||` into `&&`,
+and runs the tests each time. It needs the whole checkout, so run it in a copy with `--in-place`:
+
+    cd COPY/sharp-luau
+    cargo mutants --in-place -f src/game/learn.rs -f src/game/follow.rs -f src/game/known.rs -- --test game --test accuracy
+
+On 2026-12-25 the tests noticed 344 of 464 changes in these three files. The other 120 are places where a real mistake could hide,
+or changes that make no difference, such as one that only skips a shortcut. It isn't a part of `overnight`: it takes about 20 minutes on 4 cores, and
+somebody has to read its list. Run it after larger changes to these files, and look at what is new in `missed.txt`.
+
 ## Measuring
 
     node tests/run.mjs bench
