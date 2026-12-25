@@ -34,8 +34,10 @@ const items = Object.entries(scripts).map(([name, source]) => item(/^return [\w{
 writeFileSync(join(out, "TestGame.rbxlx"), file([item("ServerScriptService", "ServerScriptService", "", items.join("\n")), item("ServerStorage", "ServerStorage", "", item("Folder", "ChatRuleCheckerTestPlace"))]));
 
 const read = (name) => readFileSync(join(root, name), "utf8").replaceAll("\r\n", "\n");
-const plugin = read("dist/ChatRuleChecker.luau").replace("localhost:34910", "localhost:34911").replaceAll('"ChatRuleChecker_', '"ChatRuleCheckerSelfTest_');
+// Its own port, and its own names for settings and shortcuts, in the plugin and in the tests.
+const own = (source) => source.replaceAll("localhost:34910", "localhost:34911").replaceAll("ChatRuleChecker_", "ChatRuleCheckerSelfTest_");
+const plugin = own(read("dist/ChatRuleChecker.luau"));
 const modules = [...plugin.matchAll(/^local (\w+)Module = /gm)].map(([, name]) => `${name} = ${name}Module`);
-const parts = [plugin, read("tests/runner.luau"), `local P = { ${modules.join(", ")}, session = session }`, read("tests/shared-tests.luau"), read("tests/studio-check.luau")];
+const parts = [plugin, read("tests/runner.luau"), `local P = { ${modules.join(", ")}, session = session }`, own(read("tests/shared-tests.luau")), read("tests/studio-check.luau")];
 writeFileSync(join(out, "SelfTest.rbxmx"), file([item("Script", "ChatRuleCheckerSelfTest", parts.join("\n"))]));
 console.log(`Wrote TestGame.rbxlx (${Object.keys(scripts).length} scripts) and SelfTest.rbxmx to ${out}`);

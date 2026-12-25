@@ -414,6 +414,8 @@ end
 
 -- While the person works ---------------------------------------------------------
 
+-- Takes the warning about a model away again.
+local warnings: { [Instance]: () -> () } = {}
 -- Looks at a model that was just added, and warns before it can do harm.
 local function inspectModel(root: Instance)
 	local ok, findings = pcall(Session.inspect, root)
@@ -435,7 +437,7 @@ local function inspectModel(root: Instance)
 	end
 	widget.Enabled = true
 	local first = bad[1]
-	window.alert(
+	warnings[root] = window.alert(
 		`"{root.Name}", which you just added, may not be safe`,
 		`{table.concat(reasons, ". ")}. It is in {Paths.of(first.target)}{if first.line then `, line {first.line}` else ""}.{if first.code then "\n" .. first.code else ""}`,
 		{
@@ -486,6 +488,12 @@ else
 		isAway = not ok
 	end
 	local isChanging = Watcher.start(cleaner, function(changed, roots)
+		for root, dismiss in warnings do
+			if not root:IsDescendantOf(game) then
+				dismiss()
+				warnings[root] = nil
+			end
+		end
 		if settingsStore:get("models") then
 			for index, root in roots do
 				if index <= MOST_MODELS then

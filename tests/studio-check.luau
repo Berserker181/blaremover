@@ -16,14 +16,17 @@ elseif marker then
 			if ok then passes += 1 else failures += 1 end
 			print(`CRC {if ok then "PASS" else "FAIL"} {name}{if detail ~= nil then ": " .. tostring(detail) else ""}`)
 		end
-		local function step(name: string, body: () -> any)
-			local ok, detail = pcall(body)
-			report(name, ok, detail)
+		local function isShown(object: any): boolean
+			while object ~= widget do
+				if object:IsA("GuiObject") and not object.Visible then return false end
+				object = object.Parent
+			end
+			return true
 		end
 		local function texts(): { any }
 			local list = {}
 			for _, object: any in widget:GetDescendants() do
-				if (object:IsA("TextLabel") or object:IsA("TextButton") or object:IsA("TextBox")) and object.Visible then table.insert(list, object) end
+				if (object:IsA("TextLabel") or object:IsA("TextButton") or object:IsA("TextBox")) and isShown(object) then table.insert(list, object) end
 			end
 			return list
 		end
@@ -52,12 +55,78 @@ elseif marker then
 			end
 			return nil
 		end
+		-- The link to a problem in the list. The line above the list that says where to start names scripts too.
+		local function inList(where: string): boolean
+			for _, object in texts() do
+				if string.find(object.Text, where, 1, true) == 1 or string.find(object.Text, "NEW: " .. where, 1, true) == 1 then return true end
+			end
+			return false
+		end
 		local function newScript(name: string, source: string, parent: Instance): any
 			local made = Instance.new("Script") :: any
 			made.Name, made.Source, made.Parent = name, source, parent
 			return made
 		end
 		local LOOP = "while true do\n\tscript.Parent.Transparency += 0.1\nend"
+
+		-- Each step starts with the same game, whatever became of the step before.
+		local PLACES = { s.game, s.gui, workspace, game:GetService("ServerStorage") }
+		local original, atStart = {}, {}
+		for _, place in PLACES do
+			for _, object in place:GetChildren() do original[object] = { parent = place, name = object.Name } end
+		end
+		for _, object: any in s.game:GetDescendants() do
+			if object:IsA("LuaSourceContainer") then atStart[object] = object.Source end
+		end
+		local send = Program.send
+		local usual: { string } = {}
+		local function list(): { string }
+			local all = {}
+			for _, finding in session.findings do table.insert(all, `{finding.rule} {finding.where}:{finding.line}`) end
+			table.sort(all)
+			return all
+		end
+		local function fresh()
+			Program.send = send
+			print("CRC WANT on")
+			waitFor("the program", function() return (pcall(Program.start)) end, 60)
+			idle()
+			for _, document in ScriptEditorService:GetScriptDocuments() do
+				if not document:IsCommandBar() then document:CloseAsync() end
+			end
+			for _, place in PLACES do
+				for _, object in place:GetChildren() do
+					if not original[object] and not object:IsA("Terrain") and not object:IsA("Camera") then object:Destroy() end
+				end
+			end
+			for object, was in original do object.Name, object.Parent = was.name, was.parent end
+			for object, source in atStart do
+				if object.Source ~= source then object.Source = source end
+			end
+			settingsStore.values.watch = true
+			table.clear(session.done)
+			table.clear(session.undone)
+			window.setInside(nil)
+			Selection:Set({})
+			if #usual > 0 then
+				waitFor("the usual problems", function() return not busy and table.concat(list(), "|") == table.concat(usual, "|") end, 30)
+			end
+		end
+		-- A step that fails doesn't change what the next one finds.
+		local function step(name: string, body: () -> any)
+			local clean, problem = pcall(fresh)
+			if not clean then
+				report(name, false, `couldn't start with a fresh game: {problem}`)
+				return
+			end
+			local ok, detail = pcall(body)
+			report(name, ok, detail)
+			if not ok then
+				local seen = {}
+				for _, object in texts() do table.insert(seen, (string.gsub(string.sub(object.Text, 1, 80), "\n", " / "))) end
+				print("CRC SCREEN " .. table.concat(seen, " | "))
+			end
+		end
 
 		task.wait(3)
 		widget.Enabled = true
@@ -80,6 +149,7 @@ elseif marker then
 				assert(has(rule), rule .. " wasn't found")
 			end
 			assert(not has("broken-script", "ServerScriptService.NewSyntax"), "if local is called broken")
+			usual = list()
 			return `{session.scripts} scripts, {#session.findings} problems, {took} ms`
 		end)
 		task.wait(1)
@@ -216,9 +286,12 @@ elseif marker then
 			idle()
 			show()
 			Selection:Set({ assert(has("client-amount")).target })
+			assert(inList("ServerScriptService.PetNames, line"), "not everything is shown at first")
 			window.setInside(Selection:Get())
-			assert(onScreen("ServerScriptService.Reward") and not onScreen("ServerScriptService.HalfWritten, line"), "the selection doesn't filter")
+			assert(inList("ServerScriptService.Reward, line"), "what is selected isn't shown")
+			assert(not inList("ServerScriptService.PetNames, line"), "the selection doesn't filter")
 			window.setInside(nil)
+			assert(inList("ServerScriptService.PetNames, line"), "not everything is shown afterwards")
 			for _, name in { "Security", "Roblox rules", "Broken things" } do assert(onScreen(name), name) end
 		end)
 		step("settings stay in Studio's own file, also with difficult text", function()
@@ -243,7 +316,6 @@ elseif marker then
 		step("the program stops in the middle of a fix: undo works, and the list recovers", function()
 			local finding = assert(has("freezing-loop"))
 			local target, source = finding.target, Scanner.read(finding.target)
-			local send = Program.send
 			Program.send = function(...)
 				-- The fix is written now, and the program doesn't know it yet.
 				Program.send = send
@@ -253,8 +325,7 @@ elseif marker then
 			end
 			fix({ finding })
 			idle()
-			Program.send = send
-			assert(Scanner.read(target) ~= source, "it was written")
+			assert(Scanner.read(target) ~= source, "nothing was written")
 			waitForText("The checker program isn't running")
 			waitForText("Undo last fix")
 			move(true)

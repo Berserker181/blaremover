@@ -32,8 +32,8 @@ end
 
 -- Classes ------------------------------------------------------------------------
 
-local GUI = { Size = "", Position = "", AutomaticSize = "", BackgroundColor3 = "", BackgroundTransparency = 0, BorderSizePixel = 1, LayoutOrder = 0, Visible = true }
-local TEXT = { Text = "", Font = "", TextSize = 14, TextWrapped = false, TextXAlignment = "", TextYAlignment = "", TextColor3 = "" }
+local GUI = { Size = "", Position = "", AutomaticSize = "", BackgroundColor3 = "", BackgroundTransparency = 0, BorderSizePixel = 1, LayoutOrder = 0, Visible = true, AbsoluteSize = { X = 100, Y = 100 } }
+local TEXT = { Text = "", Font = "", TextSize = 14, TextWrapped = false, TextXAlignment = "", TextYAlignment = "", TextColor3 = "", TextBounds = { X = 50, Y = 14 } }
 local PART = { Position = newVector(0, 0, 0), Size = newVector(4, 1, 2), Anchored = false, CanCollide = true }
 local SCRIPT = { Source = "", Enabled = true, RunContext = fakeEnum.RunContext.Legacy }
 local function class(...): any
@@ -66,6 +66,7 @@ for _, name in { "ReplicatedFirst", "ReplicatedStorage", "ServerScriptService", 
 end
 local PARENTS = {
 	LuaSourceContainer = { Script = true, LocalScript = true, ModuleScript = true },
+	GuiObject = { Frame = true, ScrollingFrame = true, TextLabel = true, TextButton = true, TextBox = true },
 	BasePart = { Part = true, WedgePart = true, MeshPart = true, UnionOperation = true, Seat = true, SpawnLocation = true },
 }
 local EVENTS = { DescendantAdded = true, DescendantRemoving = true, Activated = true, Click = true, CharacterAdded = true, PlayerAdded = true }
@@ -356,7 +357,7 @@ local function newStudio(options: any?): any
 		return found
 	end
 	inside[services.Players].props.GetPlayers = function() return services.Players:GetChildren() end
-	services.RunService = { IsRunning = function() return set.running == true end, IsServer = function() return set.server ~= false end }
+	services.RunService = { IsRunning = function() return set.running == true end, IsServer = function() return set.server ~= false end, Heartbeat = signal() }
 	-- The program is opened again. It knows nothing about the checks from before.
 	function studio.restartProgram()
 		local started: { [string]: boolean } = {}
@@ -418,8 +419,35 @@ local function newStudio(options: any?): any
 			return { Success = status == 200, StatusCode = status, Body = body }
 		end,
 	}
+	local documents: { any } = {}
+	local function newDocument(target: any, line: number): any
+		local document = { IsCommandBar = function() return false end, GetScript = function() return target end, GetSelectionStart = function() return line, 1 end }
+		function document.EditTextAsync(_, text, startLine, startCharacter, endLine, endCharacter)
+			local lines = string.split(target.Source, "\n")
+			local before = table.concat(lines, "\n", 1, startLine - 1) .. (if startLine > 1 then "\n" else "") .. string.sub(lines[startLine], 1, startCharacter - 1)
+			local after = string.sub(lines[endLine], endCharacter) .. (if endLine < #lines then "\n" else "") .. table.concat(lines, "\n", endLine + 1)
+			studio.type(target, before .. text .. after)
+			return true, nil
+		end
+		function document.CloseAsync()
+			table.remove(documents, table.find(documents, document))
+			if active == target then
+				active = nil
+				activeChanged.fire()
+			end
+			return true, nil
+		end
+		return document
+	end
 	services.ScriptEditorService = {
 		TextDocumentDidChange = signal(),
+		GetScriptDocuments = function() return table.clone(documents) end,
+		FindScriptDocument = function(_, target)
+			for _, document in documents do
+				if document.GetScript() == target then return document end
+			end
+			return nil
+		end,
 		GetEditorSource = function(_, target)
 			if inside[target].unreadable then error("locked") end
 			assert(target:IsA("LuaSourceContainer"), "not a script")
@@ -432,7 +460,13 @@ local function newStudio(options: any?): any
 		end,
 		OpenScriptDocumentAsync = function(_, target, options)
 			if studio.refuseOpening then return false, "too many tabs" end
-			studio.opened = `{target.Name}:{options.HighlightRange.Start.Line}`
+			local line = if options then options.HighlightRange.Start.Line else 1
+			studio.opened = `{target.Name}:{line}`
+			local open = services.ScriptEditorService:FindScriptDocument(target)
+			if open then table.remove(documents, table.find(documents, open)) end
+			table.insert(documents, newDocument(target, line))
+			active = target
+			activeChanged.fire()
 			return true, nil
 		end,
 	}
@@ -453,6 +487,8 @@ local function newStudio(options: any?): any
 	end
 	services.ChangeHistoryService = {
 		OnUndo = signal(), OnRedo = signal(),
+		Undo = function() studio.undo() end,
+		Redo = function() studio.redo() end,
 		TryBeginRecording = function(_, name)
 			assert(type(name) == "string")
 			if recording or studio.refuseRecording then return nil end
@@ -515,6 +551,7 @@ local function newStudio(options: any?): any
 		UDim2 = { new = record("UDim2"), fromScale = record("UDim2") },
 		Font = { fromEnum = record("Font") }, DockWidgetPluginGuiInfo = { new = record("Info") },
 		version = function() return "0.751.0.1" end,
+		print = function(...) (studio.print or print)(...) end,
 		settings = function()
 			return { Studio = { ThemeChanged = studio.themeChanged, Theme = { GetColor = function(_, color)
 				studio.colors += 1

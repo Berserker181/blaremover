@@ -12,7 +12,7 @@ const MODULES: &str =
 /// A script that has a stand-in for Studio, and a function that starts the plugin in it.
 fn with_plugin(plugin: &str, modules: &str, rest: &[&str]) -> String {
     let studio = include_str!("../../tests/fake-studio.luau");
-    let globals = "game workspace Enum task os Instance Vector3 CFrame Color3 UDim UDim2 Font DockWidgetPluginGuiInfo version settings plugin";
+    let globals = "game workspace Enum task os Instance Vector3 CFrame Color3 UDim UDim2 Font DockWidgetPluginGuiInfo version settings plugin print";
     let names: Vec<_> = globals.split(' ').collect();
     let values: Vec<_> = names.iter().map(|name| format!("g.{name}")).collect();
     format!(
@@ -45,6 +45,18 @@ fn the_plugin_passes_its_tests() {
         ],
     );
     support::run("plugin", &source);
+}
+
+/// The self-test for the real Studio also has to pass in the stand-in. Where the two differ, the stand-in is wrong.
+/// `node tests/run-all.mjs` makes the files and sets `CRC_SELF_TEST` to their folder.
+#[test]
+#[ignore = "needs the files that tests/studio-test.mjs makes"]
+fn the_self_test_passes_in_the_stand_in() {
+    let folder = std::env::var("CRC_SELF_TEST").expect("CRC_SELF_TEST: the folder that tests/studio-test.mjs wrote to");
+    let read = |name: &str| std::fs::read_to_string(format!("{folder}/{name}")).expect("run tests/studio-test.mjs first");
+    let place = format!("local PLACE = [==[{}]==]", read("TestGame.rbxlx"));
+    let test = read("SelfTest.rbxmx");
+    support::run("self-test", &with_plugin(script(&test), "", &[&place, include_str!("../../tests/self-test-here.luau")]));
 }
 
 /// Measures how long the plugin takes. See docs/testing.md.

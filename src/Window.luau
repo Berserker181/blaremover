@@ -811,8 +811,9 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 		actions.open(place)
 	end
 
-	-- A message with buttons at the top of the page. It stays until the person answers it.
-	function self.alert(title: string, text: string, buttons: { { text: string, onClick: (() -> ())? } })
+	-- A message with buttons at the top of the page. It stays until the person answers it, or until the
+	-- function that this returns is called.
+	function self.alert(title: string, text: string, buttons: { { text: string, onClick: (() -> ())? } }): () -> ()
 		local card = Instance.new("Frame")
 		card.Size = UDim2.fromScale(1, 0)
 		card.AutomaticSize = Enum.AutomaticSize.Y
@@ -840,6 +841,11 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 			link.Size = UDim2.new()
 			link.AutomaticSize = Enum.AutomaticSize.XY
 			link.TextWrapped = false
+		end
+		return function()
+			if card.Parent then
+				remove(card)
+			end
 		end
 	end
 

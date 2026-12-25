@@ -6,10 +6,11 @@ import { join } from "node:path";
 
 const [program, logs = join(process.env.LOCALAPPDATA ?? "", "Roblox/logs")] = process.argv.slice(2);
 if (!program) throw new Error("Which program? Usage: node tests/studio-run.mjs <sharp-luau program> [logs]");
-const LONGEST = 15 * 60 * 1000;
+const LONGEST = 10 * 60 * 1000;
 
 let server;
 function start() {
+	if (server && !server.killed) return; // Every step of the test asks for it, because the one before may have failed.
 	server = spawn(program, ["serve", "--port", "34911"], { stdio: ["ignore", "ignore", "inherit"] });
 }
 function end(status) {
@@ -35,11 +36,12 @@ function follow(name) {
 			const lines = ((halves.get(name) ?? "") + chunk.toString("utf8", 0, size)).split("\n");
 			halves.set(name, lines.pop());
 			for (const line of lines) {
-				const text = line.match(/\bCRC [A-Z].*/)?.[0].trimEnd();
+				// Also errors in the self-test itself, which would otherwise look like silence.
+				const text = line.match(/\bCRC .*|\buser_\w+\.rbxmx\..*:\d+: .*/)?.[0].trimEnd();
 				if (!text) continue;
 				console.log(text);
 				if (text === "CRC WANT off") server.kill();
-				if (text === "CRC WANT on") start();
+				else if (text === "CRC WANT on") start();
 				if (text.startsWith("CRC DONE")) end(text.endsWith(" 0 failed") ? 0 : 1);
 			}
 		}
