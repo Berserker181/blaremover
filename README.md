@@ -10,11 +10,21 @@
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/checks-37-e2441b?style=for-the-badge" alt="37 checks">
+  <img src="https://img.shields.io/badge/made%20with-Rust-b7410e?style=for-the-badge&amp;logo=rust" alt="Made with Rust">
+  <img src="https://img.shields.io/badge/plugin-Luau-2563eb?style=for-the-badge&amp;logo=lua" alt="Plugin in Luau">
+  <img src="https://img.shields.io/badge/license-MIT%20or%20Apache%202.0-16a34a?style=for-the-badge" alt="License: MIT or Apache 2.0">
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Windows-one%20download-0078d4?style=flat" alt="Windows: one download">
+  <img src="https://img.shields.io/badge/price-free-16a34a?style=flat" alt="Free">
+  <a href="https://github.com/Berserker181/blaremover/stargazers"><img src="https://img.shields.io/github/stars/Berserker181/blaremover?style=flat&amp;logo=github" alt="Stars on GitHub"></a>
+  <a href="https://github.com/Berserker181/blaremover/commits/main"><img src="https://img.shields.io/github/last-commit/Berserker181/blaremover?style=flat" alt="Last update"></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/Berserker181/blaremover/raw/main/dist/ChatRuleChecker.exe"><b>⬇ Download for Windows</b></a>
-  &nbsp;·&nbsp; <a href="#tutorial-check-your-first-game">Tutorial</a>
-  &nbsp;·&nbsp; <a href="#what-it-can-do">What it can do</a>
-  &nbsp;·&nbsp; <a href="#examples">Examples</a>
-  &nbsp;·&nbsp; <a href="#if-the-button-doesnt-appear">Help</a>
 </p>
 
 - **Fast.** A program written in Rust does the checking: 2,000 scripts in about a second.
@@ -23,6 +33,96 @@
 - **It looks at your whole game.** It follows a value from script to script, and shows you the route.
 
 <p align="center"><img src="docs/checker-trace.svg" alt="A hacker sends a made-up price through three scripts. Chat Rule Checker finds the whole route and says what to do"></p>
+
+## Contents
+
+1. [What it can do](#what-it-can-do)
+2. [See a report](#see-a-report)
+3. [Download](#download)
+4. [Tutorial: check your first game](#tutorial-check-your-first-game)
+5. [Examples](#examples)
+6. [How it follows a whole game](#how-it-follows-a-whole-game)
+7. [What it can't do](#what-it-cant-do)
+8. [Help](#help)
+9. [For developers](#for-developers)
+10. [License](#license)
+
+## What it can do
+
+<p align="center"><img src="docs/checker-flow.svg" alt="Your scripts, text boxes and chat settings go into Chat Rule Checker, and you get problems in plain English and simple fixes"></p>
+
+| It finds | For example |
+|---|---|
+| **Chat rules** | player text shown without a filter, missing or short one-minute limits, the old chat system, admin tools that can send messages, and every box where players can type |
+| **Hackable code** | coins, damage or prices decided by the player, fake items, free items, hitting or kicking anyone, deleting anything, and paid items given out in the wrong place |
+| **Hidden code** | scripts that load other code (even when it's disguised), scripts that copy themselves, code pushed out of sight, scrambled code, and scripts with blank or known virus names |
+| **Broken scripts** | code that Roblox can't read, so nothing in it runs, and lines that always stop with an error, such as a misspelled name |
+| **Bugs** | progress lost when saving or loading fails or a server closes, loops that freeze the game or pile up, stats changed on the wrong side, and an old text filter that now returns nothing |
+| **Broken connections** | functions that don't exist in the module they're called from, `.` and `:` mixed up, modules that wait for each other forever, remotes that nobody listens to, and the player sent twice |
+| **2027 changes** | chat code and avatar code that Roblox says will stop working |
+
+Every problem gets one of these labels:
+
+| Label | Meaning |
+|---|---|
+| **Fix this** | Looks like something Roblox's written chat rules don't allow |
+| **Hackable** | A cheater could probably abuse this |
+| **Hidden code** | Code that is hard to see or loads from somewhere else, which back doors often do |
+| **Bug** | Likely to break your game or lose players' progress |
+| **Check this** | Might be a problem. You need to look |
+| **February 2027** | May break when Roblox changes R15 avatars on February 18, 2027 |
+| **May 2027** | Roblox lists it as unsupported in the new chat system |
+
+## See a report
+
+These are real results for a small example game, shortened to fit. In Studio you get them as a list you can click.
+
+```text
++--------------------------------------------------------------------------+
+|  TARGET: Small example game - CHECK REPORT                               |
+|  Checked 7 scripts. 1 to fix, 1 hackable, 1 with hidden code,            |
+|  2 likely to cause bugs.                                                 |
++--------------------------------------------------------------------------+
+|                                                                          |
+|  FIX THIS: Player text is shown without a filter                         |
+|     Where:  ServerScriptService.PetNames, line 3                         |
+|     Code:   pet.Label.Text = petName                                     |
+|     To do:  Run the text through TextService:FilterStringAsync,          |
+|             then show the filtered result.                               |
+|     Button: Fix it                                                       |
+|                                                                          |
+|  HACKABLE: The player decides the amount                                 |
+|     Where:  ServerScriptService.ShopRemote, line 4                       |
+|             then ServerScriptService.ShopService, line 5                 |
+|             then ServerScriptService.Wallet, line 4                      |
+|     Code:   player.leaderstats.Coins.Value += amount                     |
+|     To do:  Let the server decide the amount.                            |
+|                                                                          |
+|  HIDDEN CODE: Runs code you can't see here                               |
+|     Where:  Workspace.Sword.Setup, line 2                                |
+|     Code:   require(1234567890)()                                        |
+|     To do:  If you didn't add this yourself, remove the script           |
+|             or the model it came with. Then test your game.              |
+|                                                                          |
+|  BUG: This script is broken                                              |
+|     Where:  Workspace.Door.Lock, line 4                                  |
+|     Why:    Expected 'end' (to close 'if' at line 2)                     |
+|     To do:  Fix the line, then check again.                              |
+|                                                                          |
+|  BUG: Loop that never pauses                                             |
+|     Where:  Workspace.Fan.Spin, line 1                                   |
+|     Code:   while true do                                                |
+|     To do:  Add task.wait() inside the loop.                             |
+|     Button: Fix it                                                       |
+|                                                                          |
+|  BEFORE YOU PUBLISH YOUR GAME:                                           |
+|     [ ] Every "Fix this" and "Hackable" is solved                        |
+|     [ ] You know who made every script under "Hidden code"               |
+|     [ ] You looked at each "Check this" yourself                         |
+|     [ ] You playtested after every fix                                   |
+|     [ ] You checked the game one last time                               |
++--------------------------------------------------------------------------+
+```
 
 ## Download
 
@@ -53,32 +153,6 @@ Windows may warn that it doesn't know who made the program, because it isn't sig
 - **Ignore:** hides something you've looked at and know is fine. You can show ignored items again at any time.
 
 **6. Playtest, then check again.** Do this after every fix. After you restart your computer, open `ChatRuleChecker.exe` again first.
-
-## What it can do
-
-<p align="center"><img src="docs/checker-flow.svg" alt="Your scripts, text boxes and chat settings go into Chat Rule Checker, and you get problems in plain English and simple fixes"></p>
-
-| It finds | For example |
-|---|---|
-| **Chat rules** | player text shown without a filter, missing or short one-minute limits, the old chat system, admin tools that can send messages, and every box where players can type |
-| **Hackable code** | coins, damage or prices decided by the player, fake items, free items, hitting or kicking anyone, deleting anything, and paid items given out in the wrong place |
-| **Hidden code** | scripts that load other code (even when it's disguised), scripts that copy themselves, code pushed out of sight, scrambled code, and scripts with blank or known virus names |
-| **Broken scripts** | code that Roblox can't read, so nothing in it runs, and lines that always stop with an error, such as a misspelled name |
-| **Bugs** | progress lost when saving or loading fails or a server closes, loops that freeze the game or pile up, stats changed on the wrong side, and an old text filter that now returns nothing |
-| **Broken connections** | functions that don't exist in the module they're called from, `.` and `:` mixed up, modules that wait for each other forever, remotes that nobody listens to, and the player sent twice |
-| **2027 changes** | chat code and avatar code that Roblox says will stop working |
-
-Every problem gets one of these labels:
-
-| Label | Meaning |
-|---|---|
-| **Fix this** | Looks like something Roblox's written chat rules don't allow |
-| **Hackable** | A cheater could probably abuse this |
-| **Hidden code** | Code that is hard to see or loads from somewhere else, which back doors often do |
-| **Bug** | Likely to break your game or lose players' progress |
-| **Check this** | Might be a problem. You need to look |
-| **February 2027** | May break when Roblox changes R15 avatars on February 18, 2027 |
-| **May 2027** | Roblox lists it as unsupported in the new chat system |
 
 ## Examples
 
