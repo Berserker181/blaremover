@@ -11,6 +11,7 @@ import { conformanceTotals, countTests, scriptsHash, slower, studioTotals } from
 import { makeCase, operations, simpler, text } from "./agreement/cases.mjs";
 import { Comparison, explanation, group, kindOfDifference, random } from "./agreement/compare.mjs";
 import { exeProblem, sha256, sourceHash } from "./exe.mjs";
+import { changes, releaseProblem, version } from "./release.mjs";
 
 const root = join(import.meta.dirname, "..");
 const folder = mkdtempSync(join(tmpdir(), "crc-tools-"));
@@ -268,4 +269,19 @@ test("nobody changed the unseen games or their labels", () => {
 	const games = readdirSync(holdout).filter((name) => name.endsWith(".luau")).sort();
 	assert.deepEqual(games, sums.map(([name]) => name));
 	for (const [name, sum] of sums) assert.equal(sha256(readFileSync(join(holdout, name), "latin1").replaceAll("\r\n", "\n")), sum, name);
+});
+
+test("a release needs the right tag, and the plugin has the version of the program", () => {
+	assert.equal(releaseProblem(`v${version()}`), null);
+	assert.match(releaseProblem("v0.0.1"), /the tag is v0\.0\.1/);
+	assert.match(releaseProblem(version()), /the tag is/);
+	assert.match(readFileSync(join(root, "dist/ChatRuleChecker.rbxmx"), "utf8"), new RegExp(`^local VERSION = "${version().replaceAll(".", "\\.")}"$`, "m"));
+});
+
+test("the text of a release is the part about its version", () => {
+	const text = "# News\n\n## 2.1.0 (today)\n\n- new\n\n## 2.1.0-dev\n\n- old\n\n## 1.0.0\n";
+	assert.equal(changes(text, "2.1.0"), "- new");
+	assert.equal(changes(text, "2.1.0-dev"), "- old");
+	assert.equal(changes(text, "1.0.0"), null);
+	assert.equal(changes(text, "2.1"), null);
 });

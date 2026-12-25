@@ -121,6 +121,21 @@ can stay as they are. `studio-run.mjs` stops its copy of the program halfway and
 that never reported. `node tests/run-all.mjs` runs the self-test in the stand-in. That finds mistakes in the self-test, but proves
 nothing about Studio.
 
+### On GitHub
+
+`.github/workflows/test.yml` runs `ci` on Linux and `full` on Windows and a Mac after each push, and starts the Windows
+program the way a person does. `night.yml` runs `overnight` for two hours each night, and `bench`. None of them have
+Studio.
+
+## A new release
+
+1. Put the new version into `sharp-luau/Cargo.toml`, and write what's new in `CHANGELOG.md`. The plugin gets its version
+   from there.
+2. `node build-exe.mjs`, then `node tests/run.mjs ci`, and the self-test in the real Studio if the plugin changed.
+3. Push it, and wait for the tests on GitHub.
+4. Push a tag such as `v2.1.0` on that commit. `release.yml` starts the program on Windows once more and publishes the
+   release with its checksums. It stops if the tag, the version, the text or the program don't belong together.
+
 ## How Studio behaves
 
 Measured in Studio 0.751 on Windows, 2026-12-25. The stand-in does the same.

@@ -1,6 +1,6 @@
 [package]
 name = "sharp-luau"
-version = "0.1.0"
+version = "2.2.0-dev"
 edition = "2021"
 rust-version = "1.91"
 description = "Checks Roblox games: a memory-safe Luau error finder, interpreter and server for a Studio plugin"
