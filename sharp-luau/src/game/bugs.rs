@@ -55,12 +55,12 @@ impl<'a> Checking<'_, 'a> {
             return Vec::new();
         }
         let (Some(from), Some(to)) = (p.token(first), p.token(last)) else { return Vec::new() };
-        let old = p.source[from.start..to.end].to_owned();
+        let old = p.source[from.start()..to.end()].to_owned();
         let text = format!(
             "do local saved, problem = pcall(function() {old} end) \
              if not saved then warn(\"Saving failed: \" .. tostring(problem)) end end"
         );
-        vec![Edit { start: from.start, end: to.end, line: from.line, old, text }]
+        vec![Edit { start: from.start(), end: to.end(), line: from.line, old, text }]
     }
 
     /// Is the name `ok` never looked at again after `from`, in the function around `inside`?

@@ -172,8 +172,9 @@ fn read<'a>(script: &Script<'a>) -> Read<'a> {
 }
 
 /// What was read takes about 20 times as much room as the text. The check needs it again after everything is learned,
-/// but in a large game reading a script twice costs less than keeping all of them: only the first ones are kept.
-const KEPT_TEXT: usize = 2 << 20;
+/// but in a very large game reading a script twice is better than running out of memory: only the first ones are kept.
+/// With a smaller number here, the program for Windows got slower.
+const KEPT_TEXT: usize = 16 << 20;
 
 /// For each text, in order, whether what is read of it can stay.
 fn may_stay(kept: &mut usize, source: &str) -> bool {

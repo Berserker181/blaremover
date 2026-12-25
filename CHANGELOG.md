@@ -5,6 +5,9 @@ The version is in the plugin under **Help > Copy details for help**. Everything 
 ## 2.2.0-dev (not released yet)
 
 - **Much quicker after an edit.** The program remembers what it learned, and checks only the scripts that a change can matter to.
+- **Large games are checked quicker, with less memory.** Scripts with thousands of event handlers no longer take many times as long, and a game of 10,000 scripts takes 40% less memory.
+- **`sharp-luau serve --timings`** shows where the time and the memory of each check go. For whoever works on the checker, or has a game that takes long.
+- **For the tests only:** the crate `cap` 0.1.2 (MIT OR Apache-2.0) counts what the program asks for, because our own code has no `unsafe` to do that. It isn't in the program.
 - **A script that stops in the middle** is shown where its code ends. An empty line or a comment below no longer makes it a new problem.
 - **Several Studio windows at once** no longer mix, and neither do their playtests.
 - **Two scripts with the same name** in one place stay two scripts.

@@ -263,6 +263,16 @@ The numbers are good to compare two versions on one computer. Times differ by so
 notices any change. `sharp-luau/benches/checker.rs` measures the checker, `tests/benchmark.luau` the plugin in
 the stand-in, and the self-test prints times from the real Studio.
 
+Three more ways to look closer:
+
+    sharp-luau serve --timings
+    cargo run --release --example findings -- --timings < LIST > findings.jsonl
+    cargo bench --bench checker -- lost-lines LIST nevermore --timings
+
+The first prints a table after each check that Studio asks for. `LIST` has the scripts of real projects, as described in
+`sharp-luau/examples/findings.rs`. `lost-lines` loses one line of a real project after the other.
+`sharp-luau/tests/memory.rs` counts all memory, and fails if the table misses more than a tenth of it.
+
 **Measure the program for Windows too.** Something that is quick on Linux can be slow there: a value that belongs to a
 thread (`thread_local!`) made every check many times slower, and no test on Linux saw it. With Wine and mingw-w64:
 

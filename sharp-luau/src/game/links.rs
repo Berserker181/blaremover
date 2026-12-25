@@ -308,8 +308,13 @@ impl<'a> Checking<'_, 'a> {
     /// The fix for a call that needs the other separator.
     fn swap(&self, index: At, right: &str, todo: String) -> Problem {
         let token = self.p.token(index + 1).expect("the separator was read before");
-        let edit =
-            Edit { start: token.start, end: token.end, text: right.into(), line: token.line, old: token.value.into() };
+        let edit = Edit {
+            start: token.start(),
+            end: token.end(),
+            text: right.into(),
+            line: token.line,
+            old: token.value.into(),
+        };
         Problem { todo: Some(todo), edits: vec![edit], ..Problem::new("wrong-call", self.p.line(index)) }
     }
     fn wrong_dot(&self, index: At) -> Problem {

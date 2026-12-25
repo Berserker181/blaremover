@@ -406,7 +406,7 @@ impl<'a> Checking<'_, 'a> {
 /// Code pushed a long way to the right or down.
 fn is_out_of_sight(source: &str, token: &Token, before: Option<&Token>) -> bool {
     let mut gap = 0;
-    for byte in source.as_bytes()[..token.start].iter().rev() {
+    for byte in source.as_bytes()[..token.start()].iter().rev() {
         gap += match byte {
             b' ' => 1,
             b'\t' => 4,
@@ -414,12 +414,12 @@ fn is_out_of_sight(source: &str, token: &Token, before: Option<&Token>) -> bool 
         };
     }
     let is_empty = |before: &Token| {
-        let between = &source.as_bytes()[before.end..token.start];
+        let between = &source.as_bytes()[before.end()..token.start()];
         between.iter().all(|byte| byte.is_ascii_whitespace() || *byte == 0x0b)
     };
     // The token before may be a long text, so count from its end.
     let is_far = |before: &Token| {
-        let lines = source.as_bytes()[before.end..token.start].iter().filter(|byte| **byte == b'\n').count();
+        let lines = source.as_bytes()[before.end()..token.start()].iter().filter(|byte| **byte == b'\n').count();
         lines >= TALL_GAP as usize && is_empty(before)
     };
     gap >= LONG_GAP || before.is_some_and(is_far)

@@ -163,7 +163,7 @@ impl<'a> Checking<'_, 'a> {
     // Building fixes ---------------------------------------------------------------------------
 
     pub fn insert_after(&self, index: At, text: String) -> Edit {
-        let (end, line) = self.p.token(index).map_or((0, 1), |token| (token.end, token.line));
+        let (end, line) = self.p.token(index).map_or((0, 1), |token| (token.end(), token.line));
         Edit { start: end, end, text, line, old: String::new() }
     }
 
@@ -198,7 +198,7 @@ impl<'a> Checking<'_, 'a> {
         let edit = if next.line == p.line(bracket) {
             self.insert_after(bracket, format!(" {}", statements.join(" ")))
         } else {
-            let before = &p.source[..next.start];
+            let before = &p.source[..next.start()];
             let mut indent = before[before.trim_end_matches([' ', '\t']).len()..].to_owned();
             if p.code(func.first) == "end" {
                 indent.push('\t');
@@ -421,8 +421,8 @@ impl<'a> Checking<'_, 'a> {
             let Some(value) = p.token(index + 2).filter(|value| value.kind == Kind::Number) else { continue };
             if util::number(value.value).is_some_and(|number| number < 60.0) && p.code(index + 3) != "*" {
                 let edit = Edit {
-                    start: value.start,
-                    end: value.end,
+                    start: value.start(),
+                    end: value.end(),
                     text: "60".into(),
                     line: value.line,
                     old: value.value.into(),
@@ -707,7 +707,7 @@ impl<'a> Checking<'_, 'a> {
                 ("GetChatForUserAsync", ":") => {
                     let edit = Edit {
                         text: "GetNonChatStringForUserAsync".into(),
-                        start: p.token(index).map_or(0, |token| token.start),
+                        start: p.token(index).map_or(0, |token| token.start()),
                         old: value.into(),
                         ..self.insert_after(index, String::new())
                     };

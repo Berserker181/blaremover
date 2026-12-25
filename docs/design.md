@@ -147,7 +147,7 @@ After an edit most of this would come out the same, so `game/session.rs` keeps i
 - **Every fact about other scripts is asked for in one place,** `Ask` in `game/whole.rs`. Examples are "all functions called `give`", "what the module `Shop` offers" and "who listens to this remote". The check of a script writes down what it asked, also when the answer was "nothing". Nobody has to keep a list of who depends on whom by hand.
 - **Each step says which kinds of facts it reads.** Reading another kind stops the program, so a new check can't forget it.
 - **After a change** the changed scripts are read again. What they said before is compared with what they say now, without line numbers. A script is checked again if it changed itself, or asked for a fact that is different now. So a comment, or the inside of a function that does the same for others, leaves all other scripts alone.
-- **What is known about the whole game is never repaired,** only made again from what the scripts say. That takes a few milliseconds for 2,000 scripts, and can't be a little wrong after a thousand edits.
+- **What is known about the whole game is made again,** from what the scripts say, and not repaired. That takes a few milliseconds for 2,000 scripts, and can't be a little wrong after a thousand edits. There is one exception, because it took the most time: which functions each call means (`Graph` in `game/known.rs`). It stays if every script still has the same functions, and only the calls of the scripts that changed are replaced. A test makes 3,000 changes, and compares it with a new one after each.
 - **Facts that go through many calls** ("does this filter text, itself or through what it calls?") are compared before and after for every function. Modules that need each other in a circle count as one group: if the group is different, whoever asked about one of them is checked again.
 - **What follows from the whole game is kept by the place of each function.** So it is only used again if every script has the same functions in the same order. Two handlers without a name that change places look alike by name, and got each other's facts before.
 - **If we aren't sure, everything is checked.** That happens the first time, when more than half of the scripts changed, and when too many old texts are kept.
@@ -157,6 +157,14 @@ After an edit most of this would come out the same, so `game/session.rs` keeps i
 
 On the computer where it was made (4 cores), a check after an edit in a made-up game of 2,000 scripts took 652 ms before, and takes 3 ms now, or 25 ms if the
 edit matters to other scripts. With 10,000 scripts it is 14 ms and 140 ms. Reading the scripts in Studio and sending them isn't in these numbers.
+
+## Large games (2026-12-25)
+
+- **No search through everything, once for each thing.** That was behind every slow case: which functions are around a line, the last `pcall` before a line, who else uses a stored value, and the right spelling of a name. Each now has a list that leads straight to what matters. Such a case hides in small games, so `bench` has games of eight shapes with up to 20,000 scripts.
+- **Work that nobody sees isn't done.** A game only shows the lint's errors, so its warnings aren't worked out.
+- **In very large games, what was read of a script is thrown away, and read again for its check.** It takes about 20 times as much room as the text. The first 16 MB of texts stay, so only games with thousands of long scripts are read twice. With a limit of 2 MB, 5,000 scripts took 40% of the memory, but the Windows program (in Wine) needed 40% more time for the first check and 50% more after an edit.
+- **What still grows faster than the game:** thousands of modules that all need each other in one circle, and thousands of lines in one function that each use the same value twice through calls. Luau's own limits and good sense keep real games away from both.
+- **To see where the time goes:** `sharp-luau serve --timings`. Rules that are checked in one go share a line. The times are of all cores together, and a thread that waits for another one counts too. Measuring costs nothing when it is off.
 
 ## The panel (2026-12-25)
 

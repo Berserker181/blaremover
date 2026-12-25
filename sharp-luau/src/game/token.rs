@@ -17,11 +17,22 @@ pub struct Token<'a> {
     /// For text, what is between the quotes, as written.
     pub value: &'a str,
     pub line: u32,
-    /// Where it is in the source, in bytes. `end` is just after it.
-    pub start: usize,
-    pub end: usize,
+    /// Where it is in the source, in bytes. There is one of these for each word of a game, so they are small numbers: no
+    /// script has 4 GB.
+    from: u32,
+    to: u32,
     /// Part of an interpolated string.
     pub joined: bool,
+}
+
+impl Token<'_> {
+    pub fn start(&self) -> usize {
+        self.from as usize
+    }
+    /// Just after it.
+    pub fn end(&self) -> usize {
+        self.to as usize
+    }
 }
 
 const SYMBOLS: &[&str] =
@@ -62,7 +73,7 @@ impl<'a> Reader<'a> {
 
     fn add(&mut self, kind: Kind, value: &'a str, line: u32, start: usize, joined: bool) {
         let joined = joined || !self.braces.is_empty();
-        self.tokens.push(Token { kind, value, line, start, end: self.at, joined });
+        self.tokens.push(Token { kind, value, line, from: start as u32, to: self.at as u32, joined });
     }
 
     fn count_lines(&mut self, text: &str) {
