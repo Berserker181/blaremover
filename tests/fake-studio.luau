@@ -357,9 +357,35 @@ local function newStudio(options: any?): any
 	end
 	inside[services.Players].props.GetPlayers = function() return services.Players:GetChildren() end
 	services.RunService = { IsRunning = function() return set.running == true end, IsServer = function() return set.server ~= false end }
+	-- The program is opened again. It knows nothing about the checks from before.
+	function studio.restartProgram()
+		local started: { [string]: boolean } = {}
+		studio.answer = function(path, status, body, asked)
+			if path == "/start" then
+				started[Json.decode(body).check] = true
+			elseif path ~= "/report" and path ~= "/reports" and not started[Json.decode(asked).check] then
+				return 410, '{"error":"The checker program was restarted. Check your game again."}'
+			end
+			return status, body
+		end
+	end
 	studio.setRunning = function(on) set.running = on end
 	services.TextService = { GetTextBoundsAsync = function() return { X = 7, Y = 14 } end }
 	services.ScriptContext = { Error = signal() }
+	local activeChanged, active = signal(), nil
+	services.StudioService = setmetatable({ GetPropertyChangedSignal = function(_, name)
+		assert(name == "ActiveScript")
+		return activeChanged
+	end }, { __index = function(_, key)
+		assert(key == "ActiveScript", key)
+		return active
+	end })
+	-- The person goes to the tab of this script, or away from all scripts.
+	function studio.openScript(target)
+		active = target
+		activeChanged.fire()
+		studio.wait(0.1)
+	end
 	studio.testing = { EditModeActive = true, changed = signal() }
 	services.StudioTestService = setmetatable({ GetPropertyChangedSignal = function(_, name)
 		assert(name == "EditModeActive")
@@ -388,7 +414,7 @@ local function newStudio(options: any?): any
 			table.insert(studio.requests, path)
 			local status, body = coroutine.yield("http", path, request.Body)
 			if not status then error("HttpError: ConnectFail") end
-			if studio.answer then status, body = studio.answer(path, status, body) end
+			if studio.answer then status, body = studio.answer(path, status, body, request.Body) end
 			return { Success = status == 200, StatusCode = status, Body = body }
 		end,
 	}
@@ -488,6 +514,7 @@ local function newStudio(options: any?): any
 		Color3 = { new = record("Color3"), fromRGB = record("Color3") }, UDim = { new = record("UDim") },
 		UDim2 = { new = record("UDim2"), fromScale = record("UDim2") },
 		Font = { fromEnum = record("Font") }, DockWidgetPluginGuiInfo = { new = record("Info") },
+		version = function() return "0.751.0.1" end,
 		settings = function()
 			return { Studio = { ThemeChanged = studio.themeChanged, Theme = { GetColor = function(_, color)
 				studio.colors += 1
@@ -506,9 +533,19 @@ local function newStudio(options: any?): any
 				local function checkKey(name)
 					assert(not string.find(tostring(name), '[."\n\\]'), "this key damages the settings file: " .. tostring(name))
 				end
+				-- Studio also turns lists into maps, and a backslash in a value damages the file too.
+				local function asMap(list)
+					local map = {}
+					for name, inner in list do
+						checkKey(name)
+						assert(type(inner) ~= "string" or not string.find(inner, '["\n\\]'), "this value damages the settings file")
+						map[tostring(name)] = if type(inner) == "table" then asMap(inner) else inner
+					end
+					return map
+				end
 				checkKey(key)
 				if type(value) == "table" then
-					for name in value do checkKey(name) end
+					value = asMap(value)
 				end
 				studio.files[key] = if value == nil then nil elseif next(value) == nil then "{}" else Json.encode(value)
 			end,

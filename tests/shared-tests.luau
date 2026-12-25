@@ -293,4 +293,91 @@ do
 			equal(P.Program.clean(once), once)
 		end
 	end)
+
+	-- Fixes
+	test("unit", "edits are put in from any order, and only where the old text is", function()
+		local edits = { { start = 6, ["end"] = 7, old = "c", text = "C!", line = 1 }, { start = 0, ["end"] = 0, old = "", text = "> ", line = 1 } }
+		equal(P.Fixes.apply("a b x\nc d", edits), "> a b x\nC! d")
+		equal(P.Fixes.apply("a b xc d", edits), nil)
+		equal(P.Fixes.apply("abc", {}), "abc")
+	end)
+	test("invalid input", "edits that overlap, run past the end or lie about their length are refused", function()
+		for _, edits in {
+			{ { start = 0, ["end"] = 2, old = "ab", text = "x", line = 1 }, { start = 1, ["end"] = 3, old = "bc", text = "y", line = 1 } },
+			{ { start = 2, ["end"] = 9, old = "c", text = "x", line = 1 } },
+			{ { start = 9, ["end"] = 9, old = "", text = "x", line = 1 } },
+		} do
+			equal(P.Fixes.apply("abc", edits :: any), nil)
+		end
+	end)
+	test("unit", "a preview says what is added and what is changed", function()
+		equal(P.Fixes.preview({ { start = 0, ["end"] = 0, old = "", text = " new()\n", line = 3 }, { start = 5, ["end"] = 6, old = "5", text = "60", line = 4 } }), "Line 3: add this\nnew()\n\nLine 4: change this\n5\nto this\n60")
+	end)
+
+	-- Search words
+	test("unit", "a minus leaves something out, and quotes keep words together", function()
+		local one = finding({ title = "Endless loop", where = "Workspace.Door", code = "while true do" })
+		for text, wanted in {
+			["loop -door"] = false, ["loop -window"] = true, ['"true do"'] = true, ['"do true"'] = false, ['-"true do"'] = false,
+			["-"] = true, ['"'] = true, ['"endless'] = true, ["--"] = true,
+		} do
+			equal(P.Report.matches(one, { text = text, new = false }), wanted, text)
+		end
+	end)
+
+	-- Saved searches and moving settings
+	local view = { name = 'a "b" \\ c', text = 'a "b" \\ c\n.', labels = { "Bug" }, new = true, fixable = false }
+	test("persistence", "saved searches with any text come back the same, and don't damage the file", function()
+		local disk = store({})
+		P.Settings.new(disk, "1"):saveView(view)
+		local function look(value)
+			if type(value) == "table" then
+				for key, inner in value do look(key) look(inner) end
+			elseif type(value) == "string" then
+				assert(not string.find(value, '["\n\\]'), value)
+			end
+		end
+		look(disk.files)
+		equal(P.Settings.new(disk, "2").views, { view })
+	end)
+	test("edge case", "saving the same search twice keeps one, and there is a limit", function()
+		local settings = P.Settings.new(store({}), "1")
+		settings:saveView(view)
+		settings:saveView(view)
+		equal(#settings.views, 1)
+		for index = 1, 50 do settings:saveView({ name = "n" .. index, text = "", labels = {}, new = false, fixable = false }) end
+		equal(#settings.views, 20)
+		equal(settings.views[20].name, "n50")
+	end)
+	test("persistence", "exported settings can be imported, and add to what is ignored", function()
+		local first, second = P.Settings.new(store({}), "1"), P.Settings.new(store({}), "1")
+		first:set("watch", false)
+		first:turnOff("odd-name", true)
+		first:saveView(view)
+		first:ignore("a")
+		second:ignore("b")
+		equal(second:import(first:export()), true)
+		equal({ second:get("watch"), second:get("models"), second:isOff("odd-name"), second:isIgnored("a"), second:isIgnored("b") }, { false, true, true, true, true })
+		equal(second.views, { view })
+		equal(second:import("  \n" .. first:export() .. "\n"), true, "with space around it")
+	end)
+	test("invalid input", "damaged exports are refused completely, or only their good parts are used", function()
+		local settings = P.Settings.new(store({}), "1")
+		for _, text in { "", "x", "null", "[]", "{}", '{"chatRuleChecker":2}', string.rep("[", 5000) } do equal(settings:import(text), false, text) end
+		equal(settings:import('{"chatRuleChecker":1,"values":{"watch":"no","models":false,"evil":true},"off":[5,"odd-name","../x"],"views":[1,{"name":5}],"ignored":["zz",7]}'), true)
+		equal({ settings:get("watch"), settings:get("models"), settings:isOff("odd-name"), #settings.views }, { true, false, true, 0 })
+	end)
+
+	-- Where to start
+	test("unit", "the advice picks the most useful first step", function()
+		local broken = finding({ rule = "broken-script", where = "A.Half", line = 7 })
+		local hidden = finding({ rule = "hidden-code", label = "Hidden code", where = "A.Car" })
+		local easy = finding({ fixable = true })
+		equal(P.Report.advice({}), nil)
+		equal(P.Report.advice({ finding({}) }), nil, "one problem needs no advice")
+		equal(P.Report.advice({ finding({}), hidden, broken }).place.finding, broken)
+		equal(P.Report.advice({ finding({}), easy, easy, hidden }).place.finding, hidden)
+		equal(P.Report.advice({ finding({}), easy, easy }).fixable, true)
+		equal(P.Report.advice({ finding({}), finding({ rule = "s", label = "Hackable", where = "A.Shop" }) }).place.where, "A.Shop")
+	end)
 end

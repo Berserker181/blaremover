@@ -74,17 +74,32 @@ end)()
 local SettingsModule = (function()
 -- What the plugin remembers after Studio is closed. Everything that is read is checked first, because the file can be damaged, and other versions of the plugin write to it too.
 
+local HttpService = game:GetService("HttpService")
+
 local Settings = {}
 Settings.__index = Settings
 
 local KEY = "ChatRuleChecker_Settings"
+local OFF_KEY, VIEWS_KEY = "ChatRuleChecker_Off", "ChatRuleChecker_Views"
+local MOST_VIEWS, LONGEST_TEXT = 20, 200
+-- Goes up when older versions could no longer read what `export` makes.
+local FORMAT = 1
 local DEFAULTS = {
 	watch = true, -- Check again by itself when a script changes.
 	models = true, -- Look at models as they are added.
 	playtest = true, -- Collect errors and wrong spawns during a playtest.
 }
 
-type Settings = typeof(setmetatable({} :: { plugin: any, values: { [string]: boolean }, ignoredKey: string, ignored: { [string]: boolean } }, Settings))
+-- A saved search.
+type View = { name: string, text: string, labels: { string }, new: boolean, fixable: boolean }
+type Settings = typeof(setmetatable({} :: {
+	plugin: any,
+	values: { [string]: boolean },
+	off: { [string]: boolean }, -- Names of the rules that the person turned off, in every game.
+	views: { View },
+	ignoredKey: string,
+	ignored: { [string]: boolean },
+}, Settings))
 
 -- Studio's settings file can be damaged by keys with dots, quotes, line ends or backslashes, and code is full of those. So only a short code made from the text is kept.
 function Settings.code(text: string): string
@@ -97,9 +112,42 @@ function Settings.code(text: string): string
 	return string.format("%08x%08x", first, second)
 end
 
+-- Quotes and backslashes in values damage the file too, so everything unusual is written as its number.
+local function pack(text: string): string
+	return (string.gsub(text, "[^%w _-]", function(letter)
+		return string.format("%%%02x", string.byte(letter))
+	end))
+end
+local function unpack(text: string): string
+	return (string.gsub(text, "%%(%x%x)", function(number)
+		return string.char(tonumber(number, 16) :: number)
+	end))
+end
+
+local function isRule(name: any): boolean
+	return type(name) == "string" and string.find(name, "^[%w-]+$") ~= nil
+end
+local function isCode(key: any): boolean
+	return type(key) == "string" and #key == 16 and not string.find(key, "%X")
+end
+-- Turns something that was saved or pasted into a saved search, or nil if it isn't one.
+local function readView(value: any, read: (string) -> string): View?
+	if type(value) ~= "table" or type(value.name) ~= "string" or type(value.text) ~= "string" or type(value.labels) ~= "table" then
+		return nil
+	end
+	local labels = {}
+	for _, label in value.labels do
+		if type(label) == "string" then
+			table.insert(labels, read(label))
+		end
+	end
+	table.sort(labels)
+	return { name = string.sub(read(value.name), 1, LONGEST_TEXT), text = string.sub(read(value.text), 1, LONGEST_TEXT), labels = labels, new = value.new == true, fixable = value.fixable == true }
+end
+
 -- `place` names the game, so that each game has its own list of ignored problems.
 function Settings.new(plugin: any, place: string): Settings
-	local self = setmetatable({ plugin = plugin, values = {}, ignoredKey = "ChatRuleChecker_Ignored_" .. place, ignored = {} }, Settings)
+	local self = setmetatable({ plugin = plugin, values = {}, off = {}, views = {}, ignoredKey = "ChatRuleChecker_Ignored_" .. place, ignored = {} }, Settings)
 	self:load()
 	return self
 end
@@ -115,11 +163,26 @@ function Settings.load(self: Settings)
 	for name, default in DEFAULTS do
 		self.values[name] = if type(values[name]) == "boolean" then values[name] else default
 	end
+	self.off = {}
+	for rule, value in read(OFF_KEY) do
+		if isRule(rule) and value == true then
+			self.off[rule] = true
+		end
+	end
+	-- Studio gives lists back as maps, with numbers written as text.
+	local saved, views = read(VIEWS_KEY), {}
+	for index = 1, MOST_VIEWS do
+		local view = readView(saved[tostring(index)] or saved[index], unpack)
+		if view then
+			table.insert(views, view)
+		end
+	end
+	self.views = views
 	self.ignored = {}
 	for key, value in read(self.ignoredKey) do
 		if type(key) == "string" and value == true then
 			-- Versions before 2026-12-25 kept the text itself.
-			self.ignored[if #key == 16 and not string.find(key, "%X") then key else Settings.code(key)] = true
+			self.ignored[if isCode(key) then key else Settings.code(key)] = true
 		end
 	end
 end
@@ -145,14 +208,110 @@ function Settings.isIgnored(self: Settings, key: string): boolean
 	return self.ignored[Settings.code(key)] == true
 end
 
-function Settings.ignore(self: Settings, key: string)
-	self.ignored[Settings.code(key)] = true
+function Settings.ignore(self: Settings, keys: string | { string })
+	for _, key in if type(keys) == "table" then keys else { keys } do
+		self.ignored[Settings.code(key)] = true
+	end
 	write(self, self.ignoredKey, self.ignored)
 end
 
 function Settings.showIgnored(self: Settings)
 	self.ignored = {}
 	write(self, self.ignoredKey, self.ignored)
+end
+
+function Settings.isOff(self: Settings, rule: string): boolean
+	return self.off[rule] == true
+end
+
+function Settings.turnOff(self: Settings, rule: string, off: boolean)
+	assert(isRule(rule), "not the name of a rule")
+	self.off[rule] = if off then true else nil
+	write(self, OFF_KEY, self.off)
+end
+
+local function writeViews(self: Settings)
+	local list = {}
+	for index, view in self.views do
+		local labels = {}
+		for place, label in view.labels do
+			labels[tostring(place)] = pack(label)
+		end
+		list[tostring(index)] = { name = pack(view.name), text = pack(view.text), labels = labels, new = view.new, fixable = view.fixable }
+	end
+	write(self, VIEWS_KEY, list)
+end
+
+-- A search with the same name is replaced. The oldest one makes room.
+function Settings.saveView(self: Settings, view: View)
+	self:removeView(view.name)
+	table.insert(self.views, view)
+	if #self.views > MOST_VIEWS then
+		table.remove(self.views, 1)
+	end
+	writeViews(self)
+end
+
+function Settings.removeView(self: Settings, name: string)
+	for index, view in self.views do
+		if view.name == name then
+			table.remove(self.views, index)
+			break
+		end
+	end
+	writeViews(self)
+end
+
+local function names(set: { [string]: boolean }): { string }
+	local list = {}
+	for name in set do
+		table.insert(list, name)
+	end
+	table.sort(list)
+	return list
+end
+
+-- Everything as text, to use on another computer or to give to the rest of the team.
+function Settings.export(self: Settings): string
+	return HttpService:JSONEncode({ chatRuleChecker = FORMAT, values = self.values, off = names(self.off), views = self.views, ignored = names(self.ignored) })
+end
+
+-- Takes over what `export` made. What was ignored and saved here stays. Returns false if it isn't such a text.
+function Settings.import(self: Settings, text: string): boolean
+	local ok, data = pcall(function()
+		return HttpService:JSONDecode(text)
+	end)
+	if not ok or type(data) ~= "table" or data.chatRuleChecker ~= FORMAT then
+		return false
+	end
+	local function part(name: string): { [any]: any }
+		return if type(data[name]) == "table" then data[name] else {}
+	end
+	for name in DEFAULTS do
+		if type(part("values")[name]) == "boolean" then
+			self:set(name, part("values")[name])
+		end
+	end
+	for _, rule in part("off") do
+		if isRule(rule) then
+			self:turnOff(rule, true)
+		end
+	end
+	for _, value in part("views") do
+		local view = readView(value, function(same)
+			return same
+		end)
+		if view then
+			self:saveView(view)
+		end
+	end
+	for _, code in part("ignored") do
+		if isCode(code) then
+			self.ignored[code] = true
+		end
+	end
+	write(self, self.ignoredKey, self.ignored)
+	return true
 end
 
 return Settings
@@ -168,11 +327,14 @@ local Program = {}
 
 -- Studio refuses the address written as numbers.
 local ADDRESS = "http://localhost:34910"
-local PROTOCOL = 2
+local PROTOCOL = 3
 -- Studio refuses requests over 1 MB. Quotes and line ends take twice the space once they're packed.
 local LARGEST_REQUEST, USUAL_BATCH = 1_000_000, 400_000
 
 Program.NOT_RUNNING = "The checker program isn't running. Open ChatRuleChecker, the program you downloaded, then press Check my game again. If Studio asks whether this plugin may use localhost, allow it: that is your own computer."
+
+-- The program doesn't know this check. It was opened again, or other games needed the room.
+Program.RESTARTED = "The checker program was restarted. Check your game again."
 
 type Script = { id: number, name: string, path: string, source: string }
 -- Something the plugin noticed by itself. `object` is its place in the session's list of objects.
@@ -197,6 +359,9 @@ local function ask(path: string, body: string): any
 	end)
 	if not read or type(answer) ~= "table" then
 		error("Something else than the checker program answered. Is another program using port 34910?", 0)
+	end
+	if response.StatusCode == 410 then
+		error(Program.RESTARTED, 0)
 	end
 	if not response.Success then
 		error(tostring(answer.error), 0)
@@ -266,12 +431,57 @@ function Program.reports(place: string): { any }
 	return ask("/reports", HttpService:JSONEncode({ game = place })).events
 end
 
--- Returns the text of the script with this problem fixed, or nil if that didn't work.
-function Program.fix(check: string, finding: number): string?
-	return ask("/fix", HttpService:JSONEncode({ check = check, finding = finding })).source
+-- Tries the fixes of these findings. Returns whether each one solves its problem without making another.
+function Program.tryFixes(check: string, findings: { number }): { boolean }
+	return ask("/fix", HttpService:JSONEncode({ check = check, findings = findings })).good
 end
 
 return Program
+end)()
+
+local FixesModule = (function()
+-- The changes that fix a problem. The checker program says what to change, and this makes the new text itself, so
+-- that what is written is exactly what was shown.
+
+local Fixes = {}
+
+-- `start` and `end` are where the old text begins and ends, in bytes, counted from 0.
+type Edit = { start: number, ["end"]: number, old: string, text: string, line: number }
+
+-- Returns the fixed text, or nil if the edits don't fit this text.
+function Fixes.apply(source: string, edits: { Edit }): string?
+	local ordered = table.clone(edits)
+	table.sort(ordered, function(a, b)
+		return a.start < b.start
+	end)
+	local parts, done = {}, 0
+	for _, edit in ordered do
+		if edit.start < done or edit.start > #source or string.sub(source, edit.start + 1, edit["end"]) ~= edit.old or edit["end"] ~= edit.start + #edit.old then
+			return nil
+		end
+		table.insert(parts, string.sub(source, done + 1, edit.start))
+		table.insert(parts, edit.text)
+		done = edit["end"]
+	end
+	table.insert(parts, string.sub(source, done + 1))
+	return table.concat(parts)
+end
+
+local function trim(text: string): string
+	return (string.gsub(text, "^%s*(.-)%s*$", "%1"))
+end
+
+-- The same changes in words.
+function Fixes.preview(edits: { Edit }): string
+	local parts = {}
+	for _, edit in edits do
+		local text = trim(edit.text)
+		table.insert(parts, if edit.old == "" then `Line {edit.line}: add this\n{text}` else `Line {edit.line}: change this\n{edit.old}\nto this\n{text}`)
+	end
+	return table.concat(parts, "\n\n")
+end
+
+return Fixes
 end)()
 
 local ReportModule = (function()
@@ -357,14 +567,59 @@ function Report.key(finding): string
 	return `{finding.rule}|{finding.where or ""}|{finding.code or ""}`
 end
 
--- Which findings to show. `text` is looked for in everything a person can read about a finding.
-type Filter = { text: string, label: string?, inside: { Instance }?, new: boolean }
+-- Which findings to show. `text` is looked for in everything a person can read about a finding. `labels` and
+-- `label` both have to fit, if they are there. `only` is one script.
+type Filter = { text: string, label: string?, labels: { string }?, inside: { Instance }?, only: Instance?, new: boolean, fixable: boolean? }
+
+-- Searches that are always there.
+Report.PRESETS = {
+	{ name = "Security", text = "", labels = { "Hackable", "Hidden code" }, new = false, fixable = false },
+	{ name = "Roblox rules", text = "", labels = { "Fix this", "Check this", "February 2027", "May 2027" }, new = false, fixable = false },
+	{ name = "Broken things", text = "", labels = { "Bug" }, new = false, fixable = false },
+}
+
+-- "door -shop "wait for"" has three parts. A part with a minus must not be there. Quotes keep words together.
+local lastSearch, lastParts = "", {} :: { { text: string, isOut: boolean } }
+local function readSearch(text: string): { { text: string, isOut: boolean } }
+	if text == lastSearch then
+		return lastParts -- The same search is used for every finding.
+	end
+	local parts, at = {}, 1
+	while true do
+		local start = string.find(text, "%S", at)
+		if not start then
+			break
+		end
+		at = start
+		local isOut = string.sub(text, at, at) == "-"
+		if isOut then
+			at += 1
+		end
+		local part
+		if string.sub(text, at, at) == '"' then
+			local close = string.find(text, '"', at + 1, true) or #text + 1
+			part = string.sub(text, at + 1, close - 1)
+			at = close + 1
+		else
+			part = string.match(text, "^%S*", at) or ""
+			at += #part
+		end
+		if part ~= "" then
+			table.insert(parts, { text = string.lower(part), isOut = isOut })
+		end
+	end
+	lastSearch, lastParts = text, parts
+	return parts
+end
 
 function Report.matches(finding, filter: Filter): boolean
 	if filter.label and finding.label ~= filter.label then
 		return false
 	end
-	if filter.new and not finding.new then
+	if filter.labels and #filter.labels > 0 and not table.find(filter.labels, finding.label) then
+		return false
+	end
+	if (filter.new and not finding.new) or (filter.fixable and not finding.fixable) or (filter.only and finding.target ~= filter.only) then
 		return false
 	end
 	if filter.inside then
@@ -376,17 +631,53 @@ function Report.matches(finding, filter: Filter): boolean
 			return false
 		end
 	end
-	if filter.text == "" then
+	local parts = readSearch(filter.text)
+	if #parts == 0 then
 		return true
 	end
-	-- Every word has to be somewhere, in any order.
+	-- Every part has to be somewhere, in any order.
 	local all = string.lower(table.concat({ finding.title, finding.why, finding.label, finding.where or "", finding.code or "", finding.note or "" }, "\n"))
-	for word in string.gmatch(string.lower(filter.text), "%S+") do
-		if not string.find(all, word, 1, true) then
+	for _, part in parts do
+		if (string.find(all, part.text, 1, true) ~= nil) == part.isOut then
 			return false
 		end
 	end
 	return true
+end
+
+-- What to do first, when there is more than one problem. `place` can be opened, `fixable` means all that have a fix.
+type Advice = { text: string, place: Place?, fixable: boolean? }
+function Report.advice(findings): Advice?
+	if #findings < 2 then
+		return nil
+	end
+	local function start(finding, why: string): Advice
+		local place = { where = finding.where, line = finding.line, target = finding.target, finding = finding }
+		return { text = `Start here: {Report.placeText(place)}. {why}`, place = place }
+	end
+	local fixable = 0
+	for _, finding in findings do
+		if finding.rule == "broken-script" then
+			return start(finding, "Nothing in this script runs until this is fixed.")
+		end
+		fixable += if finding.fixable then 1 else 0
+	end
+	local groups = Report.group(findings)
+	for _, group in groups do
+		if group.label == "Hidden code" then
+			return start(group.places[1].finding, "Hidden code can change everything else, so look at it first.")
+		end
+	end
+	if fixable > 1 then
+		return { text = `Start here: {fixable} problems can be fixed for you.`, fixable = true }
+	end
+	for _, group in groups do
+		if group.meet then
+			local meet = group.meet
+			return { text = `Start here: {meet.where}, line {meet.line}. {meet.count} problems meet there, so one fix may solve them all.`, place = { where = meet.where, line = meet.line, target = meet.target, finding = group.places[1].finding } }
+		end
+	end
+	return start(groups[1].places[1].finding, groups[1].title .. ".")
 end
 
 -- How many findings have each label, with the most urgent label first.
@@ -593,7 +884,7 @@ return Objects
 end)()
 
 local ScannerModule = (function()
--- Goes through the game once, and collects every script and everything else that is worth a look.
+-- Goes through the game, and collects every script and everything else that is worth a look.
 
 local ScriptEditorService = game:GetService("ScriptEditorService")
 local TextChatService = game:GetService("TextChatService")
@@ -615,18 +906,30 @@ local SCRIPTS = { Script = true, LocalScript = true, ModuleScript = true }
 -- A back door can keep its asset number in a value object instead of in the code.
 local VALUES = { IntValue = true, NumberValue = true, StringValue = true }
 
--- One script, as the checker program knows it.
+-- One script, as the checker program knows it. It is never changed, only replaced.
 type Known = { target: any, source: string, path: string }
 type Found = {
 	known: { Known },
-	numbers: { string },
+	watched: { Instance }, -- Everything worth a look, in the order of the game.
+	unreadable: { [Instance]: boolean },
+}
+-- What is wrong with things, apart from the text of scripts.
+type Things = {
 	items: { any },
 	objects: { Instance }, -- What the items are about.
-	unread: number,
+	numbers: { string },
 }
 
 function Scanner.isScript(object: Instance): boolean
 	return SCRIPTS[object.ClassName] == true
+end
+
+local LOOKED_AT = { TextBox = true, Tool = true, SpawnLocation = true }
+
+-- Most things in a game are parts and folders, which are never looked at again.
+function Scanner.isWorthALook(object: Instance): boolean
+	local class = object.ClassName
+	return SCRIPTS[class] == true or LOOKED_AT[class] == true or VALUES[class] == true or Objects.isAdminTool(object.Name)
 end
 
 function Scanner.read(target: any): string?
@@ -636,88 +939,119 @@ function Scanner.read(target: any): string?
 	return if ok and type(source) == "string" then source else nil
 end
 
-function Scanner.note(found: Found, rule: string, object: Instance)
-	table.insert(found.objects, object)
-	table.insert(found.items, { rule = rule, where = Program.clean(Paths.of(object)), object = #found.objects })
-	if rule == "unread-script" then
-		found.unread += 1
+function Scanner.pathOf(object: Instance): string
+	return Program.clean(Paths.of(object))
+end
+
+function Scanner.empty(): Found
+	return { known = {}, watched = {}, unreadable = {} }
+end
+
+-- Goes through some objects. `step` runs before each one, and may wait, or stop everything with an error.
+function Scanner.collect(objects: { Instance }, found: Found, step: (Found) -> ())
+	for _, object in objects do
+		step(found)
+		if Scanner.isWorthALook(object) then
+			table.insert(found.watched, object)
+			if Scanner.isScript(object) then
+				local source = Scanner.read(object)
+				if source then
+					table.insert(found.known, { target = object, source = source, path = Scanner.pathOf(object) })
+				else
+					found.unreadable[object] = true
+				end
+			end
+		end
 	end
 end
 
--- Looks at some objects. `step` runs before each one, and may wait, or stop everything with an error.
-function Scanner.look(objects: { Instance }, found: Found, world: any, step: (Found) -> ()): number
+-- Goes through the whole game.
+function Scanner.scan(step: (Found) -> ()): Found
+	local found = Scanner.empty()
+	for _, name in Scanner.PLACES do
+		local ok, service = pcall(function()
+			return game:GetService(name)
+		end)
+		if ok then
+			Scanner.collect(service:GetDescendants(), found, step)
+		end
+	end
+	return found
+end
+
+-- What is wrong with these objects. With a `world`, also what is wrong with the game as a whole. This is quick
+-- enough to do again and again, because only things worth a look are in the list.
+function Scanner.check(watched: { Instance }, unreadable: { [Instance]: boolean }, world: any?, step: () -> ()): Things
+	local things: Things = { items = {}, objects = {}, numbers = {} }
+	local function note(rule: string, object: Instance)
+		table.insert(things.objects, object)
+		table.insert(things.items, { rule = rule, where = Scanner.pathOf(object), object = #things.objects })
+	end
 	local spawns = 0
 	local numbers = {}
-	for _, object in objects do
-		step(found)
+	for _, object in watched do
+		step()
 		local class, name = object.ClassName, object.Name
 		if SCRIPTS[class] then
-			local source = Scanner.read(object)
-			if source then
-				table.insert(found.known, { target = object, source = source, path = Program.clean(Paths.of(object)) })
-			else
-				Scanner.note(found, "unread-script", object)
+			if unreadable[object] then
+				note("unread-script", object)
 			end
 			if Objects.isSuspiciousName(name) then
-				Scanner.note(found, "odd-name", object)
+				note("odd-name", object)
 			end
 			if Objects.neverRuns(object) then
-				Scanner.note(found, "wrong-place-script", object)
+				note("wrong-place-script", object)
 			end
 		elseif VALUES[class] then
 			if string.find(tostring((object :: any).Value), "^%d%d%d%d%d%d+$") then
 				numbers[Program.clean(name)] = true
 			end
 		elseif class == "TextBox" then
-			Scanner.note(found, "text-box", object)
+			note("text-box", object)
 		elseif class == "Tool" then
 			if Objects.isToolWithoutHandle(object) then
-				Scanner.note(found, "tool-handle", object)
+				note("tool-handle", object)
 			end
 		elseif class == "SpawnLocation" then
-			if object:IsDescendantOf(workspace) then
+			if world and object:IsDescendantOf(workspace) then
 				spawns += if Objects.isUsableSpawn(object, world) then 1 else 0
 				for _, rule in Objects.checkSpawn(object, world) do
-					Scanner.note(found, rule, object)
+					note(rule, object)
 				end
 			end
 		end
 		if Objects.isAdminTool(name) then
 			local parent = object.Parent
 			if not (parent and Objects.isAdminTool(Paths.of(parent))) then
-				Scanner.note(found, "admin-tool", object)
+				note("admin-tool", object)
 			end
 		end
 	end
 	for number in numbers do
-		table.insert(found.numbers, number)
+		table.insert(things.numbers, number)
 	end
-	return spawns
+	table.sort(things.numbers)
+	if world and spawns == 0 and Players.CharacterAutoLoads then
+		note("no-spawn", workspace)
+	end
+	if world and TextChatService.ChatVersion == Enum.ChatVersion.LegacyChatService then
+		note("old-chat-system", TextChatService)
+	end
+	return things
 end
 
-function Scanner.empty(): Found
-	return { known = {}, numbers = {}, items = {}, objects = {}, unread = 0 }
-end
-
--- Looks at the whole game.
-function Scanner.scan(step: (Found) -> ()): Found
-	local found, world = Scanner.empty(), Objects.world()
-	local spawns = 0
-	for _, name in Scanner.PLACES do
-		local ok, service = pcall(function()
-			return game:GetService(name)
-		end)
-		if ok then
-			spawns += Scanner.look(service:GetDescendants(), found, world, step)
+-- Whether two looks at the game found the same.
+function Scanner.isSame(a: Things, b: Things): boolean
+	if #a.items ~= #b.items or table.concat(a.numbers, "\n") ~= table.concat(b.numbers, "\n") then
+		return false
+	end
+	for index, item in a.items do
+		local other = b.items[index]
+		if item.rule ~= other.rule or item.where ~= other.where or a.objects[index] ~= b.objects[index] then
+			return false
 		end
 	end
-	if spawns == 0 and Players.CharacterAutoLoads then
-		Scanner.note(found, "no-spawn", workspace)
-	end
-	if TextChatService.ChatVersion == Enum.ChatVersion.LegacyChatService then
-		Scanner.note(found, "old-chat-system", TextChatService)
-	end
-	return found
+	return true
 end
 
 return Scanner
@@ -730,6 +1064,8 @@ local SessionModule = (function()
 local ChangeHistoryService = game:GetService("ChangeHistoryService")
 local ScriptEditorService = game:GetService("ScriptEditorService")
 
+local Fixes = FixesModule
+local Objects = ObjectsModule
 local Paths = PathsModule
 local Program = ProgramModule
 local Report = ReportModule
@@ -742,14 +1078,24 @@ local MOST_UNDO = 50
 
 type Change = { target: any, before: string, after: string }
 type Known = any
+type Set = { [Instance]: boolean }
 type Session = typeof(setmetatable({} :: {
+	-- What the last scan found. `update` keeps it the same as the game.
 	check: string, -- The program's name for this check. Empty before the first one.
 	known: { [number]: Known }, -- By the number that the program knows each script by.
 	idOf: { [Instance]: number },
 	lastId: number,
-	numbers: { string },
-	items: { any },
-	objects: { Instance },
+	watched: { Instance },
+	isWatched: Set,
+	unreadable: Set,
+	things: any,
+	-- What the program and the list of findings don't know yet. This is kept until both do, so nothing gets lost
+	-- when the program is away.
+	changed: Set,
+	unsent: { [number]: boolean },
+	unremoved: { [number]: boolean },
+	isStale: boolean,
+
 	events: { any }, -- From the last playtest.
 	findings: { any },
 	checked: boolean, -- Whether there was a check before, so that something can be new.
@@ -759,69 +1105,121 @@ type Session = typeof(setmetatable({} :: {
 	undone: { { Change } }, -- For redo.
 }, Session))
 
-function Session.new(): Session
-	return setmetatable({
-		check = "", known = {}, idOf = {}, lastId = 0, numbers = {}, items = {}, objects = {}, events = {},
-		findings = {}, checked = false, scripts = 0, unread = 0, done = {}, undone = {},
-	}, Session) :: any
+-- The part of a session that belongs to one scan.
+local function newScan(): any
+	return {
+		check = "", known = {}, idOf = {}, lastId = 0, watched = {}, isWatched = {}, unreadable = {}, things = { items = {}, objects = {}, numbers = {} },
+		changed = {}, unsent = {}, unremoved = {}, isStale = false,
+	}
 end
 
-local function toSend(id: number, item: Known): any
-	return { id = id, name = Program.clean(item.target.Name), path = item.path, source = Program.clean(item.source) }
+function Session.new(): Session
+	local self = newScan()
+	self.events, self.findings, self.checked, self.scripts, self.unread, self.done, self.undone = {}, {}, false, 0, 0, {}, {}
+	return setmetatable(self, Session) :: any
+end
+
+local function doNothing() end
+
+local function watch(self: Session, object: Instance)
+	if not self.isWatched[object] then
+		self.isWatched[object] = true
+		table.insert(self.watched, object)
+	end
+end
+
+-- Sends the program what it doesn't know yet. A script that is too large to send counts as one that can't be read.
+local function sendChanges(self: Session, sent: ((number, number) -> ())?)
+	local gone, scripts = {}, {}
+	for id in self.unremoved do
+		table.insert(gone, id)
+	end
+	for id in self.unsent do
+		local item = self.known[id]
+		table.insert(scripts, { id = id, name = Program.clean(item.target.Name), path = item.path, source = Program.clean(item.source) })
+	end
+	table.sort(scripts, function(a, b)
+		return a.id < b.id
+	end)
+	if #gone > 0 then
+		Program.remove(self.check, gone)
+		table.clear(self.unremoved)
+	end
+	local refused = Program.send(self.check, scripts, if sent then function(count)
+		sent(count, #scripts)
+	end else nil)
+	table.clear(self.unsent)
+	for _, script in refused do
+		local target = self.known[script.id].target
+		self.known[script.id], self.idOf[target] = nil, nil
+		self.unreadable[target] = true
+	end
 end
 
 -- Asks the program to check everything that was sent, and keeps the answer. What is new stays marked until the
 -- person starts the next check.
 local function recheck(self: Session, started: boolean?)
-	local items = table.clone(self.items)
+	local items = table.clone(self.things.items)
 	table.move(self.events, 1, #self.events, #items + 1, items)
-	local answer = Program.check(self.check, self.numbers, items)
+	local answer = Program.check(self.check, self.things.numbers, items)
 	local before = {}
 	for _, finding in self.findings do
 		before[Report.key(finding)] = finding.new
 	end
 	for _, finding in answer.findings do
 		local item = self.known[finding.script]
-		finding.target = if item then item.target else self.objects[finding.object]
+		finding.item = item
+		finding.target = if item then item.target else self.things.objects[finding.object]
 		for _, step in finding.path or {} do
 			step.target = self.known[step.script].target
 		end
+		-- A script with odd bytes was sent with question marks instead, so its fix would damage it.
+		finding.fixable = finding.edits ~= nil and item ~= nil and Program.clean(item.source) == item.source
 		local wasNew = before[Report.key(finding)]
 		finding.new = self.checked and (wasNew == nil or (wasNew and not started))
 	end
-	self.checked = true
-	self.findings, self.scripts = answer.findings, answer.scripts
+	self.checked, self.isStale = true, false
+	self.findings, self.scripts, self.unread = answer.findings, answer.scripts, 0
+	for _, item in self.things.items do
+		self.unread += if item.rule == "unread-script" then 1 else 0
+	end
 end
 
 -- Reads and checks the whole game. If it stops halfway, everything stays as it was.
-function Session.scan(self: Session, step: (any) -> (), sent: (number, number) -> ())
+function Session.scan(self: Session, step: (number) -> (), sent: (number, number) -> ())
 	-- Ask this first, so that nobody waits for the reading if the program isn't there.
 	local check = Program.start()
+	local old: any = {}
 	local ok, problem = pcall(function()
-		local found = Scanner.scan(step)
-		local scripts, idOf = {}, {}
+		local found = Scanner.scan(function(found)
+			step(#found.known)
+		end)
+		local scan = newScan()
+		scan.check, scan.lastId, scan.unreadable = check, #found.known, found.unreadable
 		for id, item in found.known do
-			scripts[id] = toSend(id, item)
-			idOf[item.target] = id
+			scan.known[id], scan.idOf[item.target], scan.unsent[id] = item, id, true
 		end
-		sent(0, #scripts)
-		for _, refused in Program.send(check, scripts, function(count)
-			sent(count, #scripts)
-		end) do
-			Scanner.note(found, "unread-script", found.known[refused.id].target)
+		for name, value in scan do
+			old[name] = (self :: any)[name];
+			(self :: any)[name] = value
 		end
-		local old = { check = self.check, known = self.known, idOf = self.idOf, lastId = self.lastId, numbers = self.numbers, items = self.items, objects = self.objects, unread = self.unread }
-		self.check, self.known, self.idOf, self.lastId = check, found.known, idOf, #found.known
-		self.numbers, self.items, self.objects, self.unread = found.numbers, found.items, found.objects, found.unread
-		local answered, why = pcall(recheck, self, true)
-		if not answered then
-			for name, value in old :: any do
-				(self :: any)[name] = value
-			end
-			error(why, 0)
+		for _, object in found.watched do
+			watch(self, object)
 		end
-		check = old.check
+		sent(0, #found.known)
+		sendChanges(self, sent)
+		self.things = Scanner.check(self.watched, self.unreadable, Objects.world(), function()
+			step(#found.known)
+		end)
+		recheck(self, true)
 	end)
+	if ok then
+		check = old.check
+	else
+		for name, value in old do
+			(self :: any)[name] = value
+		end
+	end
 	-- Now `check` is the one that isn't needed any more.
 	if check ~= "" then
 		pcall(Program.finish, check)
@@ -835,43 +1233,106 @@ function Session.isEmpty(self: Session): boolean
 	return self.check == ""
 end
 
--- Takes over what changed in the game since the last check. Returns whether anything did.
-function Session.update(self: Session, changed: { [Instance]: boolean }): boolean
+-- Whether something changed that isn't in the list of findings yet.
+function Session.isBehind(self: Session): boolean
+	return self.isStale or next(self.changed) ~= nil
+end
+
+-- Notes what became of one thing in the game.
+local function takeOver(self: Session, target: Instance)
+	local id = self.idOf[target]
+	local isHere = target:IsDescendantOf(game)
+	local source = if isHere and Scanner.isScript(target) then Scanner.read(target) else nil
+	if isHere and Scanner.isWorthALook(target) then
+		watch(self, target)
+	end
+	self.unreadable[target] = if isHere and Scanner.isScript(target) and not source then true else nil
+	if source then
+		local old, path = self.known[id or 0], Scanner.pathOf(target)
+		if old and old.source == source and old.path == path then
+			return
+		end
+		if not id then
+			self.lastId += 1
+			id = self.lastId
+			self.idOf[target] = id
+		end
+		self.known[id], self.unsent[id] = { target = target, source = source, path = path }, true
+		self.isStale = true
+	elseif id then
+		self.known[id], self.idOf[target], self.unsent[id] = nil, nil, nil
+		self.unremoved[id] = true
+		self.isStale = true
+	end
+end
+
+-- The program was opened again and knows nothing, so it gets everything once more.
+local function startAgain(self: Session)
+	self.check = Program.start()
+	self.isStale = true
+	table.clear(self.unremoved)
+	for id in self.known do
+		self.unsent[id] = true
+	end
+end
+
+-- Runs something that needs the program, and once more if the program was restarted.
+local function withProgram(self: Session, work: () -> ())
+	local ok, problem = pcall(work)
+	if not ok and problem == Program.RESTARTED then
+		startAgain(self)
+		work()
+	elseif not ok then
+		error(problem, 0)
+	end
+end
+
+-- Makes the list fit the game again. `changed` is what surely needs a look, but names, spawns and everything else
+-- that Studio is quiet about are compared too. `step` runs between small pieces of work and may wait.
+-- Returns whether the findings changed. If it stops with an error, the next call carries on where this one stopped.
+function Session.update(self: Session, changed: { [Instance]: boolean }, step: (() -> ())?): boolean
 	if self.check == "" then
 		return false
 	end
-	local scripts, gone = {}, {}
+	local pause = step or doNothing
 	for target in changed do
-		local id = self.idOf[target]
-		if not target:IsDescendantOf(game) then
-			if id then
-				table.insert(gone, id)
-				self.known[id], self.idOf[target] = nil, nil
-			end
-			continue
-		end
-		local source = Scanner.read(target)
-		local path = Program.clean(Paths.of(target))
-		local old = if id then self.known[id] else nil
-		if source and not (old and old.source == source and old.path == path) then
-			if not id then
-				self.lastId += 1
-				id = self.lastId
-				self.idOf[target] = id
-			end
-			self.known[id :: number] = { target = target, source = source, path = path }
-			table.insert(scripts, toSend(id :: number, self.known[id :: number]))
+		self.changed[target] = true
+	end
+	for _, item in self.known do
+		pause()
+		if not item.target:IsDescendantOf(game) or Scanner.pathOf(item.target) ~= item.path then
+			self.changed[item.target] = true
 		end
 	end
-	if #scripts == 0 and #gone == 0 then
-		return false
+	for target in self.changed do
+		takeOver(self, target)
 	end
-	if #gone > 0 then
-		Program.remove(self.check, gone)
+	table.clear(self.changed)
+	local watched = {}
+	for _, object in self.watched do
+		pause()
+		if object:IsDescendantOf(game) then
+			table.insert(watched, object)
+		else
+			self.isWatched[object], self.unreadable[object] = nil, nil
+		end
 	end
-	Program.send(self.check, scripts)
-	recheck(self)
-	return true
+	self.watched = watched
+	local updated = false
+	withProgram(self, function()
+		if self.isStale then
+			sendChanges(self)
+		end
+		local things = Scanner.check(self.watched, self.unreadable, Objects.world(), pause)
+		if not Scanner.isSame(things, self.things) then
+			self.things, self.isStale = things, true
+		end
+		if self.isStale then
+			recheck(self)
+			updated = true
+		end
+	end)
+	return updated
 end
 
 -- Adds what happened in a playtest to the list. Each playtest replaces the one before.
@@ -887,9 +1348,8 @@ function Session.setEvents(self: Session, events: { any })
 			table.insert(self.events, { rule = event.rule, where = where, line = tonumber(event.line), note = event.note, script = byPath[where] })
 		end
 	end
-	if self.check ~= "" then
-		recheck(self)
-	end
+	self.isStale = true
+	self:update({})
 end
 
 -- Checks only what is inside one model, apart from everything else. Used for models that were just added.
@@ -897,15 +1357,16 @@ function Session.inspect(root: Instance): { any }
 	local found = Scanner.empty()
 	local objects = root:GetDescendants()
 	table.insert(objects, root)
-	Scanner.look(objects, found, { bottom = -math.huge, teamColors = {} }, function() end)
+	Scanner.collect(objects, found, doNothing)
+	local things = Scanner.check(found.watched, found.unreadable, nil, doNothing)
 	local check = Program.start()
 	local ok, answer = pcall(function()
 		local scripts = {}
 		for id, item in found.known do
-			scripts[id] = toSend(id, item)
+			scripts[id] = { id = id, name = Program.clean(item.target.Name), path = item.path, source = Program.clean(item.source) }
 		end
 		Program.send(check, scripts)
-		return Program.check(check, found.numbers, found.items)
+		return Program.check(check, things.numbers, things.items)
 	end)
 	pcall(Program.finish, check)
 	if not ok then
@@ -913,7 +1374,7 @@ function Session.inspect(root: Instance): { any }
 	end
 	for _, finding in answer.findings do
 		local item = found.known[finding.script]
-		finding.target = if item then item.target else found.objects[finding.object]
+		finding.target = if item then item.target else things.objects[finding.object]
 	end
 	return answer.findings
 end
@@ -959,28 +1420,22 @@ local function remember(self: Session, batch: { Change })
 	table.clear(self.undone)
 end
 
--- Whether this problem has a fix that can be used. A script with odd bytes was sent with question marks
--- instead, so its fix would damage it.
-function Session.canFix(self: Session, finding: any): boolean
-	local item = self.known[finding.script]
-	return finding.fix ~= nil and item ~= nil and Program.clean(item.source) == item.source
-end
-
+-- Writes one fix. Returns nil if the script isn't the one that was checked any more.
 local function fixOne(self: Session, finding: any): Change?
-	local item = self.known[finding.script]
-	if not item or not self:canFix(finding) or Scanner.read(item.target) ~= item.source then
+	local item: Known = finding.item
+	if self.known[finding.script] ~= item or Scanner.read(item.target) ~= item.source then
 		return nil
 	end
-	local fixed = Program.fix(self.check, finding.id)
+	local fixed = Fixes.apply(item.source, finding.edits)
 	if not fixed or fixed == item.source or not replaceSource(item.target, item.source, fixed) then
 		return nil
 	end
 	return { target = item.target, before = item.source, after = fixed }
 end
 
--- Fixes these problems, and checks the game again after each one, because a fix can move or solve the others.
--- `step` runs before each fix and may stop with an error. What was fixed until then stays, and can be undone.
--- Returns how many were fixed, and what went wrong.
+-- Fixes these problems. Fixes in one script can move or solve each other, so each round fixes at most one problem in
+-- each script, and then the game is checked again. `step` runs before each fix and may stop with an error.
+-- What was fixed until then stays, and can be undone. Returns how many were fixed, and what went wrong.
 function Session.fix(self: Session, findings: { any }, step: ((number) -> ())?): (number, any)
 	local wanted: { [string]: number } = {}
 	for _, finding in findings do
@@ -988,29 +1443,58 @@ function Session.fix(self: Session, findings: { any }, step: ((number) -> ())?):
 		wanted[key] = (wanted[key] or 0) + 1
 	end
 	local batch: { Change } = {}
+	local wasRestarted = false
+
+	local function writeRound(round: { any }, good: { boolean }, changed: { [Instance]: boolean })
+		for index, finding in round do
+			if step then
+				step(#batch)
+			end
+			wanted[Report.key(finding)] -= 1
+			local change = if good[index] then fixOne(self, finding) else nil
+			if change then
+				table.insert(batch, change)
+				changed[change.target] = true
+			end
+		end
+	end
+	local function fixRound(): boolean
+		local round, ids, seen = {}, {}, {}
+		for _, finding in self.findings do
+			if finding.fixable and not seen[finding.script] and (wanted[Report.key(finding)] or 0) > 0 then
+				seen[finding.script] = true
+				table.insert(round, finding)
+				table.insert(ids, finding.id)
+			end
+		end
+		if #round == 0 then
+			return false
+		end
+		local answered, good = pcall(Program.tryFixes, self.check, ids)
+		if not answered then
+			if good ~= Program.RESTARTED or wasRestarted then
+				error(good, 0)
+			end
+			wasRestarted = true
+			startAgain(self)
+			self:update({})
+			return true
+		end
+		local changed = {}
+		local ok, problem = pcall(writeRound, round, good, changed)
+		if next(changed) then
+			self:update(changed)
+		end
+		if not ok then
+			error(problem, 0)
+		end
+		return true
+	end
+
 	local ok, problem = true, nil
 	Session.record(if #findings == 1 then "Fix a problem" else "Fix problems", function()
 		ok, problem = pcall(function()
-			while true do
-				local nextOne
-				for _, finding in self.findings do
-					if (wanted[Report.key(finding)] or 0) > 0 and self:canFix(finding) then
-						nextOne = finding
-						break
-					end
-				end
-				if not nextOne then
-					break
-				end
-				if step then
-					step(#batch)
-				end
-				wanted[Report.key(nextOne)] -= 1
-				local change = fixOne(self, nextOne)
-				if change then
-					table.insert(batch, change)
-					self:update({ [change.target] = true })
-				end
+			while fixRound() do
 			end
 		end)
 		return #batch > 0
@@ -1021,14 +1505,17 @@ function Session.fix(self: Session, findings: { any }, step: ((number) -> ())?):
 	return #batch, if ok then nil else problem
 end
 
--- Moves one batch of changes back (or forward again). Scripts that were edited since keep their edits.
-local function move(self: Session, from: { { Change } }, to: { { Change } }, back: boolean): (number, number)
-	local batch = table.remove(from)
+-- Moves one batch of changes back (or forward again). Scripts that were edited since keep their edits, and can be
+-- tried again later. Returns how many changes were moved, how many there were, and what went wrong afterwards.
+local function move(self: Session, from: { { Change } }, to: { { Change } }, back: boolean): (number, number, any)
+	local batch = from[#from]
 	if not batch then
-		return 0, 0
+		return 0, 0, nil
 	end
-	local moved: { Change } = {}
+	local moved: { Change }, left: { Change } = {}, {}
+	local isEdited = false
 	Session.record(if back then "Undo a fix" else "Redo a fix", function()
+		-- One script can be in a batch more than once, so undo has to go backwards.
 		for index = if back then #batch else 1, if back then 1 else #batch, if back then -1 else 1 do
 			local change = batch[index]
 			local expected, text = change.after, change.before
@@ -1036,29 +1523,36 @@ local function move(self: Session, from: { { Change } }, to: { { Change } }, bac
 				expected, text = change.before, change.after
 			end
 			-- Studio's own Undo may have been faster.
-			if Scanner.read(change.target) == text or replaceSource(change.target, expected, text) then
-				table.insert(moved, if back then 1 else #moved + 1, change)
-			end
+			local now = Scanner.read(change.target)
+			local isMoved = now == text or replaceSource(change.target, expected, text)
+			isEdited = isEdited or (not isMoved and now ~= expected)
+			local list = if isMoved then moved else left
+			table.insert(list, if back then 1 else #list + 1, change)
 		end
 		return #moved > 0
 	end)
-	if #moved > 0 then
-		table.insert(to, moved)
-		local targets = {}
-		for _, change in moved do
-			targets[change.target] = true
-		end
-		self:update(targets)
+	table.remove(from)
+	if #left > 0 then
+		-- What the person edited may never fit again, so it must not stand in the way of older changes.
+		table.insert(from, if isEdited then 1 else #from + 1, left)
 	end
-	return #moved, #batch
+	if #moved == 0 then
+		return 0, #batch, nil
+	end
+	table.insert(to, moved)
+	local targets = {}
+	for _, change in moved do
+		targets[change.target] = true
+	end
+	local ok, problem = pcall(self.update, self, targets)
+	return #moved, #batch, if ok then nil else problem
 end
 
--- Both return how many changes were moved, and how many there were.
-function Session.undo(self: Session): (number, number)
+function Session.undo(self: Session): (number, number, any)
 	return move(self, self.done, self.undone, true)
 end
 
-function Session.redo(self: Session): (number, number)
+function Session.redo(self: Session): (number, number, any)
 	return move(self, self.undone, self.done, false)
 end
 
@@ -1089,7 +1583,8 @@ return Session
 end)()
 
 local WatcherModule = (function()
--- Notices changes while the person works: edited scripts, new and removed ones, and models that were just added.
+-- Notices changes while the person works: edited scripts, things that come and go, and models that were just added.
+-- Studio has no event for a changed name or a moved spawn. Session.update looks for those.
 
 local ScriptEditorService = game:GetService("ScriptEditorService")
 
@@ -1101,18 +1596,18 @@ local Watcher = {}
 -- Long enough to finish a word, short enough to feel immediate.
 local PAUSE = 1.5
 
--- `onChange` gets the changed scripts, and the outermost new things that have scripts in them.
+-- `onChange` gets everything worth a look that changed, and the outermost new things that have scripts in them.
 function Watcher.start(cleaner: any, onChange: ({ [Instance]: boolean }, { Instance }) -> ())
 	local changed: { [Instance]: boolean } = {}
 	local added: { [Instance]: boolean } = {}
 	local due, waiting, stopped = 0, false, false
 
 	local function flush()
-		local scripts, new = changed, added
+		local all, new = changed, added
 		changed, added = {}, {}
 		local roots, seen = {}, {}
-		for object in scripts do
-			if new[object] and object:IsDescendantOf(game) then
+		for object in all do
+			if new[object] and Scanner.isScript(object) and object:IsDescendantOf(game) then
 				local root = object
 				while root.Parent and new[root.Parent] do
 					root = root.Parent
@@ -1123,8 +1618,8 @@ function Watcher.start(cleaner: any, onChange: ({ [Instance]: boolean }, { Insta
 				end
 			end
 		end
-		if next(scripts) then
-			onChange(scripts, roots)
+		if next(all) then
+			onChange(all, roots)
 		end
 	end
 	-- Waits for the end of a row of changes. One timer is enough, however many things are added at once.
@@ -1152,14 +1647,14 @@ function Watcher.start(cleaner: any, onChange: ({ [Instance]: boolean }, { Insta
 		if ok then
 			cleaner:listen(service.DescendantAdded, function(object)
 				added[object] = true
-				if Scanner.isScript(object) then
+				if Scanner.isWorthALook(object) then
 					changed[object] = true
 				end
 				soon()
 			end)
 			cleaner:listen(service.DescendantRemoving, function(object)
 				added[object] = nil
-				if Scanner.isScript(object) then
+				if Scanner.isWorthALook(object) then
 					changed[object] = true
 					soon()
 				end
@@ -1339,11 +1834,12 @@ local WindowModule = (function()
 
 local TextService = game:GetService("TextService")
 
+local Fixes = FixesModule
 local Report = ReportModule
 
 local Window = {}
 
-local PLACES_SHOWN = 20
+local PLACES_SHOWN, KINDS_SHOWN = 20, 30
 local OPEN_AT_FIRST = 2
 local TEXT, SMALL, TITLE = 16, 14, 18
 local LABEL_COLORS = {
@@ -1366,16 +1862,23 @@ type Actions = {
 	redo: () -> (),
 	open: (place: any) -> (),
 	fix: (findings: { any }) -> (),
-	canFix: (finding: any) -> boolean,
 	askAI: (place: any) -> string?,
-	ignore: (finding: any) -> (),
+	ignore: (findings: { any }) -> (),
 	showIgnored: () -> (),
-	report: () -> string,
+	select: (places: { any }) -> (),
+	turnOff: (rule: string, title: string, off: boolean) -> (),
+	report: (findings: { any }) -> string,
+	details: () -> string,
+	saveView: (view: any) -> (),
+	removeView: (name: string) -> (),
+	exportSettings: () -> string,
+	importSettings: (text: string) -> (),
 	getSetting: (name: string) -> boolean,
 	setSetting: (name: string, value: boolean) -> (),
 	selectionOnly: (on: boolean) -> (),
 }
-type View = { findings: { any }, shown: { any }, ignored: number, undo: number, redo: number, checked: boolean }
+-- `off` has the checks that are turned off, and `views` the saved searches.
+type View = { shown: { any }, ignored: number, undo: number, redo: number, off: { { rule: string, title: string } }, views: { any } }
 
 -- Studio loads a font when it's first used, and doesn't measure a text again when the font arrives, so
 -- the first results could be cut off.
@@ -1556,20 +2059,28 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 
 	local alerts = newArea(page, 3, 8)
 	local status = newText("TextLabel", WELCOME, 17, page, 4)
-	local steps = newArea(page, 5, 16, true)
-	local chips = newArea(page, 6, 6, true)
-	local searchArea = newArea(page, 7, 4)
-	local results = newArea(page, 8, 10)
-	local footer = newArea(page, 9, 6)
+	local advice = newArea(page, 5, 0)
+	local steps = newArea(page, 6, 16, true)
+	local chips = newArea(page, 7, 6, true)
+	local searchArea = newArea(page, 8, 6)
+	local results = newArea(page, 9, 10)
+	local footer = newArea(page, 10, 6)
 
 	-- State of the page ------------------------------------------------------------
 
 	local self = {}
-	local view: View = { findings = {}, shown = {}, ignored = 0, undo = 0, redo = 0, checked = false }
-	local filter: any = { text = "", label = nil, inside = nil, new = false }
+	local view: View = { shown = {}, ignored = 0, undo = 0, redo = 0, off = {}, views = {} }
+	local filter: any = { text = "", label = nil, labels = nil, inside = nil, only = nil, new = false, fixable = false }
+	local openScript: Instance? = nil -- The script whose tab is in front.
+	local activeView: string? = nil -- The name of the preset or saved search that is on.
 	local isOpen: { [string]: boolean } = {} -- By group. What the person opened stays open after the next check.
 	local limit: { [string]: number } = {} -- How many places of a group are shown.
-	local renderResults, renderChips
+	local kindsShown = KINDS_SHOWN
+	-- Which fixes are being looked at. An update of the list must not close them.
+	local isPreviewing: { [string]: boolean } = {}
+	local countOfKey: { [string]: number } = {}
+	local matching: { any } = {} -- The findings that fit the filter.
+	local renderResults, renderChips, renderViews
 
 	local search = newText("TextBox", "", TEXT, searchArea, 1)
 	search.PlaceholderText = "Search problems, scripts and code"
@@ -1580,13 +2091,18 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 	useTheme(search, "BackgroundColor3", Enum.StudioStyleGuideColor.InputFieldBackground)
 	useTheme(search, "PlaceholderColor3", Enum.StudioStyleGuideColor.DimmedText)
 	local waitingToSearch = false
+	local viewsArea = newArea(searchArea, 2, 6, true)
 	search:GetPropertyChangedSignal("Text"):Connect(function()
+		if filter.text == search.Text then
+			return
+		end
 		filter.text = search.Text
 		-- Typing fast must not build the whole list for each letter.
 		if not waitingToSearch then
 			waitingToSearch = true
 			task.delay(0.15, function()
 				waitingToSearch = false
+				renderViews()
 				renderResults()
 			end)
 		end
@@ -1618,18 +2134,29 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 		end
 		local links = newArea(area, 1000, 14, true)
 		local box = newBox(area, 1001)
-		if place.line and actions.canFix(finding) then
+		if finding.fixable then
 			local confirm = newArea(area, 1002, 14, true)
-			confirm.Visible = false
+			-- The same code can be in a script twice.
+			local key = Report.key(finding)
+			countOfKey[key] = (countOfKey[key] or 0) + 1
+			key ..= "#" .. countOfKey[key]
+			local function setPreview(on: boolean)
+				isPreviewing[key] = if on then true else nil
+				if on then
+					box.Text = Fixes.preview(finding.edits)
+				end
+				box.Visible, confirm.Visible = on, on
+			end
+			setPreview(isPreviewing[key] == true)
 			newSmallLink("Fix it", links, 1, function()
-				box.Text = finding.fix
-				box.Visible, confirm.Visible = true, true
+				setPreview(true)
 			end)
 			newSmallLink("Apply this fix", confirm, 1, function()
+				isPreviewing[key] = nil
 				actions.fix({ finding })
 			end)
 			newSmallLink("Cancel", confirm, 2, function()
-				box.Visible, confirm.Visible = false, false
+				setPreview(false)
 			end)
 		end
 		if place.line and finding.script then
@@ -1642,7 +2169,24 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 			end)
 		end
 		newSmallLink("Ignore", links, 3, function()
-			actions.ignore(finding)
+			actions.ignore({ finding })
+		end)
+	end
+
+	-- A link that shows what will happen, and asks once more.
+	local function addFixAll(findings: { any }, what: string, parent: Instance, order: number)
+		local area = newArea(parent, order, 4)
+		local confirm = newArea(area, 2, 14, true)
+		confirm.Visible = false
+		newLink(`Fix all {#findings}{what}`, area, 1, function()
+			confirm.Visible = true
+		end)
+		newText("TextLabel", `This changes up to {#findings} places in your scripts. "Fix it" under each place shows what it does. You can undo it.`, TEXT, confirm, 1)
+		newSmallLink(`Apply {#findings} fixes`, confirm, 2, function()
+			actions.fix(findings)
+		end)
+		newSmallLink("Cancel", confirm, 3, function()
+			confirm.Visible = false
 		end)
 	end
 
@@ -1695,24 +2239,29 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 			end
 			local fixable = {}
 			for _, place in group.places do
-				if place.line and actions.canFix(place.finding) then
+				if place.finding.fixable then
 					table.insert(fixable, place.finding)
 				end
 			end
 			if #fixable > 1 then
-				local confirm = newArea(body, 5, 14, true)
-				confirm.Visible = false
-				newLink(`Fix all {#fixable}`, body, 4, function()
-					confirm.Visible = true
+				addFixAll(fixable, "", body, 4)
+			end
+			local all = newArea(body, 5, 14, true)
+			if #group.places > 1 then
+				newSmallLink(`Select all {#group.places}`, all, 1, function()
+					actions.select(group.places)
 				end)
-				newText("TextLabel", `This changes up to {#fixable} scripts. "Fix it" under each place shows what it does. You can undo it.`, TEXT, confirm, 1)
-				newSmallLink(`Apply {#fixable} fixes`, confirm, 2, function()
-					actions.fix(fixable)
-				end)
-				newSmallLink("Cancel", confirm, 3, function()
-					confirm.Visible = false
+				newSmallLink(`Ignore all {#group.places}`, all, 2, function()
+					local findings = {}
+					for _, place in group.places do
+						table.insert(findings, place.finding)
+					end
+					actions.ignore(findings)
 				end)
 			end
+			newSmallLink("Turn this check off", all, 3, function()
+				actions.turnOff(group.places[1].finding.rule, group.title, true)
+			end)
 			local shown = limit[group.key] or PLACES_SHOWN
 			for index, place in group.places do
 				if index > shown then
@@ -1740,18 +2289,39 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 
 	function renderResults()
 		clear(results)
-		local shown = {}
+		table.clear(countOfKey)
+		local shown, fixable = {}, {}
 		for _, finding in view.shown do
 			if Report.matches(finding, filter) then
 				table.insert(shown, finding)
+				if finding.fixable then
+					table.insert(fixable, finding)
+				end
 			end
 		end
+		matching = shown
 		places, lastPlace = {}, 0
-		for order, group in Report.group(shown) do
-			addGroup(group, order)
+		local groups = Report.group(shown)
+		local kindsWithFix = 0
+		for order, group in groups do
+			if order <= kindsShown then
+				addGroup(group, order)
+			end
+			local hasFix = false
 			for _, place in group.places do
 				table.insert(places, place)
+				hasFix = hasFix or place.finding.fixable
 			end
+			kindsWithFix += if hasFix then 1 else 0
+		end
+		if kindsWithFix > 1 then
+			addFixAll(fixable, " problems that have a fix", results, 0)
+		end
+		if #groups > kindsShown then
+			newLink(`Show more kinds ({#groups - kindsShown} left)`, results, #groups + 1, function()
+				kindsShown += KINDS_SHOWN
+				renderResults()
+			end)
 		end
 		if #shown == 0 and #view.shown > 0 then
 			newText("TextLabel", "Nothing here matches. Clear the search or choose All.", TEXT, results, 1)
@@ -1760,8 +2330,8 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 
 	-- Buttons to show one kind of problem -------------------------------------------
 
-	local function addChip(text: string, order: number, color: Color3?, on: boolean, onClick: () -> ())
-		local chip = newText("TextButton", text, SMALL, chips, order, if on then Enum.Font.SourceSansBold else nil)
+	local function addChip(parent: Instance, text: string, order: number, color: Color3?, on: boolean, onClick: () -> ())
+		local chip = newText("TextButton", text, SMALL, parent, order, if on then Enum.Font.SourceSansBold else nil)
 		chip.Size = UDim2.new()
 		chip.AutomaticSize = Enum.AutomaticSize.XY
 		chip.TextWrapped = false
@@ -1780,9 +2350,11 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 	function renderChips()
 		clear(chips)
 		local counts = Report.count(view.shown)
-		local new = 0
+		local new, fixable, inScript = 0, 0, 0
 		for _, finding in view.shown do
 			new += if finding.new then 1 else 0
+			fixable += if finding.fixable then 1 else 0
+			inScript += if openScript and finding.target == openScript then 1 else 0
 		end
 		-- A filter that no longer has anything would leave an empty page.
 		local exists = false
@@ -1793,25 +2365,90 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 			filter.label = nil
 		end
 		filter.new = filter.new and new > 0
+		filter.fixable = filter.fixable and fixable > 0
+		filter.only = if filter.only and inScript > 0 then openScript else nil
 		if #view.shown == 0 then
 			return
 		end
-		local function choose(label: string?, onlyNew: boolean)
-			filter.label, filter.new = label, onlyNew
+		-- One of these at a time. A saved search can have more.
+		local function choose(part: { label: string?, new: boolean?, fixable: boolean?, only: Instance? })
+			filter.label, filter.labels, filter.new, filter.fixable, filter.only = part.label, nil, part.new == true, part.fixable == true, part.only
+			activeView = nil
 			renderChips()
+			renderViews()
 			renderResults()
 		end
-		addChip(`All {#view.shown}`, 1, nil, filter.label == nil and not filter.new, function()
-			choose(nil, false)
+		addChip(chips, `All {#view.shown}`, 1, nil, not (filter.label or filter.labels or filter.new or filter.fixable or filter.only), function()
+			choose({})
 		end)
+		if inScript > 0 then
+			addChip(chips, `Open script {inScript}`, 2, nil, filter.only ~= nil, function()
+				choose({ only = openScript })
+			end)
+		end
 		if new > 0 then
-			addChip(`New {new}`, 2, nil, filter.new, function()
-				choose(nil, true)
+			addChip(chips, `New {new}`, 3, nil, filter.new, function()
+				choose({ new = true })
+			end)
+		end
+		if fixable > 0 then
+			addChip(chips, `Can be fixed {fixable}`, 4, nil, filter.fixable == true, function()
+				choose({ fixable = true })
 			end)
 		end
 		for index, entry in counts do
-			addChip(`{entry.label} {entry.count}`, 2 + index, LABEL_COLORS[entry.label], filter.label == entry.label, function()
-				choose(entry.label, false)
+			addChip(chips, `{entry.label} {entry.count}`, 4 + index, LABEL_COLORS[entry.label], filter.label == entry.label, function()
+				choose({ label = entry.label })
+			end)
+		end
+	end
+
+	-- Presets and saved searches -----------------------------------------------------
+
+	local function useView(chosen: any?)
+		activeView = if chosen then chosen.name else nil
+		filter.text = if chosen then chosen.text else ""
+		filter.label, filter.only = nil, nil
+		filter.labels = if chosen and #chosen.labels > 0 then chosen.labels else nil
+		filter.new, filter.fixable = chosen ~= nil and chosen.new, chosen ~= nil and chosen.fixable
+		search.Text = filter.text
+		renderChips()
+		renderViews()
+		renderResults()
+	end
+	function renderViews()
+		clear(viewsArea)
+		local isSaved = false
+		local function addView(one: any, order: number): boolean
+			local isOn = activeView == one.name and filter.text == one.text
+			addChip(viewsArea, one.name, order, nil, isOn, function()
+				useView(if isOn then nil else one)
+			end)
+			return isOn
+		end
+		local isPreset = false
+		for order, one in Report.PRESETS do
+			isPreset = addView(one, order) or isPreset
+		end
+		for index, one in view.views do
+			isSaved = addView(one, 10 + index) or isSaved
+		end
+		if isSaved then
+			newSmallLink("Remove this saved search", viewsArea, 100, function()
+				actions.removeView(activeView :: string)
+				useView(nil)
+			end)
+		elseif not isPreset and (filter.text ~= "" or filter.label or filter.labels or filter.new or filter.fixable) then
+			newSmallLink("Save this search", viewsArea, 100, function()
+				local labels = if filter.label then { filter.label } else filter.labels or {}
+				local parts = { filter.text, table.concat(labels, ", "), if filter.new then "New" else "", if filter.fixable then "Can be fixed" else "" }
+				for index = #parts, 1, -1 do
+					if parts[index] == "" then
+						table.remove(parts, index)
+					end
+				end
+				activeView = table.concat(parts, ", ")
+				actions.saveView({ name = activeView, text = filter.text, labels = labels, new = filter.new, fixable = filter.fixable == true })
 			end)
 		end
 	end
@@ -1820,18 +2457,25 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 
 	local reportBox
 	local copyLink = newLink("Copy report", footer, 1, function()
-		selectAll(reportBox, actions.report())
+		selectAll(reportBox, actions.report(matching))
 		self.say("Press Ctrl+C (Cmd+C on Mac) to copy the report.")
 	end)
 	reportBox = newBox(footer, 2)
 	local ignoredLink = newLink("", footer, 3, function()
 		actions.showIgnored()
 	end)
+	local detailsBox
+	newLink("Copy details for help", footer, 6, function()
+		selectAll(detailsBox, actions.details())
+		self.say("Press Ctrl+C (Cmd+C on Mac), then paste it where you ask for help. It has no code and no names from your game.")
+	end)
+	detailsBox = newBox(footer, 7)
 	local settingsArea = newArea(footer, 5, 6)
 	settingsArea.Visible = false
 	newLink("Settings", footer, 4, function()
 		settingsArea.Visible = not settingsArea.Visible
 	end)
+	local showSettings: { () -> () } = {}
 	for index, option in {
 		{ name = "watch", text = "Check again by itself when a script changes" },
 		{ name = "models", text = "Warn me when a model I add has hidden code" },
@@ -1846,11 +2490,34 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 			show()
 		end)
 		show()
+		table.insert(showSettings, show)
 	end
-	newText("TextLabel", "You can choose keys for checking and for the next problem in File > Customize Shortcuts.", SMALL, settingsArea, 10)
+	local offArea = newArea(settingsArea, 8, 4)
+	local settingsBox
+	newLink("Copy my settings, saved searches and ignored problems", settingsArea, 11, function()
+		selectAll(settingsBox, actions.exportSettings())
+		self.say("Press Ctrl+C (Cmd+C on Mac), then paste it on the other computer.")
+	end)
+	settingsBox = newBox(settingsArea, 12)
+	local pasteArea = newArea(settingsArea, 14, 4)
+	pasteArea.Visible = false
+	local pasteBox = newBox(pasteArea, 1)
+	pasteBox.Visible, pasteBox.TextEditable = true, true
+	pasteBox.PlaceholderText = ""
+	pasteBox.BackgroundTransparency = 0
+	addPadding(pasteBox, 6, 8)
+	useTheme(pasteBox, "BackgroundColor3", Enum.StudioStyleGuideColor.InputFieldBackground)
+	newLink("Paste settings from another computer", settingsArea, 13, function()
+		pasteArea.Visible = true
+		pasteBox:CaptureFocus()
+	end)
+	newSmallLink("Use these settings", pasteArea, 2, function()
+		actions.importSettings(pasteBox.Text)
+	end)
+	newText("TextLabel", "You can choose keys for checking, searching, undo and the next problem in File > Customize Shortcuts.", SMALL, settingsArea, 10)
 	local selectionOn = false
 	local selectionLink
-	selectionLink = newLink("☐ Only what is selected in the Explorer", searchArea, 2, function()
+	selectionLink = newLink("☐ Only what is selected in the Explorer", searchArea, 3, function()
 		selectionOn = not selectionOn
 		selectionLink.Text = (if selectionOn then "☑" else "☐") .. " Only what is selected in the Explorer"
 		actions.selectionOnly(selectionOn)
@@ -1878,6 +2545,27 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 		reportBox.Visible = false
 		ignoredLink.Visible = view.ignored > 0
 		ignoredLink.Text = `{view.ignored} ignored. Show them again`
+		for _, showSetting in showSettings do
+			showSetting()
+		end
+		clear(offArea)
+		for index, check in view.off do
+			newText("TextLabel", `Turned off: {check.title}`, TEXT, offArea, index * 2)
+			newLink("Turn on again", offArea, index * 2 + 1, function()
+				actions.turnOff(check.rule, check.title, false)
+			end)
+		end
+		clear(advice)
+		local first = Report.advice(view.shown)
+		if first then
+			newLink(first.text, advice, 1, function()
+				if first.fixable then
+					useView({ name = "", text = "", labels = {}, new = false, fixable = true })
+				else
+					actions.open(first.place)
+				end
+			end)
+		end
 		clear(steps)
 		if view.undo > 0 then
 			newSmallLink("Undo last fix", steps, 1, actions.undo)
@@ -1886,7 +2574,29 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 			newSmallLink("Redo", steps, 2, actions.redo)
 		end
 		renderChips()
+		renderViews()
 		renderResults()
+	end
+
+	-- Says which script is open now.
+	function self.setOpenScript(script: Instance?)
+		if script == openScript then
+			return
+		end
+		openScript = script
+		local wasOnly = filter.only ~= nil
+		renderChips()
+		if wasOnly then
+			renderResults()
+		end
+	end
+
+	function self.search()
+		if searchArea.Visible then
+			search:CaptureFocus()
+		else
+			self.say("There is nothing to search yet. Check your game first.")
+		end
 	end
 
 	-- Only shows what is inside these objects, or everything without them.
@@ -1964,7 +2674,10 @@ local Settings = SettingsModule
 local Watcher = WatcherModule
 local Window = WindowModule
 
+local VERSION = "2.0"
 local SECONDS_PER_STEP = 0.03
+-- How often to look for what Studio doesn't tell, such as a new name. Looking may take a tenth of the time at most.
+local LOOK_EVERY, LOOK_SHARE = 3, 10
 -- What makes a model that was just added worth a warning.
 local MODEL_LABELS = { ["Hidden code"] = true, ["Hackable"] = true }
 local MOST_MODELS = 5
@@ -1993,19 +2706,31 @@ local window
 
 -- One thing at a time ----------------------------------------------------------
 
-local busy, cancelled = false, false
+local busy, isQuiet, isWaiting, cancelled = false, false, false, false
+local lastProblem = "none" -- For the details that somebody can send when asking for help.
 
 -- Runs something that takes a while. An error ends up on screen. Returns false if something else is running.
-local function run(work: () -> ()): boolean
+-- `quiet` is for work that nobody asked for. What the person clicks waits for it, instead of being ignored.
+local function run(work: () -> (), quiet: boolean?): boolean
+	if busy and isQuiet and not quiet and not isWaiting then
+		isWaiting = true
+		while busy do
+			task.wait()
+		end
+		isWaiting = false
+	end
 	if busy then
 		return false
 	end
-	busy, cancelled = true, false
+	busy, isQuiet, cancelled = true, quiet == true, false
 	local ok, problem = pcall(work)
 	busy = false
-	window.setBusy(false)
+	if not quiet then
+		window.setBusy(false)
+	end
 	if not ok then
-		window.say(tostring(problem))
+		lastProblem = tostring(problem)
+		window.say(lastProblem)
 	end
 	return true
 end
@@ -2016,17 +2741,49 @@ local function stopIfCancelled()
 	end
 end
 
-local function show(first: string?)
+-- Lets Studio breathe between small pieces of work. Returns whether there was a pause.
+local function newBreather(): () -> boolean
+	local started = os.clock()
+	return function()
+		if os.clock() - started <= SECONDS_PER_STEP then
+			return false
+		end
+		task.wait()
+		started = os.clock()
+		return true
+	end
+end
+
+-- What the person wants to see.
+local function visible(): ({ any }, number)
 	local shown, ignored = {}, 0
 	for _, finding in session.findings do
-		if settingsStore:isIgnored(Report.key(finding)) then
+		if settingsStore:isOff(finding.rule) then
+			continue
+		elseif settingsStore:isIgnored(Report.key(finding)) then
 			ignored += 1
 		else
 			table.insert(shown, finding)
 		end
 	end
-	window.show({ findings = session.findings, shown = shown, ignored = ignored, undo = #session.done, redo = #session.undone, checked = not session:isEmpty() })
-	window.say((if first then first .. " " else "") .. Report.summary(shown, session.scripts, session.unread))
+	return shown, ignored
+end
+
+local function show(first: string?, last: string?)
+	local shown, ignored = visible()
+	local titles, off = {}, {}
+	for _, finding in session.findings do
+		titles[finding.rule] = finding.title
+	end
+	for rule in settingsStore.off do
+		table.insert(off, { rule = rule, title = titles[rule] or rule })
+	end
+	table.sort(off, function(one, other)
+		return one.rule < other.rule
+	end)
+	window.show({ shown = shown, ignored = ignored, undo = #session.done, redo = #session.undone, off = off, views = settingsStore.views })
+	local summary = if session:isEmpty() then "" else Report.summary(shown, session.scripts, session.unread)
+	window.say((if first then first .. " " else "") .. (last or summary))
 end
 
 -- Checking ---------------------------------------------------------------------
@@ -2036,18 +2793,15 @@ local function scan()
 	settingsStore:load()
 	window.setBusy(true, 0)
 	window.say("Checking...")
-	local started = os.clock()
-	local ok, problem = pcall(session.scan, session, function(found)
-		-- Big games take a while, so let Studio breathe between small pieces of work.
-		if os.clock() - started > SECONDS_PER_STEP then
-			window.say(`Reading... {#found.known} scripts so far`)
-			task.wait()
+	local breathe = newBreather()
+	local ok, problem = pcall(session.scan, session, function(count)
+		if breathe() then
+			window.say(`Reading... {count} scripts so far`)
 			stopIfCancelled()
-			started = os.clock()
 		end
 	end, function(sent, all)
 		stopIfCancelled()
-		window.setBusy(true, sent / all)
+		window.setBusy(true, sent / math.max(all, 1))
 		window.say(`Checking... {sent} of {all} scripts sent`)
 	end)
 	if not ok then
@@ -2056,13 +2810,20 @@ local function scan()
 	show()
 end
 
+-- In a playtest the scripts are copies, and what is changed in them is gone afterwards.
+local function isPlaying(): boolean
+	if RunService:IsRunning() then
+		window.say("Stop the playtest first, then try again.")
+		return true
+	end
+	return false
+end
+
 local function check()
 	run(function()
-		if RunService:IsRunning() then
-			window.say("Stop the playtest first, then check again.")
-			return
+		if not isPlaying() then
+			scan()
 		end
-		scan()
 	end)
 end
 
@@ -2088,23 +2849,75 @@ end
 -- Moves changes back or forward, and says how it went.
 local function move(back: boolean)
 	run(function()
-		local moved, all
-		if back then
-			moved, all = session:undo()
-		else
-			moved, all = session:redo()
-		end
-		if all == 0 then
+		if isPlaying() then
 			return
 		end
-		local word = if back then "Undone." else "Done again."
-		if moved == all then
-			show(word)
+		local moved, all, problem
+		if back then
+			moved, all, problem = session:undo()
 		else
-			show()
-			window.say((if moved > 0 then word .. " " else "") .. `Couldn't change {all - moved} {if all - moved == 1 then "script" else "scripts"} back: edited after the fix. Your edits are still there.`)
+			moved, all, problem = session:redo()
+		end
+		if all == 0 then
+			window.say(if back then "There is no fix to undo." else "There is no fix to do again.")
+			return
+		end
+		local word = if moved == 0 then nil elseif back then "Undone." else "Done again."
+		if moved < all then
+			local left = all - moved
+			show(word, `Couldn't change {left} {if left == 1 then "script" else "scripts"} back: edited after the fix, or locked. Your edits are still there.`)
+		else
+			show(word, if problem then `The list below is older. {problem}` else nil)
 		end
 	end)
+end
+
+local function fix(findings: { any })
+	run(function()
+		if isPlaying() then
+			return
+		end
+		local fixed, problem = session:fix(findings, function(done)
+			if #findings > 1 then
+				window.setBusy(true, done / #findings)
+				window.say(`Fixing... {done} of {#findings}`)
+				task.wait()
+				stopIfCancelled()
+			end
+		end)
+		if problem then
+			lastProblem = tostring(problem)
+			show(nil, lastProblem .. (if fixed > 0 then ` {fixed} of {#findings} {if fixed == 1 then "is" else "are"} fixed. You can undo that.` else ""))
+		elseif fixed == 0 then
+			window.say("Nothing was changed: the script may have changed since the check. Check your game again.")
+		else
+			show(if #findings == 1 then "Fixed. Playtest it to make sure it works." else `Fixed {fixed} of {#findings}. Playtest your game to make sure it works.`)
+		end
+	end)
+end
+
+-- What somebody who helps needs to know. No code and no names from the game.
+local function details(): string
+	local answers, problem = pcall(function()
+		Program.finish(Program.start())
+	end)
+	local studio = "unknown"
+	pcall(function()
+		studio = version()
+	end)
+	local fixes = 0
+	for _, finding in session.findings do
+		fixes += if finding.fixable then 1 else 0
+	end
+	return table.concat({
+		`Chat Rule Checker {VERSION}`,
+		`Studio {studio}`,
+		`Checker program: {if answers then "answers" else "doesn't answer. " .. tostring(problem)}`,
+		`Last check: {session.scripts} {if session.scripts == 1 then "script" else "scripts"}, {session.unread} not read, {#session.findings} problems, {fixes} with a fix`,
+		`List is up to date: {if session:isBehind() then "no" else "yes"}`,
+		`Settings: watch {settingsStore:get("watch")}, models {settingsStore:get("models")}, playtest {settingsStore:get("playtest")}`,
+		`Last message: {if string.find(lastProblem, "^The checker program") or lastProblem == "Stopped." or lastProblem == "none" then lastProblem else "another error"}`,
+	}, "\n")
 end
 
 local selectionOnly = false
@@ -2125,29 +2938,7 @@ window = Window.new(widget, cleaner, {
 		move(false)
 	end,
 	open = openPlace,
-	canFix = function(finding)
-		return session:canFix(finding)
-	end,
-	fix = function(findings)
-		run(function()
-			local fixed, problem = session:fix(findings, function(done)
-				if #findings > 1 then
-					window.setBusy(true, done / #findings)
-					window.say(`Fixing... {done} of {#findings}`)
-					task.wait()
-					stopIfCancelled()
-				end
-			end)
-			if fixed > 0 then
-				show(if #findings == 1 then "Fixed. Playtest it to make sure it works." else `Fixed {fixed} of {#findings}. Playtest your game to make sure it works.`)
-			end
-			if problem then
-				window.say(tostring(problem) .. (if fixed > 0 then ` {fixed} of {#findings} are fixed. You can undo that.` else ""))
-			elseif fixed == 0 then
-				window.say("Nothing was changed: the script may have changed since the check. Check your game again.")
-			end
-		end)
-	end,
+	fix = fix,
 	askAI = function(place)
 		local source = Scanner.read(place.target)
 		if not source then
@@ -2158,22 +2949,53 @@ window = Window.new(widget, cleaner, {
 			return Scanner.read(step.target)
 		end)
 	end,
-	ignore = function(finding)
-		settingsStore:ignore(Report.key(finding))
+	ignore = function(findings)
+		local keys = {}
+		for _, finding in findings do
+			table.insert(keys, Report.key(finding))
+		end
+		settingsStore:ignore(keys)
 		show()
 	end,
 	showIgnored = function()
 		settingsStore:showIgnored()
 		show()
 	end,
-	report = function()
-		local shown = {}
-		for _, finding in session.findings do
-			if not settingsStore:isIgnored(Report.key(finding)) then
-				table.insert(shown, finding)
+	select = function(places)
+		local objects = {}
+		for _, place in places do
+			if place.target and (place.target == workspace or place.target.Parent) then
+				table.insert(objects, place.target)
 			end
 		end
-		return Report.toText(shown, session.scripts, session.unread)
+		Selection:Set(objects)
+		window.say(`Selected {#objects} in the Explorer.`)
+	end,
+	turnOff = function(rule, title, off)
+		settingsStore:turnOff(rule, off)
+		show(if off then `"{title}" is turned off. Settings has a link to turn it on again.` else nil)
+	end,
+	report = function(findings)
+		return Report.toText(findings, session.scripts, session.unread)
+	end,
+	details = details,
+	saveView = function(view)
+		settingsStore:saveView(view)
+		show("Saved.")
+	end,
+	removeView = function(name)
+		settingsStore:removeView(name)
+		show("Removed.")
+	end,
+	exportSettings = function()
+		return settingsStore:export()
+	end,
+	importSettings = function(text)
+		if settingsStore:import(text) then
+			show("These settings are used now.")
+		else
+			window.say("These aren't settings of this plugin. Copy the whole text on the other computer, and paste it again.")
+		end
 	end,
 	getSetting = function(name)
 		return settingsStore:get(name)
@@ -2190,6 +3012,15 @@ cleaner:listen(Selection.SelectionChanged, function()
 	if selectionOnly then
 		applySelection()
 	end
+end)
+-- Studio versions without this service just don't offer the filter.
+pcall(function()
+	local StudioService = game:GetService("StudioService")
+	local function look()
+		window.setOpenScript(StudioService.ActiveScript)
+	end
+	cleaner:listen(StudioService:GetPropertyChangedSignal("ActiveScript"), look)
+	look()
 end)
 
 openButton.Click:Connect(function()
@@ -2208,6 +3039,16 @@ for id, action in {
 	end },
 	Next = { "Next problem", "Open the next problem that Chat Rule Checker found", function()
 		window.step(1)
+	end },
+	Search = { "Search problems", "Go to the search box of Chat Rule Checker", function()
+		widget.Enabled = true
+		window.search()
+	end },
+	Undo = { "Undo last fix", "Take back the last fix of Chat Rule Checker", function()
+		move(true)
+	end },
+	Redo = { "Redo fix", "Do the last undone fix of Chat Rule Checker again", function()
+		move(false)
 	end },
 	Previous = { "Previous problem", "Open the problem before this one", function()
 		window.step(-1)
@@ -2263,26 +3104,43 @@ if RunService:IsRunning() then
 	end
 else
 	local missed: { [Instance]: boolean } = {}
+	local isAway, nextLook = false, 0
+	-- Brings the list up to date, if nothing else is going on. What can't be done now is done at the next look.
 	local function catchUp()
-		local changed = missed
-		if session:isEmpty() or not next(changed) or not settingsStore:get("watch") then
+		if busy or session:isEmpty() or not settingsStore:get("watch") or os.clock() < nextLook or RunService:IsRunning() then
 			return
 		end
+		local changed = missed
 		missed = {}
-		local updated = false
-		local free = run(function()
-			updated = session:update(changed)
-			if updated then
+		local started, breathe = os.clock(), newBreather()
+		local ok, updated = true, nil
+		run(function()
+			-- The session keeps what it couldn't tell the program.
+			ok, updated = pcall(session.update, session, changed, breathe)
+			if ok and (updated or isAway) then
 				show("Updated.")
 			end
-		end)
-		if not free then
-			for target in changed do
-				missed[target] = true
-			end
-			task.delay(1, catchUp)
+		end, true)
+		nextLook = os.clock() + (os.clock() - started) * LOOK_SHARE
+		if not ok and not isAway then
+			lastProblem = tostring(updated)
+			window.say(`{lastProblem} The list below is older than your game.`)
 		end
+		isAway = not ok
 	end
+	local isRunning = true
+	cleaner:add(function()
+		isRunning = false
+	end)
+	task.spawn(function()
+		while isRunning do
+			task.wait(LOOK_EVERY)
+			-- Nobody sees a closed window, and a big game takes some work.
+			if isRunning and (widget.Enabled or next(missed)) then
+				catchUp()
+			end
+		end
+	end)
 	Watcher.start(cleaner, function(changed, roots)
 		if settingsStore:get("models") then
 			for index, root in roots do

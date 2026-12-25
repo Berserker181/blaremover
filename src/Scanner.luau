@@ -1,4 +1,4 @@
--- Goes through the game once, and collects every script and everything else that is worth a look.
+-- Goes through the game, and collects every script and everything else that is worth a look.
 
 local ScriptEditorService = game:GetService("ScriptEditorService")
 local TextChatService = game:GetService("TextChatService")
@@ -20,18 +20,30 @@ local SCRIPTS = { Script = true, LocalScript = true, ModuleScript = true }
 -- A back door can keep its asset number in a value object instead of in the code.
 local VALUES = { IntValue = true, NumberValue = true, StringValue = true }
 
--- One script, as the checker program knows it.
+-- One script, as the checker program knows it. It is never changed, only replaced.
 export type Known = { target: any, source: string, path: string }
 export type Found = {
 	known: { Known },
-	numbers: { string },
+	watched: { Instance }, -- Everything worth a look, in the order of the game.
+	unreadable: { [Instance]: boolean },
+}
+-- What is wrong with things, apart from the text of scripts.
+export type Things = {
 	items: { Program.Item },
 	objects: { Instance }, -- What the items are about.
-	unread: number,
+	numbers: { string },
 }
 
 function Scanner.isScript(object: Instance): boolean
 	return SCRIPTS[object.ClassName] == true
+end
+
+local LOOKED_AT = { TextBox = true, Tool = true, SpawnLocation = true }
+
+-- Most things in a game are parts and folders, which are never looked at again.
+function Scanner.isWorthALook(object: Instance): boolean
+	local class = object.ClassName
+	return SCRIPTS[class] == true or LOOKED_AT[class] == true or VALUES[class] == true or Objects.isAdminTool(object.Name)
 end
 
 function Scanner.read(target: any): string?
@@ -41,88 +53,119 @@ function Scanner.read(target: any): string?
 	return if ok and type(source) == "string" then source else nil
 end
 
-function Scanner.note(found: Found, rule: string, object: Instance)
-	table.insert(found.objects, object)
-	table.insert(found.items, { rule = rule, where = Program.clean(Paths.of(object)), object = #found.objects })
-	if rule == "unread-script" then
-		found.unread += 1
+function Scanner.pathOf(object: Instance): string
+	return Program.clean(Paths.of(object))
+end
+
+function Scanner.empty(): Found
+	return { known = {}, watched = {}, unreadable = {} }
+end
+
+-- Goes through some objects. `step` runs before each one, and may wait, or stop everything with an error.
+function Scanner.collect(objects: { Instance }, found: Found, step: (Found) -> ())
+	for _, object in objects do
+		step(found)
+		if Scanner.isWorthALook(object) then
+			table.insert(found.watched, object)
+			if Scanner.isScript(object) then
+				local source = Scanner.read(object)
+				if source then
+					table.insert(found.known, { target = object, source = source, path = Scanner.pathOf(object) })
+				else
+					found.unreadable[object] = true
+				end
+			end
+		end
 	end
 end
 
--- Looks at some objects. `step` runs before each one, and may wait, or stop everything with an error.
-function Scanner.look(objects: { Instance }, found: Found, world: Objects.World, step: (Found) -> ()): number
+-- Goes through the whole game.
+function Scanner.scan(step: (Found) -> ()): Found
+	local found = Scanner.empty()
+	for _, name in Scanner.PLACES do
+		local ok, service = pcall(function()
+			return game:GetService(name)
+		end)
+		if ok then
+			Scanner.collect(service:GetDescendants(), found, step)
+		end
+	end
+	return found
+end
+
+-- What is wrong with these objects. With a `world`, also what is wrong with the game as a whole. This is quick
+-- enough to do again and again, because only things worth a look are in the list.
+function Scanner.check(watched: { Instance }, unreadable: { [Instance]: boolean }, world: Objects.World?, step: () -> ()): Things
+	local things: Things = { items = {}, objects = {}, numbers = {} }
+	local function note(rule: string, object: Instance)
+		table.insert(things.objects, object)
+		table.insert(things.items, { rule = rule, where = Scanner.pathOf(object), object = #things.objects })
+	end
 	local spawns = 0
 	local numbers = {}
-	for _, object in objects do
-		step(found)
+	for _, object in watched do
+		step()
 		local class, name = object.ClassName, object.Name
 		if SCRIPTS[class] then
-			local source = Scanner.read(object)
-			if source then
-				table.insert(found.known, { target = object, source = source, path = Program.clean(Paths.of(object)) })
-			else
-				Scanner.note(found, "unread-script", object)
+			if unreadable[object] then
+				note("unread-script", object)
 			end
 			if Objects.isSuspiciousName(name) then
-				Scanner.note(found, "odd-name", object)
+				note("odd-name", object)
 			end
 			if Objects.neverRuns(object) then
-				Scanner.note(found, "wrong-place-script", object)
+				note("wrong-place-script", object)
 			end
 		elseif VALUES[class] then
 			if string.find(tostring((object :: any).Value), "^%d%d%d%d%d%d+$") then
 				numbers[Program.clean(name)] = true
 			end
 		elseif class == "TextBox" then
-			Scanner.note(found, "text-box", object)
+			note("text-box", object)
 		elseif class == "Tool" then
 			if Objects.isToolWithoutHandle(object) then
-				Scanner.note(found, "tool-handle", object)
+				note("tool-handle", object)
 			end
 		elseif class == "SpawnLocation" then
-			if object:IsDescendantOf(workspace) then
+			if world and object:IsDescendantOf(workspace) then
 				spawns += if Objects.isUsableSpawn(object, world) then 1 else 0
 				for _, rule in Objects.checkSpawn(object, world) do
-					Scanner.note(found, rule, object)
+					note(rule, object)
 				end
 			end
 		end
 		if Objects.isAdminTool(name) then
 			local parent = object.Parent
 			if not (parent and Objects.isAdminTool(Paths.of(parent))) then
-				Scanner.note(found, "admin-tool", object)
+				note("admin-tool", object)
 			end
 		end
 	end
 	for number in numbers do
-		table.insert(found.numbers, number)
+		table.insert(things.numbers, number)
 	end
-	return spawns
+	table.sort(things.numbers)
+	if world and spawns == 0 and Players.CharacterAutoLoads then
+		note("no-spawn", workspace)
+	end
+	if world and TextChatService.ChatVersion == Enum.ChatVersion.LegacyChatService then
+		note("old-chat-system", TextChatService)
+	end
+	return things
 end
 
-function Scanner.empty(): Found
-	return { known = {}, numbers = {}, items = {}, objects = {}, unread = 0 }
-end
-
--- Looks at the whole game.
-function Scanner.scan(step: (Found) -> ()): Found
-	local found, world = Scanner.empty(), Objects.world()
-	local spawns = 0
-	for _, name in Scanner.PLACES do
-		local ok, service = pcall(function()
-			return game:GetService(name)
-		end)
-		if ok then
-			spawns += Scanner.look(service:GetDescendants(), found, world, step)
+-- Whether two looks at the game found the same.
+function Scanner.isSame(a: Things, b: Things): boolean
+	if #a.items ~= #b.items or table.concat(a.numbers, "\n") ~= table.concat(b.numbers, "\n") then
+		return false
+	end
+	for index, item in a.items do
+		local other = b.items[index]
+		if item.rule ~= other.rule or item.where ~= other.where or a.objects[index] ~= b.objects[index] then
+			return false
 		end
 	end
-	if spawns == 0 and Players.CharacterAutoLoads then
-		Scanner.note(found, "no-spawn", workspace)
-	end
-	if TextChatService.ChatVersion == Enum.ChatVersion.LegacyChatService then
-		Scanner.note(found, "old-chat-system", TextChatService)
-	end
-	return found
+	return true
 end
 
 return Scanner

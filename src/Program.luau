@@ -13,6 +13,9 @@ local LARGEST_REQUEST, USUAL_BATCH = 1_000_000, 400_000
 
 Program.NOT_RUNNING = "The checker program isn't running. Open ChatRuleChecker, the program you downloaded, then press Check my game again. If Studio asks whether this plugin may use localhost, allow it: that is your own computer."
 
+-- The program doesn't know this check. It was opened again, or other games needed the room.
+Program.RESTARTED = "The checker program was restarted. Check your game again."
+
 export type Script = { id: number, name: string, path: string, source: string }
 -- Something the plugin noticed by itself. `object` is its place in the session's list of objects.
 export type Item = { rule: string, where: string, object: number?, script: number?, line: number?, note: string? }
@@ -36,6 +39,9 @@ local function ask(path: string, body: string): any
 	end)
 	if not read or type(answer) ~= "table" then
 		error("Something else than the checker program answered. Is another program using port 34910?", 0)
+	end
+	if response.StatusCode == 410 then
+		error(Program.RESTARTED, 0)
 	end
 	if not response.Success then
 		error(tostring(answer.error), 0)
@@ -105,9 +111,9 @@ function Program.reports(place: string): { any }
 	return ask("/reports", HttpService:JSONEncode({ game = place })).events
 end
 
--- Returns the text of the script with this problem fixed, or nil if that didn't work.
-function Program.fix(check: string, finding: number): string?
-	return ask("/fix", HttpService:JSONEncode({ check = check, finding = finding })).source
+-- Tries the fixes of these findings. Returns whether each one solves its problem without making another.
+function Program.tryFixes(check: string, findings: { number }): { boolean }
+	return ask("/fix", HttpService:JSONEncode({ check = check, findings = findings })).good
 end
 
 return Program

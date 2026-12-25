@@ -80,14 +80,59 @@ function Report.key(finding): string
 	return `{finding.rule}|{finding.where or ""}|{finding.code or ""}`
 end
 
--- Which findings to show. `text` is looked for in everything a person can read about a finding.
-export type Filter = { text: string, label: string?, inside: { Instance }?, new: boolean }
+-- Which findings to show. `text` is looked for in everything a person can read about a finding. `labels` and
+-- `label` both have to fit, if they are there. `only` is one script.
+export type Filter = { text: string, label: string?, labels: { string }?, inside: { Instance }?, only: Instance?, new: boolean, fixable: boolean? }
+
+-- Searches that are always there.
+Report.PRESETS = {
+	{ name = "Security", text = "", labels = { "Hackable", "Hidden code" }, new = false, fixable = false },
+	{ name = "Roblox rules", text = "", labels = { "Fix this", "Check this", "February 2027", "May 2027" }, new = false, fixable = false },
+	{ name = "Broken things", text = "", labels = { "Bug" }, new = false, fixable = false },
+}
+
+-- "door -shop "wait for"" has three parts. A part with a minus must not be there. Quotes keep words together.
+local lastSearch, lastParts = "", {} :: { { text: string, isOut: boolean } }
+local function readSearch(text: string): { { text: string, isOut: boolean } }
+	if text == lastSearch then
+		return lastParts -- The same search is used for every finding.
+	end
+	local parts, at = {}, 1
+	while true do
+		local start = string.find(text, "%S", at)
+		if not start then
+			break
+		end
+		at = start
+		local isOut = string.sub(text, at, at) == "-"
+		if isOut then
+			at += 1
+		end
+		local part
+		if string.sub(text, at, at) == '"' then
+			local close = string.find(text, '"', at + 1, true) or #text + 1
+			part = string.sub(text, at + 1, close - 1)
+			at = close + 1
+		else
+			part = string.match(text, "^%S*", at) or ""
+			at += #part
+		end
+		if part ~= "" then
+			table.insert(parts, { text = string.lower(part), isOut = isOut })
+		end
+	end
+	lastSearch, lastParts = text, parts
+	return parts
+end
 
 function Report.matches(finding, filter: Filter): boolean
 	if filter.label and finding.label ~= filter.label then
 		return false
 	end
-	if filter.new and not finding.new then
+	if filter.labels and #filter.labels > 0 and not table.find(filter.labels, finding.label) then
+		return false
+	end
+	if (filter.new and not finding.new) or (filter.fixable and not finding.fixable) or (filter.only and finding.target ~= filter.only) then
 		return false
 	end
 	if filter.inside then
@@ -99,17 +144,53 @@ function Report.matches(finding, filter: Filter): boolean
 			return false
 		end
 	end
-	if filter.text == "" then
+	local parts = readSearch(filter.text)
+	if #parts == 0 then
 		return true
 	end
-	-- Every word has to be somewhere, in any order.
+	-- Every part has to be somewhere, in any order.
 	local all = string.lower(table.concat({ finding.title, finding.why, finding.label, finding.where or "", finding.code or "", finding.note or "" }, "\n"))
-	for word in string.gmatch(string.lower(filter.text), "%S+") do
-		if not string.find(all, word, 1, true) then
+	for _, part in parts do
+		if (string.find(all, part.text, 1, true) ~= nil) == part.isOut then
 			return false
 		end
 	end
 	return true
+end
+
+-- What to do first, when there is more than one problem. `place` can be opened, `fixable` means all that have a fix.
+export type Advice = { text: string, place: Place?, fixable: boolean? }
+function Report.advice(findings): Advice?
+	if #findings < 2 then
+		return nil
+	end
+	local function start(finding, why: string): Advice
+		local place = { where = finding.where, line = finding.line, target = finding.target, finding = finding }
+		return { text = `Start here: {Report.placeText(place)}. {why}`, place = place }
+	end
+	local fixable = 0
+	for _, finding in findings do
+		if finding.rule == "broken-script" then
+			return start(finding, "Nothing in this script runs until this is fixed.")
+		end
+		fixable += if finding.fixable then 1 else 0
+	end
+	local groups = Report.group(findings)
+	for _, group in groups do
+		if group.label == "Hidden code" then
+			return start(group.places[1].finding, "Hidden code can change everything else, so look at it first.")
+		end
+	end
+	if fixable > 1 then
+		return { text = `Start here: {fixable} problems can be fixed for you.`, fixable = true }
+	end
+	for _, group in groups do
+		if group.meet then
+			local meet = group.meet
+			return { text = `Start here: {meet.where}, line {meet.line}. {meet.count} problems meet there, so one fix may solve them all.`, place = { where = meet.where, line = meet.line, target = meet.target, finding = group.places[1].finding } }
+		end
+	end
+	return start(groups[1].places[1].finding, groups[1].title .. ".")
 end
 
 -- How many findings have each label, with the most urgent label first.

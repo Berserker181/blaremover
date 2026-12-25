@@ -14,7 +14,7 @@ function Fixes.apply(source: string, edits: { Edit }): string?
 	end)
 	local parts, done = {}, 0
 	for _, edit in ordered do
-		if edit.start < done or string.sub(source, edit.start + 1, edit["end"]) ~= edit.old or edit["end"] ~= edit.start + #edit.old then
+		if edit.start < done or edit.start > #source or string.sub(source, edit.start + 1, edit["end"]) ~= edit.old or edit["end"] ~= edit.start + #edit.old then
 			return nil
 		end
 		table.insert(parts, string.sub(source, done + 1, edit.start))

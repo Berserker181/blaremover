@@ -2,11 +2,12 @@
 
 local TextService = game:GetService("TextService")
 
+local Fixes = require("./Fixes")
 local Report = require("./Report")
 
 local Window = {}
 
-local PLACES_SHOWN = 20
+local PLACES_SHOWN, KINDS_SHOWN = 20, 30
 local OPEN_AT_FIRST = 2
 local TEXT, SMALL, TITLE = 16, 14, 18
 local LABEL_COLORS = {
@@ -29,16 +30,23 @@ export type Actions = {
 	redo: () -> (),
 	open: (place: any) -> (),
 	fix: (findings: { any }) -> (),
-	canFix: (finding: any) -> boolean,
 	askAI: (place: any) -> string?,
-	ignore: (finding: any) -> (),
+	ignore: (findings: { any }) -> (),
 	showIgnored: () -> (),
-	report: () -> string,
+	select: (places: { any }) -> (),
+	turnOff: (rule: string, title: string, off: boolean) -> (),
+	report: (findings: { any }) -> string,
+	details: () -> string,
+	saveView: (view: any) -> (),
+	removeView: (name: string) -> (),
+	exportSettings: () -> string,
+	importSettings: (text: string) -> (),
 	getSetting: (name: string) -> boolean,
 	setSetting: (name: string, value: boolean) -> (),
 	selectionOnly: (on: boolean) -> (),
 }
-export type View = { findings: { any }, shown: { any }, ignored: number, undo: number, redo: number, checked: boolean }
+-- `off` has the checks that are turned off, and `views` the saved searches.
+export type View = { shown: { any }, ignored: number, undo: number, redo: number, off: { { rule: string, title: string } }, views: { any } }
 
 -- Studio loads a font when it's first used, and doesn't measure a text again when the font arrives, so
 -- the first results could be cut off.
@@ -219,20 +227,28 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 
 	local alerts = newArea(page, 3, 8)
 	local status = newText("TextLabel", WELCOME, 17, page, 4)
-	local steps = newArea(page, 5, 16, true)
-	local chips = newArea(page, 6, 6, true)
-	local searchArea = newArea(page, 7, 4)
-	local results = newArea(page, 8, 10)
-	local footer = newArea(page, 9, 6)
+	local advice = newArea(page, 5, 0)
+	local steps = newArea(page, 6, 16, true)
+	local chips = newArea(page, 7, 6, true)
+	local searchArea = newArea(page, 8, 6)
+	local results = newArea(page, 9, 10)
+	local footer = newArea(page, 10, 6)
 
 	-- State of the page ------------------------------------------------------------
 
 	local self = {}
-	local view: View = { findings = {}, shown = {}, ignored = 0, undo = 0, redo = 0, checked = false }
-	local filter: Report.Filter = { text = "", label = nil, inside = nil, new = false }
+	local view: View = { shown = {}, ignored = 0, undo = 0, redo = 0, off = {}, views = {} }
+	local filter: Report.Filter = { text = "", label = nil, labels = nil, inside = nil, only = nil, new = false, fixable = false }
+	local openScript: Instance? = nil -- The script whose tab is in front.
+	local activeView: string? = nil -- The name of the preset or saved search that is on.
 	local isOpen: { [string]: boolean } = {} -- By group. What the person opened stays open after the next check.
 	local limit: { [string]: number } = {} -- How many places of a group are shown.
-	local renderResults, renderChips
+	local kindsShown = KINDS_SHOWN
+	-- Which fixes are being looked at. An update of the list must not close them.
+	local isPreviewing: { [string]: boolean } = {}
+	local countOfKey: { [string]: number } = {}
+	local matching: { any } = {} -- The findings that fit the filter.
+	local renderResults, renderChips, renderViews
 
 	local search = newText("TextBox", "", TEXT, searchArea, 1)
 	search.PlaceholderText = "Search problems, scripts and code"
@@ -243,13 +259,18 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 	useTheme(search, "BackgroundColor3", Enum.StudioStyleGuideColor.InputFieldBackground)
 	useTheme(search, "PlaceholderColor3", Enum.StudioStyleGuideColor.DimmedText)
 	local waitingToSearch = false
+	local viewsArea = newArea(searchArea, 2, 6, true)
 	search:GetPropertyChangedSignal("Text"):Connect(function()
+		if filter.text == search.Text then
+			return
+		end
 		filter.text = search.Text
 		-- Typing fast must not build the whole list for each letter.
 		if not waitingToSearch then
 			waitingToSearch = true
 			task.delay(0.15, function()
 				waitingToSearch = false
+				renderViews()
 				renderResults()
 			end)
 		end
@@ -281,18 +302,29 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 		end
 		local links = newArea(area, 1000, 14, true)
 		local box = newBox(area, 1001)
-		if place.line and actions.canFix(finding) then
+		if finding.fixable then
 			local confirm = newArea(area, 1002, 14, true)
-			confirm.Visible = false
+			-- The same code can be in a script twice.
+			local key = Report.key(finding)
+			countOfKey[key] = (countOfKey[key] or 0) + 1
+			key ..= "#" .. countOfKey[key]
+			local function setPreview(on: boolean)
+				isPreviewing[key] = if on then true else nil
+				if on then
+					box.Text = Fixes.preview(finding.edits)
+				end
+				box.Visible, confirm.Visible = on, on
+			end
+			setPreview(isPreviewing[key] == true)
 			newSmallLink("Fix it", links, 1, function()
-				box.Text = finding.fix
-				box.Visible, confirm.Visible = true, true
+				setPreview(true)
 			end)
 			newSmallLink("Apply this fix", confirm, 1, function()
+				isPreviewing[key] = nil
 				actions.fix({ finding })
 			end)
 			newSmallLink("Cancel", confirm, 2, function()
-				box.Visible, confirm.Visible = false, false
+				setPreview(false)
 			end)
 		end
 		if place.line and finding.script then
@@ -305,7 +337,24 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 			end)
 		end
 		newSmallLink("Ignore", links, 3, function()
-			actions.ignore(finding)
+			actions.ignore({ finding })
+		end)
+	end
+
+	-- A link that shows what will happen, and asks once more.
+	local function addFixAll(findings: { any }, what: string, parent: Instance, order: number)
+		local area = newArea(parent, order, 4)
+		local confirm = newArea(area, 2, 14, true)
+		confirm.Visible = false
+		newLink(`Fix all {#findings}{what}`, area, 1, function()
+			confirm.Visible = true
+		end)
+		newText("TextLabel", `This changes up to {#findings} places in your scripts. "Fix it" under each place shows what it does. You can undo it.`, TEXT, confirm, 1)
+		newSmallLink(`Apply {#findings} fixes`, confirm, 2, function()
+			actions.fix(findings)
+		end)
+		newSmallLink("Cancel", confirm, 3, function()
+			confirm.Visible = false
 		end)
 	end
 
@@ -358,24 +407,29 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 			end
 			local fixable = {}
 			for _, place in group.places do
-				if place.line and actions.canFix(place.finding) then
+				if place.finding.fixable then
 					table.insert(fixable, place.finding)
 				end
 			end
 			if #fixable > 1 then
-				local confirm = newArea(body, 5, 14, true)
-				confirm.Visible = false
-				newLink(`Fix all {#fixable}`, body, 4, function()
-					confirm.Visible = true
+				addFixAll(fixable, "", body, 4)
+			end
+			local all = newArea(body, 5, 14, true)
+			if #group.places > 1 then
+				newSmallLink(`Select all {#group.places}`, all, 1, function()
+					actions.select(group.places)
 				end)
-				newText("TextLabel", `This changes up to {#fixable} scripts. "Fix it" under each place shows what it does. You can undo it.`, TEXT, confirm, 1)
-				newSmallLink(`Apply {#fixable} fixes`, confirm, 2, function()
-					actions.fix(fixable)
-				end)
-				newSmallLink("Cancel", confirm, 3, function()
-					confirm.Visible = false
+				newSmallLink(`Ignore all {#group.places}`, all, 2, function()
+					local findings = {}
+					for _, place in group.places do
+						table.insert(findings, place.finding)
+					end
+					actions.ignore(findings)
 				end)
 			end
+			newSmallLink("Turn this check off", all, 3, function()
+				actions.turnOff(group.places[1].finding.rule, group.title, true)
+			end)
 			local shown = limit[group.key] or PLACES_SHOWN
 			for index, place in group.places do
 				if index > shown then
@@ -403,18 +457,39 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 
 	function renderResults()
 		clear(results)
-		local shown = {}
+		table.clear(countOfKey)
+		local shown, fixable = {}, {}
 		for _, finding in view.shown do
 			if Report.matches(finding, filter) then
 				table.insert(shown, finding)
+				if finding.fixable then
+					table.insert(fixable, finding)
+				end
 			end
 		end
+		matching = shown
 		places, lastPlace = {}, 0
-		for order, group in Report.group(shown) do
-			addGroup(group, order)
+		local groups = Report.group(shown)
+		local kindsWithFix = 0
+		for order, group in groups do
+			if order <= kindsShown then
+				addGroup(group, order)
+			end
+			local hasFix = false
 			for _, place in group.places do
 				table.insert(places, place)
+				hasFix = hasFix or place.finding.fixable
 			end
+			kindsWithFix += if hasFix then 1 else 0
+		end
+		if kindsWithFix > 1 then
+			addFixAll(fixable, " problems that have a fix", results, 0)
+		end
+		if #groups > kindsShown then
+			newLink(`Show more kinds ({#groups - kindsShown} left)`, results, #groups + 1, function()
+				kindsShown += KINDS_SHOWN
+				renderResults()
+			end)
 		end
 		if #shown == 0 and #view.shown > 0 then
 			newText("TextLabel", "Nothing here matches. Clear the search or choose All.", TEXT, results, 1)
@@ -423,8 +498,8 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 
 	-- Buttons to show one kind of problem -------------------------------------------
 
-	local function addChip(text: string, order: number, color: Color3?, on: boolean, onClick: () -> ())
-		local chip = newText("TextButton", text, SMALL, chips, order, if on then Enum.Font.SourceSansBold else nil)
+	local function addChip(parent: Instance, text: string, order: number, color: Color3?, on: boolean, onClick: () -> ())
+		local chip = newText("TextButton", text, SMALL, parent, order, if on then Enum.Font.SourceSansBold else nil)
 		chip.Size = UDim2.new()
 		chip.AutomaticSize = Enum.AutomaticSize.XY
 		chip.TextWrapped = false
@@ -443,9 +518,11 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 	function renderChips()
 		clear(chips)
 		local counts = Report.count(view.shown)
-		local new = 0
+		local new, fixable, inScript = 0, 0, 0
 		for _, finding in view.shown do
 			new += if finding.new then 1 else 0
+			fixable += if finding.fixable then 1 else 0
+			inScript += if openScript and finding.target == openScript then 1 else 0
 		end
 		-- A filter that no longer has anything would leave an empty page.
 		local exists = false
@@ -456,25 +533,90 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 			filter.label = nil
 		end
 		filter.new = filter.new and new > 0
+		filter.fixable = filter.fixable and fixable > 0
+		filter.only = if filter.only and inScript > 0 then openScript else nil
 		if #view.shown == 0 then
 			return
 		end
-		local function choose(label: string?, onlyNew: boolean)
-			filter.label, filter.new = label, onlyNew
+		-- One of these at a time. A saved search can have more.
+		local function choose(part: { label: string?, new: boolean?, fixable: boolean?, only: Instance? })
+			filter.label, filter.labels, filter.new, filter.fixable, filter.only = part.label, nil, part.new == true, part.fixable == true, part.only
+			activeView = nil
 			renderChips()
+			renderViews()
 			renderResults()
 		end
-		addChip(`All {#view.shown}`, 1, nil, filter.label == nil and not filter.new, function()
-			choose(nil, false)
+		addChip(chips, `All {#view.shown}`, 1, nil, not (filter.label or filter.labels or filter.new or filter.fixable or filter.only), function()
+			choose({})
 		end)
+		if inScript > 0 then
+			addChip(chips, `Open script {inScript}`, 2, nil, filter.only ~= nil, function()
+				choose({ only = openScript })
+			end)
+		end
 		if new > 0 then
-			addChip(`New {new}`, 2, nil, filter.new, function()
-				choose(nil, true)
+			addChip(chips, `New {new}`, 3, nil, filter.new, function()
+				choose({ new = true })
+			end)
+		end
+		if fixable > 0 then
+			addChip(chips, `Can be fixed {fixable}`, 4, nil, filter.fixable == true, function()
+				choose({ fixable = true })
 			end)
 		end
 		for index, entry in counts do
-			addChip(`{entry.label} {entry.count}`, 2 + index, LABEL_COLORS[entry.label], filter.label == entry.label, function()
-				choose(entry.label, false)
+			addChip(chips, `{entry.label} {entry.count}`, 4 + index, LABEL_COLORS[entry.label], filter.label == entry.label, function()
+				choose({ label = entry.label })
+			end)
+		end
+	end
+
+	-- Presets and saved searches -----------------------------------------------------
+
+	local function useView(chosen: any?)
+		activeView = if chosen then chosen.name else nil
+		filter.text = if chosen then chosen.text else ""
+		filter.label, filter.only = nil, nil
+		filter.labels = if chosen and #chosen.labels > 0 then chosen.labels else nil
+		filter.new, filter.fixable = chosen ~= nil and chosen.new, chosen ~= nil and chosen.fixable
+		search.Text = filter.text
+		renderChips()
+		renderViews()
+		renderResults()
+	end
+	function renderViews()
+		clear(viewsArea)
+		local isSaved = false
+		local function addView(one: any, order: number): boolean
+			local isOn = activeView == one.name and filter.text == one.text
+			addChip(viewsArea, one.name, order, nil, isOn, function()
+				useView(if isOn then nil else one)
+			end)
+			return isOn
+		end
+		local isPreset = false
+		for order, one in Report.PRESETS do
+			isPreset = addView(one, order) or isPreset
+		end
+		for index, one in view.views do
+			isSaved = addView(one, 10 + index) or isSaved
+		end
+		if isSaved then
+			newSmallLink("Remove this saved search", viewsArea, 100, function()
+				actions.removeView(activeView :: string)
+				useView(nil)
+			end)
+		elseif not isPreset and (filter.text ~= "" or filter.label or filter.labels or filter.new or filter.fixable) then
+			newSmallLink("Save this search", viewsArea, 100, function()
+				local labels = if filter.label then { filter.label } else filter.labels or {}
+				local parts = { filter.text, table.concat(labels, ", "), if filter.new then "New" else "", if filter.fixable then "Can be fixed" else "" }
+				for index = #parts, 1, -1 do
+					if parts[index] == "" then
+						table.remove(parts, index)
+					end
+				end
+				activeView = table.concat(parts, ", ")
+				actions.saveView({ name = activeView, text = filter.text, labels = labels, new = filter.new, fixable = filter.fixable == true })
 			end)
 		end
 	end
@@ -483,18 +625,25 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 
 	local reportBox
 	local copyLink = newLink("Copy report", footer, 1, function()
-		selectAll(reportBox, actions.report())
+		selectAll(reportBox, actions.report(matching))
 		self.say("Press Ctrl+C (Cmd+C on Mac) to copy the report.")
 	end)
 	reportBox = newBox(footer, 2)
 	local ignoredLink = newLink("", footer, 3, function()
 		actions.showIgnored()
 	end)
+	local detailsBox
+	newLink("Copy details for help", footer, 6, function()
+		selectAll(detailsBox, actions.details())
+		self.say("Press Ctrl+C (Cmd+C on Mac), then paste it where you ask for help. It has no code and no names from your game.")
+	end)
+	detailsBox = newBox(footer, 7)
 	local settingsArea = newArea(footer, 5, 6)
 	settingsArea.Visible = false
 	newLink("Settings", footer, 4, function()
 		settingsArea.Visible = not settingsArea.Visible
 	end)
+	local showSettings: { () -> () } = {}
 	for index, option in {
 		{ name = "watch", text = "Check again by itself when a script changes" },
 		{ name = "models", text = "Warn me when a model I add has hidden code" },
@@ -509,11 +658,34 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 			show()
 		end)
 		show()
+		table.insert(showSettings, show)
 	end
-	newText("TextLabel", "You can choose keys for checking and for the next problem in File > Customize Shortcuts.", SMALL, settingsArea, 10)
+	local offArea = newArea(settingsArea, 8, 4)
+	local settingsBox
+	newLink("Copy my settings, saved searches and ignored problems", settingsArea, 11, function()
+		selectAll(settingsBox, actions.exportSettings())
+		self.say("Press Ctrl+C (Cmd+C on Mac), then paste it on the other computer.")
+	end)
+	settingsBox = newBox(settingsArea, 12)
+	local pasteArea = newArea(settingsArea, 14, 4)
+	pasteArea.Visible = false
+	local pasteBox = newBox(pasteArea, 1)
+	pasteBox.Visible, pasteBox.TextEditable = true, true
+	pasteBox.PlaceholderText = ""
+	pasteBox.BackgroundTransparency = 0
+	addPadding(pasteBox, 6, 8)
+	useTheme(pasteBox, "BackgroundColor3", Enum.StudioStyleGuideColor.InputFieldBackground)
+	newLink("Paste settings from another computer", settingsArea, 13, function()
+		pasteArea.Visible = true
+		pasteBox:CaptureFocus()
+	end)
+	newSmallLink("Use these settings", pasteArea, 2, function()
+		actions.importSettings(pasteBox.Text)
+	end)
+	newText("TextLabel", "You can choose keys for checking, searching, undo and the next problem in File > Customize Shortcuts.", SMALL, settingsArea, 10)
 	local selectionOn = false
 	local selectionLink
-	selectionLink = newLink("☐ Only what is selected in the Explorer", searchArea, 2, function()
+	selectionLink = newLink("☐ Only what is selected in the Explorer", searchArea, 3, function()
 		selectionOn = not selectionOn
 		selectionLink.Text = (if selectionOn then "☑" else "☐") .. " Only what is selected in the Explorer"
 		actions.selectionOnly(selectionOn)
@@ -541,6 +713,27 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 		reportBox.Visible = false
 		ignoredLink.Visible = view.ignored > 0
 		ignoredLink.Text = `{view.ignored} ignored. Show them again`
+		for _, showSetting in showSettings do
+			showSetting()
+		end
+		clear(offArea)
+		for index, check in view.off do
+			newText("TextLabel", `Turned off: {check.title}`, TEXT, offArea, index * 2)
+			newLink("Turn on again", offArea, index * 2 + 1, function()
+				actions.turnOff(check.rule, check.title, false)
+			end)
+		end
+		clear(advice)
+		local first = Report.advice(view.shown)
+		if first then
+			newLink(first.text, advice, 1, function()
+				if first.fixable then
+					useView({ name = "", text = "", labels = {}, new = false, fixable = true })
+				else
+					actions.open(first.place)
+				end
+			end)
+		end
 		clear(steps)
 		if view.undo > 0 then
 			newSmallLink("Undo last fix", steps, 1, actions.undo)
@@ -549,7 +742,29 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 			newSmallLink("Redo", steps, 2, actions.redo)
 		end
 		renderChips()
+		renderViews()
 		renderResults()
+	end
+
+	-- Says which script is open now.
+	function self.setOpenScript(script: Instance?)
+		if script == openScript then
+			return
+		end
+		openScript = script
+		local wasOnly = filter.only ~= nil
+		renderChips()
+		if wasOnly then
+			renderResults()
+		end
+	end
+
+	function self.search()
+		if searchArea.Visible then
+			search:CaptureFocus()
+		else
+			self.say("There is nothing to search yet. Check your game first.")
+		end
 	end
 
 	-- Only shows what is inside these objects, or everything without them.

@@ -1,4 +1,5 @@
--- Notices changes while the person works: edited scripts, new and removed ones, and models that were just added.
+-- Notices changes while the person works: edited scripts, things that come and go, and models that were just added.
+-- Studio has no event for a changed name or a moved spawn. Session.update looks for those.
 
 local ScriptEditorService = game:GetService("ScriptEditorService")
 
@@ -10,18 +11,18 @@ local Watcher = {}
 -- Long enough to finish a word, short enough to feel immediate.
 local PAUSE = 1.5
 
--- `onChange` gets the changed scripts, and the outermost new things that have scripts in them.
+-- `onChange` gets everything worth a look that changed, and the outermost new things that have scripts in them.
 function Watcher.start(cleaner: Cleaner.Cleaner, onChange: ({ [Instance]: boolean }, { Instance }) -> ())
 	local changed: { [Instance]: boolean } = {}
 	local added: { [Instance]: boolean } = {}
 	local due, waiting, stopped = 0, false, false
 
 	local function flush()
-		local scripts, new = changed, added
+		local all, new = changed, added
 		changed, added = {}, {}
 		local roots, seen = {}, {}
-		for object in scripts do
-			if new[object] and object:IsDescendantOf(game) then
+		for object in all do
+			if new[object] and Scanner.isScript(object) and object:IsDescendantOf(game) then
 				local root = object
 				while root.Parent and new[root.Parent] do
 					root = root.Parent
@@ -32,8 +33,8 @@ function Watcher.start(cleaner: Cleaner.Cleaner, onChange: ({ [Instance]: boolea
 				end
 			end
 		end
-		if next(scripts) then
-			onChange(scripts, roots)
+		if next(all) then
+			onChange(all, roots)
 		end
 	end
 	-- Waits for the end of a row of changes. One timer is enough, however many things are added at once.
@@ -61,14 +62,14 @@ function Watcher.start(cleaner: Cleaner.Cleaner, onChange: ({ [Instance]: boolea
 		if ok then
 			cleaner:listen(service.DescendantAdded, function(object)
 				added[object] = true
-				if Scanner.isScript(object) then
+				if Scanner.isWorthALook(object) then
 					changed[object] = true
 				end
 				soon()
 			end)
 			cleaner:listen(service.DescendantRemoving, function(object)
 				added[object] = nil
-				if Scanner.isScript(object) then
+				if Scanner.isWorthALook(object) then
 					changed[object] = true
 					soon()
 				end

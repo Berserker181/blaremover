@@ -16,7 +16,10 @@ local Settings = require("./Settings")
 local Watcher = require("./Watcher")
 local Window = require("./Window")
 
+local VERSION = "2.0"
 local SECONDS_PER_STEP = 0.03
+-- How often to look for what Studio doesn't tell, such as a new name. Looking may take a tenth of the time at most.
+local LOOK_EVERY, LOOK_SHARE = 3, 10
 -- What makes a model that was just added worth a warning.
 local MODEL_LABELS = { ["Hidden code"] = true, ["Hackable"] = true }
 local MOST_MODELS = 5
@@ -45,19 +48,31 @@ local window
 
 -- One thing at a time ----------------------------------------------------------
 
-local busy, cancelled = false, false
+local busy, isQuiet, isWaiting, cancelled = false, false, false, false
+local lastProblem = "none" -- For the details that somebody can send when asking for help.
 
 -- Runs something that takes a while. An error ends up on screen. Returns false if something else is running.
-local function run(work: () -> ()): boolean
+-- `quiet` is for work that nobody asked for. What the person clicks waits for it, instead of being ignored.
+local function run(work: () -> (), quiet: boolean?): boolean
+	if busy and isQuiet and not quiet and not isWaiting then
+		isWaiting = true
+		while busy do
+			task.wait()
+		end
+		isWaiting = false
+	end
 	if busy then
 		return false
 	end
-	busy, cancelled = true, false
+	busy, isQuiet, cancelled = true, quiet == true, false
 	local ok, problem = pcall(work)
 	busy = false
-	window.setBusy(false)
+	if not quiet then
+		window.setBusy(false)
+	end
 	if not ok then
-		window.say(tostring(problem))
+		lastProblem = tostring(problem)
+		window.say(lastProblem)
 	end
 	return true
 end
@@ -68,17 +83,49 @@ local function stopIfCancelled()
 	end
 end
 
-local function show(first: string?)
+-- Lets Studio breathe between small pieces of work. Returns whether there was a pause.
+local function newBreather(): () -> boolean
+	local started = os.clock()
+	return function()
+		if os.clock() - started <= SECONDS_PER_STEP then
+			return false
+		end
+		task.wait()
+		started = os.clock()
+		return true
+	end
+end
+
+-- What the person wants to see.
+local function visible(): ({ any }, number)
 	local shown, ignored = {}, 0
 	for _, finding in session.findings do
-		if settingsStore:isIgnored(Report.key(finding)) then
+		if settingsStore:isOff(finding.rule) then
+			continue
+		elseif settingsStore:isIgnored(Report.key(finding)) then
 			ignored += 1
 		else
 			table.insert(shown, finding)
 		end
 	end
-	window.show({ findings = session.findings, shown = shown, ignored = ignored, undo = #session.done, redo = #session.undone, checked = not session:isEmpty() })
-	window.say((if first then first .. " " else "") .. Report.summary(shown, session.scripts, session.unread))
+	return shown, ignored
+end
+
+local function show(first: string?, last: string?)
+	local shown, ignored = visible()
+	local titles, off = {}, {}
+	for _, finding in session.findings do
+		titles[finding.rule] = finding.title
+	end
+	for rule in settingsStore.off do
+		table.insert(off, { rule = rule, title = titles[rule] or rule })
+	end
+	table.sort(off, function(one, other)
+		return one.rule < other.rule
+	end)
+	window.show({ shown = shown, ignored = ignored, undo = #session.done, redo = #session.undone, off = off, views = settingsStore.views })
+	local summary = if session:isEmpty() then "" else Report.summary(shown, session.scripts, session.unread)
+	window.say((if first then first .. " " else "") .. (last or summary))
 end
 
 -- Checking ---------------------------------------------------------------------
@@ -88,18 +135,15 @@ local function scan()
 	settingsStore:load()
 	window.setBusy(true, 0)
 	window.say("Checking...")
-	local started = os.clock()
-	local ok, problem = pcall(session.scan, session, function(found)
-		-- Big games take a while, so let Studio breathe between small pieces of work.
-		if os.clock() - started > SECONDS_PER_STEP then
-			window.say(`Reading... {#found.known} scripts so far`)
-			task.wait()
+	local breathe = newBreather()
+	local ok, problem = pcall(session.scan, session, function(count)
+		if breathe() then
+			window.say(`Reading... {count} scripts so far`)
 			stopIfCancelled()
-			started = os.clock()
 		end
 	end, function(sent, all)
 		stopIfCancelled()
-		window.setBusy(true, sent / all)
+		window.setBusy(true, sent / math.max(all, 1))
 		window.say(`Checking... {sent} of {all} scripts sent`)
 	end)
 	if not ok then
@@ -108,13 +152,20 @@ local function scan()
 	show()
 end
 
+-- In a playtest the scripts are copies, and what is changed in them is gone afterwards.
+local function isPlaying(): boolean
+	if RunService:IsRunning() then
+		window.say("Stop the playtest first, then try again.")
+		return true
+	end
+	return false
+end
+
 local function check()
 	run(function()
-		if RunService:IsRunning() then
-			window.say("Stop the playtest first, then check again.")
-			return
+		if not isPlaying() then
+			scan()
 		end
-		scan()
 	end)
 end
 
@@ -140,23 +191,75 @@ end
 -- Moves changes back or forward, and says how it went.
 local function move(back: boolean)
 	run(function()
-		local moved, all
-		if back then
-			moved, all = session:undo()
-		else
-			moved, all = session:redo()
-		end
-		if all == 0 then
+		if isPlaying() then
 			return
 		end
-		local word = if back then "Undone." else "Done again."
-		if moved == all then
-			show(word)
+		local moved, all, problem
+		if back then
+			moved, all, problem = session:undo()
 		else
-			show()
-			window.say((if moved > 0 then word .. " " else "") .. `Couldn't change {all - moved} {if all - moved == 1 then "script" else "scripts"} back: edited after the fix. Your edits are still there.`)
+			moved, all, problem = session:redo()
+		end
+		if all == 0 then
+			window.say(if back then "There is no fix to undo." else "There is no fix to do again.")
+			return
+		end
+		local word = if moved == 0 then nil elseif back then "Undone." else "Done again."
+		if moved < all then
+			local left = all - moved
+			show(word, `Couldn't change {left} {if left == 1 then "script" else "scripts"} back: edited after the fix, or locked. Your edits are still there.`)
+		else
+			show(word, if problem then `The list below is older. {problem}` else nil)
 		end
 	end)
+end
+
+local function fix(findings: { any })
+	run(function()
+		if isPlaying() then
+			return
+		end
+		local fixed, problem = session:fix(findings, function(done)
+			if #findings > 1 then
+				window.setBusy(true, done / #findings)
+				window.say(`Fixing... {done} of {#findings}`)
+				task.wait()
+				stopIfCancelled()
+			end
+		end)
+		if problem then
+			lastProblem = tostring(problem)
+			show(nil, lastProblem .. (if fixed > 0 then ` {fixed} of {#findings} {if fixed == 1 then "is" else "are"} fixed. You can undo that.` else ""))
+		elseif fixed == 0 then
+			window.say("Nothing was changed: the script may have changed since the check. Check your game again.")
+		else
+			show(if #findings == 1 then "Fixed. Playtest it to make sure it works." else `Fixed {fixed} of {#findings}. Playtest your game to make sure it works.`)
+		end
+	end)
+end
+
+-- What somebody who helps needs to know. No code and no names from the game.
+local function details(): string
+	local answers, problem = pcall(function()
+		Program.finish(Program.start())
+	end)
+	local studio = "unknown"
+	pcall(function()
+		studio = version()
+	end)
+	local fixes = 0
+	for _, finding in session.findings do
+		fixes += if finding.fixable then 1 else 0
+	end
+	return table.concat({
+		`Chat Rule Checker {VERSION}`,
+		`Studio {studio}`,
+		`Checker program: {if answers then "answers" else "doesn't answer. " .. tostring(problem)}`,
+		`Last check: {session.scripts} {if session.scripts == 1 then "script" else "scripts"}, {session.unread} not read, {#session.findings} problems, {fixes} with a fix`,
+		`List is up to date: {if session:isBehind() then "no" else "yes"}`,
+		`Settings: watch {settingsStore:get("watch")}, models {settingsStore:get("models")}, playtest {settingsStore:get("playtest")}`,
+		`Last message: {if string.find(lastProblem, "^The checker program") or lastProblem == "Stopped." or lastProblem == "none" then lastProblem else "another error"}`,
+	}, "\n")
 end
 
 local selectionOnly = false
@@ -177,29 +280,7 @@ window = Window.new(widget, cleaner, {
 		move(false)
 	end,
 	open = openPlace,
-	canFix = function(finding)
-		return session:canFix(finding)
-	end,
-	fix = function(findings)
-		run(function()
-			local fixed, problem = session:fix(findings, function(done)
-				if #findings > 1 then
-					window.setBusy(true, done / #findings)
-					window.say(`Fixing... {done} of {#findings}`)
-					task.wait()
-					stopIfCancelled()
-				end
-			end)
-			if fixed > 0 then
-				show(if #findings == 1 then "Fixed. Playtest it to make sure it works." else `Fixed {fixed} of {#findings}. Playtest your game to make sure it works.`)
-			end
-			if problem then
-				window.say(tostring(problem) .. (if fixed > 0 then ` {fixed} of {#findings} are fixed. You can undo that.` else ""))
-			elseif fixed == 0 then
-				window.say("Nothing was changed: the script may have changed since the check. Check your game again.")
-			end
-		end)
-	end,
+	fix = fix,
 	askAI = function(place)
 		local source = Scanner.read(place.target)
 		if not source then
@@ -210,22 +291,53 @@ window = Window.new(widget, cleaner, {
 			return Scanner.read(step.target)
 		end)
 	end,
-	ignore = function(finding)
-		settingsStore:ignore(Report.key(finding))
+	ignore = function(findings)
+		local keys = {}
+		for _, finding in findings do
+			table.insert(keys, Report.key(finding))
+		end
+		settingsStore:ignore(keys)
 		show()
 	end,
 	showIgnored = function()
 		settingsStore:showIgnored()
 		show()
 	end,
-	report = function()
-		local shown = {}
-		for _, finding in session.findings do
-			if not settingsStore:isIgnored(Report.key(finding)) then
-				table.insert(shown, finding)
+	select = function(places)
+		local objects = {}
+		for _, place in places do
+			if place.target and (place.target == workspace or place.target.Parent) then
+				table.insert(objects, place.target)
 			end
 		end
-		return Report.toText(shown, session.scripts, session.unread)
+		Selection:Set(objects)
+		window.say(`Selected {#objects} in the Explorer.`)
+	end,
+	turnOff = function(rule, title, off)
+		settingsStore:turnOff(rule, off)
+		show(if off then `"{title}" is turned off. Settings has a link to turn it on again.` else nil)
+	end,
+	report = function(findings)
+		return Report.toText(findings, session.scripts, session.unread)
+	end,
+	details = details,
+	saveView = function(view)
+		settingsStore:saveView(view)
+		show("Saved.")
+	end,
+	removeView = function(name)
+		settingsStore:removeView(name)
+		show("Removed.")
+	end,
+	exportSettings = function()
+		return settingsStore:export()
+	end,
+	importSettings = function(text)
+		if settingsStore:import(text) then
+			show("These settings are used now.")
+		else
+			window.say("These aren't settings of this plugin. Copy the whole text on the other computer, and paste it again.")
+		end
 	end,
 	getSetting = function(name)
 		return settingsStore:get(name)
@@ -242,6 +354,15 @@ cleaner:listen(Selection.SelectionChanged, function()
 	if selectionOnly then
 		applySelection()
 	end
+end)
+-- Studio versions without this service just don't offer the filter.
+pcall(function()
+	local StudioService = game:GetService("StudioService")
+	local function look()
+		window.setOpenScript(StudioService.ActiveScript)
+	end
+	cleaner:listen(StudioService:GetPropertyChangedSignal("ActiveScript"), look)
+	look()
 end)
 
 openButton.Click:Connect(function()
@@ -260,6 +381,16 @@ for id, action in {
 	end },
 	Next = { "Next problem", "Open the next problem that Chat Rule Checker found", function()
 		window.step(1)
+	end },
+	Search = { "Search problems", "Go to the search box of Chat Rule Checker", function()
+		widget.Enabled = true
+		window.search()
+	end },
+	Undo = { "Undo last fix", "Take back the last fix of Chat Rule Checker", function()
+		move(true)
+	end },
+	Redo = { "Redo fix", "Do the last undone fix of Chat Rule Checker again", function()
+		move(false)
 	end },
 	Previous = { "Previous problem", "Open the problem before this one", function()
 		window.step(-1)
@@ -315,26 +446,43 @@ if RunService:IsRunning() then
 	end
 else
 	local missed: { [Instance]: boolean } = {}
+	local isAway, nextLook = false, 0
+	-- Brings the list up to date, if nothing else is going on. What can't be done now is done at the next look.
 	local function catchUp()
-		local changed = missed
-		if session:isEmpty() or not next(changed) or not settingsStore:get("watch") then
+		if busy or session:isEmpty() or not settingsStore:get("watch") or os.clock() < nextLook or RunService:IsRunning() then
 			return
 		end
+		local changed = missed
 		missed = {}
-		local updated = false
-		local free = run(function()
-			updated = session:update(changed)
-			if updated then
+		local started, breathe = os.clock(), newBreather()
+		local ok, updated = true, nil
+		run(function()
+			-- The session keeps what it couldn't tell the program.
+			ok, updated = pcall(session.update, session, changed, breathe)
+			if ok and (updated or isAway) then
 				show("Updated.")
 			end
-		end)
-		if not free then
-			for target in changed do
-				missed[target] = true
-			end
-			task.delay(1, catchUp)
+		end, true)
+		nextLook = os.clock() + (os.clock() - started) * LOOK_SHARE
+		if not ok and not isAway then
+			lastProblem = tostring(updated)
+			window.say(`{lastProblem} The list below is older than your game.`)
 		end
+		isAway = not ok
 	end
+	local isRunning = true
+	cleaner:add(function()
+		isRunning = false
+	end)
+	task.spawn(function()
+		while isRunning do
+			task.wait(LOOK_EVERY)
+			-- Nobody sees a closed window, and a big game takes some work.
+			if isRunning and (widget.Enabled or next(missed)) then
+				catchUp()
+			end
+		end
+	end)
 	Watcher.start(cleaner, function(changed, roots)
 		if settingsStore:get("models") then
 			for index, root in roots do
