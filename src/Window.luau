@@ -244,6 +244,7 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 	local isOpen: { [string]: boolean } = {} -- By group. What the person opened stays open after the next check.
 	local limit: { [string]: number } = {} -- How many places of a group are shown.
 	local kindsShown = KINDS_SHOWN
+	local newBefore: { [string]: boolean } = {} -- The new problems that were on the page already.
 	-- Which fixes are being looked at. An update of the list must not close them.
 	local isPreviewing: { [string]: boolean } = {}
 	local countOfKey: { [string]: number } = {}
@@ -706,8 +707,31 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 		progressBar.Size = UDim2.fromScale(math.clamp(part or 0, 0, 1), 1)
 	end
 
-	function self.show(new: View)
+	-- Opens the kinds of problems that just came up, and returns those problems.
+	local function openNew(): { any }
+		local arrived, new = {}, {}
+		for _, finding in view.shown do
+			if finding.new then
+				local key = Report.key(finding)
+				new[key] = true
+				if not newBefore[key] then
+					table.insert(arrived, finding)
+				end
+			end
+		end
+		newBefore = new
+		for index, finding in arrived do
+			if index <= OPEN_AT_FIRST then
+				isOpen[Report.groupKey(finding)] = true
+			end
+		end
+		return arrived
+	end
+
+	-- Shows all this. Returns the problems that weren't there before.
+	function self.show(new: View): { any }
 		view = new
+		local arrived = openNew()
 		searchArea.Visible = #view.shown > 0
 		copyLink.Visible = #view.shown > 0
 		reportBox.Visible = false
@@ -744,6 +768,7 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 		renderChips()
 		renderViews()
 		renderResults()
+		return arrived
 	end
 
 	-- Says which script is open now.

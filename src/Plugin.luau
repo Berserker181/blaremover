@@ -132,7 +132,10 @@ local function show(first: string?, last: string?)
 	table.sort(off, function(one, other)
 		return one.rule < other.rule
 	end)
-	window.show({ shown = shown, ignored = ignored, undo = #session.done, redo = #session.undone, off = off, views = settingsStore.views })
+	local arrived = window.show({ shown = shown, ignored = ignored, undo = #session.done, redo = #session.undone, off = off, views = settingsStore.views })
+	if isQuiet and #arrived > 0 and os.clock() >= answer.till then
+		first = `Updated. {if #arrived == 1 then "1 new problem" else `{#arrived} new problems`}: {arrived[1].title}{if #arrived == 1 then "." else ", and more."}`
+	end
 	local summary = if session:isEmpty() then "" else Report.summary(shown, session.scripts, session.unread)
 	window.say((if first then first .. " " else "") .. (last or summary))
 end

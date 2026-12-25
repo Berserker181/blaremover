@@ -48,11 +48,17 @@ function Report.meetText(meet: Meet): string
 	return `{meet.count} of these meet at {meet.where}, line {meet.line}. Look there first: one fix there may solve them all.`
 end
 
+-- Problems with the same reason and the same advice belong together.
+function Report.groupKey(finding): string
+	return finding.rule .. finding.why .. finding.todo
+end
+
+-- Most urgent kinds first, and what is new first in each kind.
 function Report.group(findings): { Group }
 	local groups: { Group } = {}
 	local byKey: { [string]: Group } = {}
 	for _, finding in findings do
-		local key = finding.rule .. finding.why .. finding.todo
+		local key = Report.groupKey(finding)
 		local group = byKey[key]
 		if not group then
 			group = { key = key, label = finding.label, title = finding.title, why = finding.why, todo = finding.todo, places = {}, meet = nil }
@@ -64,6 +70,11 @@ function Report.group(findings): { Group }
 	local position = {}
 	for index, group in groups do
 		position[group] = index
+		local new, old = {}, {}
+		for _, place in group.places do
+			table.insert(if place.finding.new then new else old, place)
+		end
+		group.places = table.move(old, 1, #old, #new + 1, new)
 		group.meet = findMeet(group.places)
 	end
 	table.sort(groups, function(a, b)
