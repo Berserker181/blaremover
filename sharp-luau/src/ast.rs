@@ -140,6 +140,8 @@ pub enum ExprKind {
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     IfElse(Box<[Expr; 3]>),
+    /// `local x = value` as the condition of an `if` or `while`. Only what runs when it is true sees the local.
+    Let(LocalId, Box<Expr>),
     /// One more string than expressions.
     Interp(Vec<Rc<[u8]>>, Vec<Expr>),
     /// Parentheses cut multiple values to one.
@@ -287,7 +289,7 @@ impl Expr {
                     }
                 }
             }
-            ExprKind::Unary(_, inner) | ExprKind::Group(inner) => inner.walk(on_stat, on_expr),
+            ExprKind::Unary(_, inner) | ExprKind::Group(inner) | ExprKind::Let(_, inner) => inner.walk(on_stat, on_expr),
             ExprKind::IfElse(parts) => parts.iter().for_each(|part| part.walk(on_stat, on_expr)),
             ExprKind::Interp(_, values) => values.iter().for_each(|value| value.walk(on_stat, on_expr)),
             ExprKind::Nil

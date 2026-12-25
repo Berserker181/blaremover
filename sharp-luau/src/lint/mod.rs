@@ -470,8 +470,7 @@ impl<'a> Linter<'a> {
             }
             StatKind::Do(block) => self.body(block),
             StatKind::While { cond, body } => {
-                self.condition(cond);
-                self.conditional(body);
+                self.with_condition(cond, |lint| lint.conditional(body));
                 self.endless(cond, true, body, stat.span);
             }
             StatKind::Repeat { body, cond } => {
@@ -484,13 +483,12 @@ impl<'a> Linter<'a> {
             }
             StatKind::If { arms, otherwise } => {
                 for (index, (cond, block)) in arms.iter().enumerate() {
-                    self.condition(cond);
+                    self.with_condition(cond, |lint| lint.conditional(block));
                     if let Some((first, _)) = arms[..index].iter().find(|(other, _)| infer::same(other, cond)) {
                         let line = self.lines.line(first.span.start);
                         let message = format!("This was already checked on line {line}, so this branch never runs");
                         self.warn("DuplicateCondition", cond.span, message);
                     }
-                    self.conditional(block);
                 }
                 if let Some(block) = otherwise {
                     self.conditional(block);
@@ -520,6 +518,20 @@ impl<'a> Linter<'a> {
             StatKind::Return(values) => values.iter().for_each(|value| self.expr(value)),
             StatKind::Break | StatKind::Continue | StatKind::Type | StatKind::Error => {}
         }
+    }
+
+    /// Looks at a condition and at what runs when it is true, which can use the local of the condition.
+    fn with_condition(&mut self, cond: &Expr, look: impl FnOnce(&mut Self)) {
+        let ExprKind::Let(var, value) = &cond.kind else {
+            self.condition(cond);
+            return look(self);
+        };
+        self.expr(value);
+        let depth = self.scope.len();
+        self.declare(*var);
+        look(self);
+        self.check_unused(*var, Some(value));
+        self.scope.truncate(depth);
     }
 
     fn function(&mut self, func: &Function) {

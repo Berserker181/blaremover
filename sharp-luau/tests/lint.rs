@@ -70,6 +70,11 @@ const FINDS: &[(&str, Severity, &str)] = &[
     ("LocalUnused", Warning, "local x = 1 x = 2"),
     ("FunctionUnused", Warning, "local function f() end"),
     ("ImportUnused", Warning, "local m = require(script.Parent)"),
+    ("Syntax", Error, "if local a, b = f() then print(a, b) end"),
+    ("Syntax", Error, "if local x then print(x) end"),
+    ("Syntax", Error, "if const x = 1 then x = 2 end"),
+    ("UnknownGlobal", Warning, "if local x = workspace:FindFirstChild('x') then print(x) else print(x) end"),
+    ("LocalUnused", Warning, "if local x = workspace:FindFirstChild('x') then print(1) end"),
     ("CommentDirective", Warning, "--!nolint LocalUnusd"),
 ];
 
@@ -111,6 +116,12 @@ const CLEAN: &[&str] = &[
     "--!strict\n--!nolint\nlocal x = pritn",
     "type A = { b: number }\nlocal a: A = { b = 1 }\nprint(a.b :: any, `{a.b}`)",
     "print(typeof(1) == 'Instance', type({}) == 'table')",
+    // Roblox turned these on for everyone on 2026-12-02.
+    "local function find() return workspace:FindFirstChild('x') end\nif local x = find() then print(x) elseif local y = find() then print(y) end",
+    "local list = { 1, 2 }\nwhile local item: number? = table.remove(list) do\n\tprint(item)\nend",
+    "if const door = workspace:FindFirstChild('Door') then print(door) else print('none') end",
+    "local name = if local x = workspace:FindFirstChild('x') then x.Name elseif const y = game.Name then y else 'none'\nprint(name)",
+    "local const = 1\nif const then print(const) end\nwhile const == 2 do task.wait() end",
 ];
 
 #[test]

@@ -14,8 +14,6 @@ use sharp_luau::vm::{Limits, Vm};
 /// Scripts that need something this interpreter does not have.
 const SKIPPED: &[(&str, &str)] = &[
     ("classes", "experimental syntax that Roblox has not turned on"),
-    ("iflocal", "experimental syntax that Roblox has not turned on"),
-    ("whilelocal", "experimental syntax that Roblox has not turned on"),
     ("jit_inliner", "machine code generation, and experimental syntax"),
     ("native", "machine code generation"),
     ("native_atomic_calls", "machine code generation"),

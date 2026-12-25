@@ -143,12 +143,11 @@ impl Linter<'_> {
                 self.operands(*op, a, b, expr.span);
             }
             ExprKind::IfElse(parts) => {
-                self.condition(&parts[0]);
-                self.expr(&parts[1]);
+                self.with_condition(&parts[0], |lint| lint.expr(&parts[1]));
                 self.expr(&parts[2]);
             }
             ExprKind::Interp(_, values) => values.iter().for_each(|value| self.expr(value)),
-            ExprKind::Group(inner) => self.expr(inner),
+            ExprKind::Group(inner) | ExprKind::Let(_, inner) => self.expr(inner),
             ExprKind::Nil
             | ExprKind::Bool(_)
             | ExprKind::Number(_)

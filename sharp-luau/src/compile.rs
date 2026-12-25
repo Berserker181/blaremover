@@ -330,9 +330,11 @@ impl Compiler<'_> {
             StatKind::Do(body) => self.block(body)?,
             StatKind::While { cond, body } => {
                 let start = self.here();
-                let exits = self.branch(cond, false)?;
+                let top = self.top();
+                let exits = self.condition(cond)?;
                 self.f().loops.push(LoopState::default());
                 self.block(body)?;
+                self.f().top = top;
                 self.position = body.end.start;
                 self.end_loop(start, start, exits);
             }
@@ -351,8 +353,10 @@ impl Compiler<'_> {
                 let mut ends = Vec::new();
                 for (index, (cond, body)) in arms.iter().enumerate() {
                     self.position = cond.span.start;
-                    let skip = self.branch(cond, false)?;
+                    let top = self.top();
+                    let skip = self.condition(cond)?;
                     self.block(body)?;
+                    self.f().top = top;
                     if index + 1 < arms.len() || otherwise.is_some() {
                         ends.push(self.emit(Op::Jump { to: 0 }));
                     }
@@ -799,7 +803,7 @@ impl Compiler<'_> {
             },
             ExprKind::IfElse(parts) => {
                 let [cond, yes, no] = &**parts;
-                let skip = self.branch(cond, false)?;
+                let skip = self.condition(cond)?;
                 self.expr_to(yes, dst)?;
                 let end = self.emit(Op::Jump { to: 0 });
                 self.patch_here(skip);
@@ -824,7 +828,8 @@ impl Compiler<'_> {
                 let n = self.top() as u8 - first;
                 self.emit(Op::Concat { a: dst, b: first, n });
             }
-            ExprKind::Group(inner) => self.expr_to(inner, dst)?,
+            // The parser only makes a local in a condition, which `condition` compiles.
+            ExprKind::Group(inner) | ExprKind::Let(_, inner) => self.expr_to(inner, dst)?,
         }
         self.f().top = top;
         Ok(())
@@ -955,6 +960,17 @@ impl Compiler<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Jumps away if the condition isn't true. A local that it makes keeps its register, so the caller has to
+    /// put back `top` after the code that can use it.
+    fn condition(&mut self, expr: &Expr) -> Res<Vec<usize>> {
+        let ExprKind::Let(id, value) = &expr.kind else { return self.branch(expr, false) };
+        let a = self.allocate(1)?;
+        self.expr_to(value, a)?;
+        let jump = self.emit(Op::JumpIfNot { a, to: 0 });
+        self.bind(*id, a);
+        Ok(vec![jump])
     }
 
     /// Emits jumps that are taken when the truth of `expr` equals `when`.

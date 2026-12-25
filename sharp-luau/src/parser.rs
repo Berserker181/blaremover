@@ -58,6 +58,15 @@ struct FunctionState {
     loops: u32,
 }
 
+/// The local that the condition of an `if` or `while` makes.
+struct Bound {
+    name: Rc<str>,
+    span: Span,
+    kind: LocalKind,
+    /// The word "local" or "const".
+    start: Span,
+}
+
 /// The token that opened a block, kept for "to close ..." messages.
 #[derive(Clone, Copy)]
 struct Opener {
@@ -361,9 +370,9 @@ impl Parser {
             Tok::Sym("while") => {
                 let opener = opener("while");
                 self.advance();
-                let cond = self.condition("do");
+                let (cond, local) = self.condition_with_local("do");
                 self.expect_soft("do", "while loop");
-                let body = self.loop_body();
+                let (cond, body) = self.within(cond, local, Self::loop_body);
                 self.expect_end(opener);
                 Ok(StatKind::While { cond, body })
             }
@@ -446,12 +455,56 @@ impl Parser {
             Ok(expr) => expr,
             Err(Unwind) => {
                 self.depth = depth;
-                while self.peek() != &Tok::Eof && !self.at(stop) && !self.starts_statement() && !self.on_new_line() {
-                    self.advance();
-                }
+                self.skip_condition(stop);
                 Expr { kind: ExprKind::Error, span: start }
             }
         }
+    }
+
+    fn skip_condition(&mut self, stop: &str) {
+        while self.peek() != &Tok::Eof && !self.at(stop) && !self.starts_statement() && !self.on_new_line() {
+            self.advance();
+        }
+    }
+
+    /// The start of a condition such as `local x = f()`, up to the "=".
+    fn condition_local(&mut self) -> Res<Option<Bound>> {
+        let is_const = self.at_name("const") && matches!(self.peek_at(1), Tok::Name(_));
+        if !is_const && !self.at("local") {
+            return Ok(None);
+        }
+        let start = self.span();
+        self.advance();
+        let (name, span) = self.binding("variable name")?;
+        if self.at(",") {
+            self.report("Only one variable is allowed in the condition of 'if' and 'while'");
+            return Err(Unwind);
+        }
+        self.expect("=", "the variable of a condition")?;
+        let kind = if is_const { LocalKind::Constant } else { LocalKind::Variable };
+        Ok(Some(Bound { name, span, kind, start }))
+    }
+
+    fn condition_with_local(&mut self, stop: &str) -> (Expr, Option<Bound>) {
+        let start = self.span();
+        match self.condition_local() {
+            Ok(local) => (self.condition(stop), local),
+            Err(Unwind) => {
+                self.skip_condition(stop);
+                (Expr { kind: ExprKind::Error, span: start }, None)
+            }
+        }
+    }
+
+    /// Parses what runs when the condition is true, which can use the local of the condition.
+    fn within<T>(&mut self, cond: Expr, local: Option<Bound>, parse: impl FnOnce(&mut Self) -> T) -> (Expr, T) {
+        let Some(Bound { name, span, kind, start }) = local else { return (cond, parse(self)) };
+        self.scoped(|p| {
+            let id = p.declare(name, span, kind);
+            let result = parse(p);
+            let span = start.to(cond.span);
+            (Expr { kind: ExprKind::Let(id, Box::new(cond)), span }, result)
+        })
     }
 
     fn if_statement(&mut self) -> Res<StatKind> {
@@ -460,9 +513,9 @@ impl Parser {
         let mut otherwise = None;
         loop {
             self.advance();
-            let cond = self.condition("then");
+            let (cond, local) = self.condition_with_local("then");
             self.expect_soft("then", "if statement");
-            arms.push((cond, self.block()));
+            arms.push(self.within(cond, local, Self::block));
             if self.at("elseif") {
                 opener = Opener { word: "elseif", span: self.span() };
                 continue;
@@ -967,9 +1020,11 @@ impl Parser {
         self.nested(|p| {
             let start = p.span();
             p.advance();
+            let local = p.condition_local()?;
             let cond = p.expression()?;
             p.expect("then", "if then else expression")?;
-            let yes = p.expression()?;
+            let (cond, yes) = p.within(cond, local, Self::expression);
+            let yes = yes?;
             let no = if p.at("elseif") {
                 p.if_expression()?
             } else {
