@@ -180,3 +180,20 @@ fn values_pass_in_and_out() {
     assert_eq!(vm.to_bytes(results[1]).expect("text"), b"hi!");
     assert_eq!(results[2..], [Value::Nil, Value::Bool(true)]);
 }
+
+/// Mistakes of ours that nobody has corrected yet: the script, what Luau prints, and what we print. When one of these
+/// fails because we print the same as Luau, move it to `prints`.
+#[test]
+fn known_differences_from_luau() {
+    // Luau works out a % b as a - floor(a / b) * b.
+    let cases = [
+        ("print(5 % math.huge)", "nan\n", "5\n"),
+        ("print(1e300 % 255)", "0\n", "210\n"),
+        ("print(-0.0 % 3)", "0\n", "-0\n"),
+    ];
+    for (source, luau, ours) in cases {
+        let got = run(source);
+        assert_ne!(got.as_deref(), Ok(luau), "{source}: right now, so take it off this list");
+        assert_eq!(got.as_deref(), Ok(ours), "{source}");
+    }
+}

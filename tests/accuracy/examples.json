@@ -65,6 +65,9 @@
 		{"name": "ok attribute syntax", "want": [], "scripts": [["Main", "@native\nlocal function f(a: number): number\n\treturn a * 2\nend\nprint(f(2))"]]},
 		{"name": "ok types", "want": [], "scripts": [["Main", "type function T(t)\n\treturn t\nend\nexport type A = { read x: number, write y: string }\nlocal a: A? = nil\nprint(a)"]]},
 		{"name": "ok script in actor", "want": [], "scripts": [["Main", "local a = script:GetActor()\nif not a then\n\tlocal n = Instance.new(\"Actor\")\n\tscript:Clone().Parent = n\nend"]]},
-		{"name": "ok spring easing", "want": [], "scripts": [["Main", "local t = TweenInfo.new(1, Enum.EasingStyle.Spring)\nprint(t)"]]}
+		{"name": "ok spring easing", "want": [], "scripts": [["Main", "local t = TweenInfo.new(1, Enum.EasingStyle.Spring)\nprint(t)"]]},
+		{"name": "bad check after the change", "want": ["client-amount"], "now": [], "scripts": [["Main", "game.ReplicatedStorage.R.OnServerEvent:Connect(function(player, x)\n\tlocal coins = player.leaderstats.Coins\n\tcoins.Value += x\n\tif type(x) ~= \"number\" or x ~= x or x < 0 or x > 10 then return end\n\tprint(coins.Value)\nend)"]]},
+		{"name": "bad check in one branch only", "want": ["client-amount"], "now": [], "scripts": [["Main", "game.ReplicatedStorage.R.OnServerEvent:Connect(function(player, x)\n\tif player.Team then\n\t\tif type(x) ~= \"number\" or x ~= x or x < 0 or x > 10 then return end\n\tend\n\tplayer.leaderstats.Coins.Value += x\nend)"]]},
+		{"name": "ok check before the change", "want": [], "scripts": [["Main", "game.ReplicatedStorage.R.OnServerEvent:Connect(function(player, x)\n\tif type(x) ~= \"number\" or x ~= x or x < 0 or x > 10 then return end\n\tplayer.leaderstats.Coins.Value += x\nend)"]]}
 	]
 }
