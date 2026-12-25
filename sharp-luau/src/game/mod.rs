@@ -180,10 +180,8 @@ pub fn check(scripts: &[Script], numbers: &[&str]) -> Vec<Finding> {
     checked.into_iter().flatten().collect()
 }
 
-/// Applies the fix of a finding. Returns the fixed script, or nothing if the fix didn't work.
-pub fn fix(scripts: &[Script], numbers: &[&str], finding: &Finding) -> Option<String> {
-    let index = finding.place.script;
-    let source = scripts.get(index)?.source;
+/// The script with the fix of a finding, or nothing if the fix doesn't fit it.
+fn apply(source: &str, finding: &Finding) -> Option<String> {
     let mut edits: Vec<&Edit> = finding.edits.iter().collect();
     edits.sort_by_key(|edit| std::cmp::Reverse(edit.start));
     let mut fixed = source.to_owned();
@@ -193,29 +191,28 @@ pub fn fix(scripts: &[Script], numbers: &[&str], finding: &Finding) -> Option<St
         }
         fixed.replace_range(edit.start..edit.end, &edit.text);
     }
-    if edits.is_empty() {
-        return None;
-    }
-    // Check the result: the problem must be gone, and nothing new may appear.
-    let (_, game) = learn(scripts, numbers);
-    let count = |source: &str| {
-        let (parsed, file) = Parsed::new(source, scripts[index].name, index);
-        let problems = checker::check(&parsed, file, Some(&game));
-        (problems.iter().filter(|problem| problem.rule == finding.rule.name).count(), problems.len())
-    };
-    let (before, after) = (count(source), count(&fixed));
-    (after.0 < before.0 && after.1 < before.1).then_some(fixed)
+    (!edits.is_empty()).then_some(fixed)
 }
 
-/// What a fix would change, in words.
-pub fn preview(finding: &Finding) -> String {
-    let parts = finding.edits.iter().map(|edit| {
-        let text = edit.text.trim();
-        if edit.old.is_empty() {
-            format!("Line {}: add this\n{text}", edit.line)
-        } else {
-            format!("Line {}: change this\n{}\nto this\n{text}", edit.line, edit.old)
-        }
-    });
-    parts.collect::<Vec<_>>().join("\n\n")
+/// Whether each finding can be fixed with its edits: the problem must be gone, nothing new may appear, and the
+/// script must still be readable. Each one is tried apart from the others.
+pub fn check_fixes(scripts: &[Script], numbers: &[&str], findings: &[&Finding]) -> Vec<bool> {
+    let (_, game) = learn(scripts, numbers);
+    on_all_cores(findings.to_vec(), |finding| {
+        let index = finding.place.script;
+        let Some(script) = scripts.get(index) else { return false };
+        let Some(fixed) = apply(script.source, finding) else { return false };
+        let count = |source: &str| {
+            let (parsed, file) = Parsed::new(source, script.name, index);
+            let problems = checker::check(&parsed, file, Some(&game));
+            let errors = lint::check(source.as_bytes());
+            let errors = || errors.iter().filter(|error| error.severity == Severity::Error);
+            // An unreadable script shows no other errors, so the two are counted apart.
+            let unreadable = errors().filter(|error| error.rule == "Syntax").count();
+            let same = problems.iter().filter(|problem| problem.rule == finding.rule.name).count();
+            [same, problems.len(), unreadable, errors().count() - unreadable]
+        };
+        let (before, after) = (count(script.source), count(&fixed));
+        after[0] < before[0] && after[1] < before[1] && after[2] <= before[2] && after[3] <= before[3]
+    })
 }

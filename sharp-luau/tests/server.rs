@@ -3,6 +3,7 @@
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 
+use sharp_luau::game::{self, Script};
 use sharp_luau::json::{map, Json};
 use sharp_luau::server::{listen, take_over, Server};
 
@@ -47,7 +48,7 @@ fn script(id: usize, name: &str, source: &str) -> Json {
 }
 
 fn begin(address: SocketAddr) -> Json {
-    ask(address, "/start", &map([("protocol", 2.into())])).get("check").expect("a name").clone()
+    ask(address, "/start", &map([("protocol", 3.into())])).get("check").expect("a name").clone()
 }
 
 fn add(address: SocketAddr, check: &Json, scripts: Vec<Json>) {
@@ -95,17 +96,36 @@ fn checks_a_game_and_fixes_it() {
     let path = found[0].get("path").and_then(Json::list).expect("a path");
     assert_eq!(path[1].get("script").and_then(Json::index), Some(3));
     assert_eq!(text(&path[1], "code"), "player.leaderstats.Cash.Value += n");
-    assert!(found[0].get("fix").is_none() && text(&found[1], "fix").contains("task.wait()"));
+    assert!(found[0].get("edits").is_none());
+    let edits = found[1].get("edits").and_then(Json::list).expect("a fix");
+    let number = |name| edits[0].get(name).and_then(Json::index).expect("a number");
+    assert_eq!((edits.len(), number("start"), number("end"), number("line")), (1, 13, 13, 1), "{edits:?}");
+    assert_eq!((text(&edits[0], "old"), text(&edits[0], "text")), ("", " task.wait()"));
 
-    let fix = |finding: &Json| map([("check", name.clone()), ("finding", finding.get("id").expect("an id").clone())]);
-    let fixed = ask(address, "/fix", &fix(&found[1]));
-    let fixed = text(&fixed, "source");
-    assert_eq!(fixed, "while true do task.wait()\n\tprint('é')\nend");
-    assert_eq!(ask(address, "/fix", &fix(&found[0])), map([]), "nothing to fix it with");
+    let fix = |finding: &Json| {
+        let ids = vec![finding.get("id").expect("an id").clone()];
+        map([("check", name.clone()), ("findings", Json::List(ids))])
+    };
+    let answer = |good: bool| map([("good", Json::List(vec![Json::Bool(good)]))]);
+    assert_eq!(ask(address, "/fix", &fix(&found[1])), answer(true));
+    assert_eq!(ask(address, "/fix", &fix(&found[0])), answer(false), "nothing to fix it with");
+    let fixed = "while true do task.wait()\n\tprint('é')\nend";
     // The new text replaces the old one, and the old problem can't be fixed again.
     add(address, &name, vec![script(9, "Spinner", fixed)]);
     assert_eq!(post(address, "/fix", &fix(&found[1])).0, 400);
     assert_eq!(check(address, &name, Vec::new()).len(), 1);
+}
+
+#[test]
+fn refuses_a_fix_that_breaks_the_script() {
+    let source = "while true do\n\tspin()\nend";
+    let scripts = [Script { name: Some("Main"), path: Some("Main"), source }];
+    let good = game::check(&scripts, &[]).remove(0);
+    let mut unfinished = good.clone();
+    unfinished.edits[0].text = " task.wait(".into();
+    let mut older = good.clone();
+    older.edits[0].old = "x".into();
+    assert_eq!(game::check_fixes(&scripts, &[], &[&good, &unfinished, &older]), [true, false, false]);
 }
 
 #[test]
@@ -140,7 +160,7 @@ fn keeps_two_games_apart() {
 fn answers_only_the_plugin() {
     let address = start();
     let port = address.port();
-    let body = "{\"protocol\":2}";
+    let body = "{\"protocol\":3}";
     let request = |first: &str, headers: &str| {
         send(
             address,
@@ -171,7 +191,7 @@ fn refuses_requests_it_cannot_read() {
     assert_eq!(post(address, "/scripts", &with(("scripts", Json::List(vec![Json::Null])))).0, 400);
     assert_eq!(post(address, "/check", &with(("numbers", Json::Null))).0, 400);
     for finding in [Json::Null, 0.into(), 1.into(), Json::Number(-1.0)] {
-        assert_eq!(post(address, "/fix", &with(("finding", finding))).0, 400);
+        assert_eq!(post(address, "/fix", &with(("findings", Json::List(vec![finding])))).0, 400);
     }
     let head = format!("POST /start HTTP/1.1\r\nHost: {address}\r\nX-Sharp-Luau: 1\r\n");
     assert_eq!(send(address, format!("{head}\r\n").as_bytes()).0, 411);

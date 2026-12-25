@@ -1,5 +1,6 @@
 -- Lets the tests check scripts with the program, through the same requests as the plugin.
 -- Whoever runs a test answers every yield with a status and a body.
+local Fixes = require("../../../src/Fixes")
 local Json = require("./Json")
 
 local Checker = {}
@@ -41,7 +42,7 @@ local function findings(context: Context): { any }
 	for name in context.numbers or {} do
 		table.insert(numbers, name)
 	end
-	local check = ask("/start", { protocol = 2 }).check
+	local check = ask("/start", { protocol = 3 }).check
 	ask("/scripts", { check = check, scripts = scripts })
 	local found = ask("/check", { check = check, numbers = numbers, items = {} }).findings
 	for _, finding in found do
@@ -78,8 +79,9 @@ function Checker.checkScript(source: string, context: Context?, name: string?): 
 end
 
 -- The fixed script, or nil if the fix doesn't work.
-function Checker.fix(finding): string?
-	return ask("/fix", { check = finding.check, finding = finding.id }).source
+function Checker.fix(finding, source: string): string?
+	local good = ask("/fix", { check = finding.check, findings = { finding.id } }).good[1]
+	return if good then Fixes.apply(source, finding.edits) else nil
 end
 
 return Checker

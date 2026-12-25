@@ -8,8 +8,9 @@
 //! 3. `/check` with `{check, numbers, items: [{rule, where, ...}]}` answers `{scripts, findings}`. The items are
 //!    things that the plugin noticed by itself, such as a spawn. They come back with the words for people, and
 //!    with their `object`, `script`, `line`, `code` and `note`, if they have them.
-//! 4. `/fix` with `{check, finding}`, counted from 1, answers `{source}`: the text of the fixed script, or
-//!    nothing if the fix doesn't work. The plugin is what changes the game, after asking.
+//!    A finding that can be fixed has `edits: [{start, end, old, text, line}]`, in bytes counted from 0.
+//! 4. `/fix` with `{check, findings: [id]}` answers `{good: [bool]}`: whether each fix, on its own, solves its
+//!    problem without causing another. The plugin is what changes the game, after asking.
 //!
 //! `/finish` with `{check}` forgets a check, to make room.
 //!
@@ -31,12 +32,12 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::game::rules::RULES;
-use crate::game::{self, Finding, Place, Script};
+use crate::game::{self, Edit, Finding, Place, Script};
 use crate::json::{map, Json};
 
 pub const PORT: u16 = 34910;
 /// Goes up when the plugin and the program would no longer understand each other.
-const PROTOCOL: usize = 2;
+const PROTOCOL: usize = 3;
 /// Proves that a request is from the plugin. A web page can't send it without asking first, and gets a no.
 const HEADER: &str = "x-sharp-luau";
 
@@ -251,7 +252,7 @@ impl Server {
         match path {
             "/scripts" => add_scripts(check, &body),
             "/check" => check_game(check, &body, tell),
-            _ => fix(check, &body),
+            _ => check_fixes(check, &body),
         }
     }
 
@@ -352,7 +353,16 @@ fn check_game(check: &mut Check, body: &Json, tell: impl Fn(&str)) -> Answer {
             add("path", Json::List(finding.path.iter().map(|step| Json::Map(place(step))).collect()));
         }
         if !finding.edits.is_empty() {
-            add("fix", game::preview(finding).as_str().into());
+            let edit = |edit: &Edit| {
+                map([
+                    ("start", edit.start.into()),
+                    ("end", edit.end.into()),
+                    ("old", edit.old.as_str().into()),
+                    ("text", edit.text.as_str().into()),
+                    ("line", (edit.line as usize).into()),
+                ])
+            };
+            add("edits", Json::List(finding.edits.iter().map(edit).collect()));
         }
         findings.push(Json::Map(entry));
     }
@@ -384,15 +394,14 @@ fn item(item: &Json) -> Option<Json> {
     Some(Json::Map(entries))
 }
 
-fn fix(check: &Check, body: &Json) -> Answer {
-    let index = body.get("finding").and_then(Json::index).and_then(|id| id.checked_sub(1));
-    let Some(finding) = index.and_then(|index| check.findings.get(index)) else {
+fn check_fixes(check: &Check, body: &Json) -> Answer {
+    let find = |id: &Json| check.findings.get(id.index()?.checked_sub(1)?);
+    let findings = body.get("findings").and_then(Json::list).and_then(|ids| ids.iter().map(find).collect());
+    let Some::<Vec<&Finding>>(findings) = findings else {
         return refuse(400, "The game was checked again since. Look for the problem in the new list.");
     };
-    Ok(match game::fix(&check.scripts(), &check.numbers(), finding) {
-        Some(source) => map([("source", source.as_str().into())]),
-        None => map([]),
-    })
+    let good = game::check_fixes(&check.scripts(), &check.numbers(), &findings);
+    Ok(map([("good", Json::List(good.into_iter().map(Json::Bool).collect()))]))
 }
 
 /// Reads a request: its path and its body, or why it is refused.

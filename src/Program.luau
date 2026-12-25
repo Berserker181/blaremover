@@ -7,7 +7,7 @@ local Program = {}
 
 -- Studio refuses the address written as numbers.
 local ADDRESS = "http://localhost:34910"
-local PROTOCOL = 2
+local PROTOCOL = 3
 -- Studio refuses requests over 1 MB. Quotes and line ends take twice the space once they're packed.
 local LARGEST_REQUEST, USUAL_BATCH = 1_000_000, 400_000
 

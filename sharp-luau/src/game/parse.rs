@@ -656,7 +656,9 @@ impl<'a> Parsed<'a> {
             // A value directly followed by a name is over: the name starts the next statement.
             if is_operand && next.kind == Kind::Name && !next.joined {
                 let is_else = matches!(next.value, "else" | "elseif");
-                if !(is_else || matches!(next.value, "then" | "and" | "or")) || ifs <= 0 && is_else {
+                // In "if local x = f() then" the "then" belongs to the statement around the value.
+                let is_inside = is_else || next.value == "then";
+                if !(is_inside || matches!(next.value, "and" | "or")) || ifs <= 0 && is_inside {
                     return cursor;
                 }
             }

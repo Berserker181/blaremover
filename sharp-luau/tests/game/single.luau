@@ -1,5 +1,6 @@
 -- One test for each behaviour. Add a failing test here before changing a check.
 local Checker = require("./Checker")
+local Fixes = require("../../../src/Fixes")
 local Report = require("../../../src/Report")
 
 local passed, failed = 0, 0
@@ -414,11 +415,22 @@ test("a wait in a separate thread does not stop a freeze", function()
 	expect("while true do\n\tpcall(function() task.wait(1) end)\nend", "")
 end)
 
+test("sees the same problems when a condition makes the variable", function()
+	local store = 'local s = game:GetService("DataStoreService"):GetDataStore("x")\n'
+	local remote = "r.OnServerEvent:Connect(function(player, a)\n"
+	expect(store .. "if local data = s:GetAsync('k') then print(data) end", "unprotected-save@2")
+	expect("if local id = 123456789 then\n\trequire(id)\nend", "hidden-code@2")
+	expect(remote .. "\tif const p = game.Players:FindFirstChild(a) then\n\t\tp:Kick()\n\tend\nend)", "client-kick@3")
+	expect(remote .. "\tif local n = tonumber(a) then\n\t\tplayer.leaderstats.Coins.Value += n\n\tend\nend)", "client-amount@3")
+	expect(remote .. "\twhile local words = a.text do\n\t\tlabel.Text = words\n\t\ttask.wait()\n\tend\nend)", "unfiltered-text@3")
+	expect(remote .. "\tif local m = machines[a] then\n\t\tif m.Owner.Value == player then m:Destroy() end\n\tend\nend)", "")
+end)
+
 -- Fixes ------------------------------------------------------------------------------
 
 local function fixFirst(source: string): (string?, any)
 	local finding = Checker.checkScript(source)[1]
-	return Checker.fix(finding), finding
+	return Checker.fix(finding, source), finding
 end
 local function expectFixed(source: string, parts: { string })
 	local fixed, finding = fixFirst(source)
@@ -428,7 +440,7 @@ local function expectFixed(source: string, parts: { string })
 	end
 	local left = summary(Checker.checkScript(fixed))
 	assert(left == "", "still finds: " .. left)
-	assert(#finding.fix > 0, "no preview")
+	assert(string.find(Fixes.preview(finding.edits), "Line %d"), "no preview")
 end
 test("adds a filter and a one-minute limit", function()
 	expectFixed("--!strict\nremote.OnServerEvent:Connect(function(player, petName)\n\tlabel.Text = petName\nend)",
@@ -469,7 +481,7 @@ test("does not offer a fix it can't be sure of", function()
 	} do
 		local fixed, finding = fixFirst(source)
 		assert(fixed == nil, "should not fix: " .. source)
-		assert(finding.fix == nil, "should not show a Fix button")
+		assert(finding.edits == nil, "should not show a Fix button")
 	end
 end)
 test("writes a message for the user's AI", function()
