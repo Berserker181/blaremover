@@ -79,4 +79,4 @@ The checks are in `src/Checker.luau`, and their wording is in `src/Rules.luau`. 
 
 ## License
 
-MIT
+Licensed under either the [MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), whichever you prefer (`MIT OR Apache-2.0`).

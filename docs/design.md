@@ -67,7 +67,7 @@ With no findings it says: "Nothing found by these checks. That doesn't mean Robl
 - The checker reads real code tokens, so comments and text strings don't cause false alarms.
 - A small Studio window lists findings; clicking one opens the script at that line.
 - Built into a single `.rbxmx` file that people drop into their plugins folder.
-- MIT license. Nothing is published until the owner says so.
+- MIT or Apache 2.0 license, at the user's choice. Nothing is published until the owner says so.
 
 ## Known limits
 
