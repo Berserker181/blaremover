@@ -549,7 +549,7 @@ elseif marker then
 			for _, size in { { 10000, 1000 }, { 50000, 5000 } } do
 				local folder = Instance.new("Folder")
 				folder.Name = "Big"
-				local at: Instance = folder
+				local at: Instance, one: any = folder, nil
 				local BODY = string.rep("local part = script.Parent\npart.Touched:Connect(function(hit)\n\tprint(hit.Name)\nend)\n", 10)
 				for index = 1, size[1] do
 					if index % 50 == 1 then
@@ -557,7 +557,7 @@ elseif marker then
 						at.Parent = folder
 					end
 					if index % (size[1] // size[2]) == 0 then
-						newScript("S" .. index, BODY, at)
+						one = newScript("S" .. index, BODY, at)
 					else
 						Instance.new("Part").Parent = at
 					end
@@ -584,7 +584,6 @@ elseif marker then
 				task.wait(1)
 				base = longest
 				-- One edit, as when somebody types: read it, send it, and hear what is wrong now.
-				local one = assert(folder:FindFirstChildWhichIsA("Script", true), "no script") :: any
 				local ask, work = Program.check, nil :: any
 				Program.check = function(...)
 					local answer = ask(...)

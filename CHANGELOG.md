@@ -5,6 +5,7 @@ The version is in the plugin under **Help > Copy details for help**. Everything 
 ## 2.2.0-dev (not released yet)
 
 - **Much quicker after an edit.** The program remembers what it learned, and checks only the scripts that a change can matter to.
+- **A script that stops in the middle** is shown where its code ends. An empty line or a comment below no longer makes it a new problem.
 - **Several Studio windows at once** no longer mix, and neither do their playtests.
 - **Two scripts with the same name** in one place stay two scripts.
 - **The checker knows when a script runs:** its kind, where it is, and whether it's switched off.

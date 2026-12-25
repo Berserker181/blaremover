@@ -15,7 +15,8 @@ builds the plugin and runs every test that doesn't need Studio. It is the same a
 | `studio` | Makes the self-test for the real Studio, waits for you to open it, and counts its steps. Windows only | 3 min |
 | `conformance` | Luau's official scripts. `--only "calls gc"` runs some of them | 2 s |
 | `agreement` | Our interpreter against official Luau: 20,000 expressions, 127 examples, 331,252 results at special numbers, and 100,000 random cases. `--rounds N --seed N` | 10 s, and 2 min to build Luau once |
-| `random` | Random clicks and edits in the plugin, random changes in the labelled games, 60,000 damaged scripts, and 15,000 damaged official ones. `--rounds N --seed N` | 2 min |
+| `sequences` | Random work in one to three made-up windows: edits, new names, moves, models, undo, circles, broken text, restarts, late and lost messages. After each part, what the program says after checking only the changes has to be the same as from a program that was just started. 10,000 sequences. `--rounds N --seed N` | 2 min |
+| `random` | 1,000 such sequences, random clicks and edits in the plugin, random changes in the labelled games, 60,000 damaged scripts, and 15,000 damaged official ones. `--rounds N --seed N` | 2 min |
 | `accuracy` | How often each rule is right and what it misses: labelled examples and games, and 35 public projects that are downloaded once. See [tests/accuracy](../tests/accuracy/README.md) | 10 s, the first time some minutes |
 | `bench` | Times and memory. `--large` goes up to 20,000 scripts, `--compare FILE` compares with an earlier `bench.json`, and fails if something takes more than double | 1 min |
 | `overnight` | Constant garbage collection, new random numbers and edits, again and again. `--hours 8` | as long as you say |
@@ -38,6 +39,14 @@ After a failure, run only what failed. The report has the command of each step. 
 
 A damaged script that causes trouble is kept in `test-results/failures/`, with its number:
 `node tests/run.mjs random --rounds 1 --seed NUMBER` repeats it.
+
+A sequence that goes wrong is made as short as possible, and saved there as `sequence-NUMBER.json`. Play it with
+
+    cd sharp-luau
+    REPLAY=PATH/sequence-NUMBER.json cargo test --release --test sequences went_wrong
+
+Once the mistake is corrected, say in `about` what it was, and move the file to `sharp-luau/tests/sequences/found/`, where
+each run plays it.
 
 ### Luau's official scripts
 
@@ -90,6 +99,8 @@ Studio's. It refuses to run while another checker runs.
 | `sharp-luau/tests/protocol.rs` | What the plugin and the program promise each other: versions, late messages, several windows, playtests |
 | `sharp-luau/tests/context.rs` | The same text in each kind of script and place |
 | `sharp-luau/tests/incremental.rs`, `stopping.rs` | After a change, the same findings as a complete check, with only the needed work, and how quickly a check stops |
+| `sharp-luau/tests/sequences.rs` | Random work, checked in part and completely. `sequences/world.rs` is the game and what can happen to it, `play.rs` the windows and what is compared, `shrink.rs` makes a sequence shorter, `links.json` has a small game for each kind of fact, and `found/` what went wrong before |
+| `sharp-luau/src/game/session/each_kind.rs` | For each kind of fact: change only that, and see exactly which scripts and steps are done again |
 | `sharp-luau/tests/work.rs` | How much a check does: scripts read, functions followed, and steps. The numbers have to be exactly the same |
 | `sharp-luau/tests/names.rs` | The names that saved settings and other programs depend on, in `tests/stable-names.json` |
 | `tests/agreement/` | Cases for comparing our interpreter with official Luau |
@@ -231,8 +242,12 @@ or changes that make no difference, such as one that only skips a shortcut. It i
 somebody has to read its list. Run it after larger changes to these files, and look at what is new in `missed.txt`.
 
 The same for what a session remembers: for each kind of fact in `game/whole.rs`, a copy of the program didn't write down
-that a script asked for it. The tests in `tests/incremental.rs` notice 23 of the 27 kinds that are written down. The other
-four (`INSIDE`, `REDUCERS`, `SAFE`, `METHODS`) only change together with another kind that the same check asks for.
+that a script asked for it. `each_kind.rs` notices all 27 kinds that are written down, and 1,000 random sequences notice 26.
+The other one, `REGISTRAR`, is always asked for together with the function itself, so nothing is missed without it.
+The sequences also notice when older messages are accepted, when a check answers about another state of the game, and when
+what follows from the whole game is kept although scripts or functions changed places. Two mistakes are too rare for
+1,000 sequences, and have a test of their own: a way between two scripts with one name and one line, and an empty line
+after a script that stops in the middle.
 
     node tests/changes.mjs --rounds 40 --seed 1
 

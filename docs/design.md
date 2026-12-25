@@ -149,6 +149,7 @@ After an edit most of this would come out the same, so `game/session.rs` keeps i
 - **After a change** the changed scripts are read again. What they said before is compared with what they say now, without line numbers. A script is checked again if it changed itself, or asked for a fact that is different now. So a comment, or the inside of a function that does the same for others, leaves all other scripts alone.
 - **What is known about the whole game is never repaired,** only made again from what the scripts say. That takes a few milliseconds for 2,000 scripts, and can't be a little wrong after a thousand edits.
 - **Facts that go through many calls** ("does this filter text, itself or through what it calls?") are compared before and after for every function. Modules that need each other in a circle count as one group: if the group is different, whoever asked about one of them is checked again.
+- **What follows from the whole game is kept by the place of each function.** So it is only used again if every script has the same functions in the same order. Two handlers without a name that change places look alike by name, and got each other's facts before.
 - **If we aren't sure, everything is checked.** That happens the first time, when more than half of the scripts changed, and when too many old texts are kept.
 - **Old texts can't be used by mistake.** What is learned points into the texts. They all live as long as everything that points to them, which the Rust compiler checks, and are thrown away together.
 - **There are limits.** A script may take a certain number of steps (about 20 seconds). After that the list says that it couldn't be read, and there are no half findings about it. A newer request for the same game stops a check that still runs.
@@ -173,7 +174,7 @@ edit matters to other scripts. With 10,000 scripts it is 14 ms and 140 ms. Readi
 | What | Where |
 |---|---|
 | A check on scripts | A failing test in `sharp-luau/tests/game/single.luau`, the words in `game/rules.rs`, and the check in the file of its kind (see below). The plugin shows it without a change |
-| A new kind of fact about other scripts | A way to ask for it in `Ask`, its line in `parts` (both in `game/whole.rs`), the step that reads it, and a game in `each_kind_of_fact_is_noticed` in `tests/incremental.rs` |
+| A new kind of fact about other scripts | A way to ask for it in `Ask`, its line in `parts` (both in `game/whole.rs`), the step that reads it, and a small game in `tests/sequences/links.json` with its line in `game/session/each_kind.rs`. Without that a test fails, and the random sequences use the game too |
 | A check on things that aren't scripts | `src/Objects.luau` or `Scanner.check` notes the rule's name and the object. The words are in `rules.rs` too |
 | A fix | Give the `Problem` its `edits`. Preview, applying, "Fix all" and undo then work |
 | A preset | `Report.PRESETS` |
@@ -217,5 +218,6 @@ edit matters to other scripts. With 10,000 scripts it is 14 ms and 140 ms. Readi
 - `sharp-luau/tests/game/complex.luau`: small games of several connected scripts, each with a clean twin where possible, then the same scripts damaged at random to make sure nothing stops the checker
 - `sharp-luau/tests/big_game.rs`: speed, and problems buried in 2,000 scripts
 - `sharp-luau/tests/incremental.rs`: after a change, the findings are those of a complete check, and only the needed scripts were checked. `stopping.rs`: how quickly a check stops
+- `sharp-luau/tests/sequences.rs`: long random work, where each check in part has to say the same as a complete one
 - `sharp-luau/tests/server.rs`: the connection, and who may use it
 - [testing.md](testing.md): the tests of the plugin, in the stand-in for Studio and in the real one

@@ -1,5 +1,5 @@
 // Runs one kind of test and says exactly what was tested and what was not.
-// Usage: node tests/run.mjs <quick|full|studio|conformance|agreement|random|accuracy|bench|overnight|ci> [options]
+// Usage: node tests/run.mjs <quick|full|studio|conformance|agreement|sequences|random|accuracy|bench|overnight|ci> [options]
 // docs/testing.md explains each one. Reports and the output of every step go to test-results/.
 //
 // The status is 0 only if everything that was asked for ran and passed, 1 if something failed, and 3 if nothing failed
@@ -26,8 +26,8 @@ const { positionals, values: options } = parseArgs({
 	allowPositionals: true,
 	options: {
 		only: { type: "string" }, // conformance: the scripts to run
-		rounds: { type: "string" }, // random: how many damaged scripts; agreement: how many random cases
-		seed: { type: "string" }, // random, agreement: the first one
+		rounds: { type: "string" }, // random: how many damaged scripts; agreement: how many random cases; sequences: how many
+		seed: { type: "string" }, // random, agreement, sequences: the first one
 		save: { type: "boolean", default: false }, // agreement: record again what official Luau gives for the examples
 		hours: { type: "string", default: "8" }, // overnight
 		large: { type: "boolean", default: false }, // bench: also 10,000 and 20,000 scripts
@@ -412,7 +412,21 @@ async function clicks(rounds, seed) {
 	}
 }
 
+/** Random work in a game: what the program says after checking only the changes, against a program that was just started. */
+function sequences(count, seed) {
+	return cargoTest(`random work, ${count} sequences from ${seed}`, ["--test", "sequences", "a_check_in_part", "--", "--nocapture"], {
+		timeout: 5 * MINUTE + count * 200,
+		env: { SEQUENCES: `${count}`, SEED: `${seed}`, FAILURES: failures },
+		look(output, result) {
+			result.rounds = { from: seed, count };
+			result.said = output.match(/^.*gave the same as a complete check.*$/m)?.[0] ?? result.said;
+			if (/^Saved: /m.test(output)) return "each sequence that went wrong is saved in a short form. Play it with REPLAY=FILE cargo test --release --test sequences went_wrong";
+		},
+	});
+}
+
 async function random(rounds, seed) {
+	await sequences(Math.ceil(rounds / 60), seed);
 	await clicks(Math.ceil(rounds / 10_000), seed);
 	await cargoTest("random changes in the labelled games", ["--test", "incremental", "random_changes_give"], { env: { ROUNDS: `${Math.ceil(rounds / 1000)}`, SEED: `${seed}` } });
 	await damaged("damaged scripts", rounds, seed);
@@ -576,6 +590,7 @@ const suites = {
 	conformance: () => conformance(),
 	agreement: allAgreement,
 	random: () => random(Number(options.rounds ?? 60_000), Number(options.seed ?? Math.floor(Date.now() / 1000))),
+	sequences: () => sequences(Number(options.rounds ?? 10_000), Number(options.seed ?? Math.floor(Date.now() / 1000))),
 	accuracy: wholeAccuracy,
 	bench,
 	overnight,
