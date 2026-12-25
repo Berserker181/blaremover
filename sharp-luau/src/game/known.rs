@@ -7,7 +7,8 @@
 use std::sync::OnceLock;
 
 use super::facts::{self, Call, Facts, FileId, Id, Record, OWN};
-use super::follow::{sounds_like_filter, World};
+use super::follow::{sounds_like_filter, Found, World};
+use super::on_all_cores;
 use super::util::Map;
 use super::whole::{Ask, Asker, Game, KNOWN};
 use crate::budget;
@@ -29,8 +30,14 @@ struct From {
     filter: bool,
 }
 
-/// Where a list of functions is, how long it is, and if it is exact and each.
-type Same = (*const Id, usize, bool, bool);
+/// A list of functions, to see that two calls have the same one.
+#[derive(PartialEq, Eq, Hash)]
+enum Same<'f> {
+    /// The game keeps it, so there is only one: where it is, and how long. It can be too long to compare.
+    Kept(*const Id, usize),
+    /// Made for one call.
+    Made(&'f [Id]),
+}
 
 #[derive(Default)]
 struct Graph {
@@ -65,17 +72,15 @@ pub fn call_does(fact: Facts, yes: usize, size: usize, any: bool, each: bool, ex
 
 impl Known {
     pub fn has(&self, game: &Game, id: Id, fact: Facts, exact_only: bool) -> bool {
-        let asker = Asker::new(&KNOWN);
-        let game = game.ask(&asker);
         self.answers(game, 2 * fact.trailing_zeros() + u32::from(exact_only))[game.place(id)]
     }
 
     /// The answers to one question about every function. They are only worked out when somebody asks.
-    fn answers(&self, game: Ask, question: u32) -> &[bool] {
+    fn answers(&self, game: &Game, question: u32) -> &[bool] {
         self.answers[question as usize].get_or_init(|| {
             budget::shared(|| {
                 let graph = self.graph.get_or_init(|| Graph::new(game));
-                graph.solve(game, 1 << (question / 2), question % 2 == 1)
+                graph.solve(game.ask(&Asker::new(&KNOWN)), 1 << (question / 2), question % 2 == 1)
             })
         })
     }
@@ -87,11 +92,10 @@ impl Known {
     }
 
     /// For each function, one bit for each of these questions.
-    pub fn marks(&self, game: &Game, size: usize, solved: u32) -> Vec<u32> {
-        let asker = Asker::new(&KNOWN);
-        let mut marks = vec![0; size];
+    pub fn marks(&self, game: &Game, solved: u32) -> Vec<u32> {
+        let mut marks = vec![0; game.size()];
         for question in (0..u32::BITS).filter(|question| solved & 1 << question != 0) {
-            for (marks, yes) in marks.iter_mut().zip(self.answers(game.ask(&asker), question)) {
+            for (marks, yes) in marks.iter_mut().zip(self.answers(game, question)) {
                 *marks |= u32::from(*yes) << question;
             }
         }
@@ -100,44 +104,50 @@ impl Known {
 }
 
 impl Graph {
-    fn new(game: Ask) -> Self {
+    fn new(game: &Game) -> Self {
         let mut graph = Self { member_of: vec![Vec::new(); game.size()], ..Self::default() };
         let own = facts::File::default();
-        let world = World { own: &own, game: Some(game) };
-        // Most calls mean the same functions as many others.
-        let mut known: Map<Same, u32> = Map::default();
-        for ((file, record), index) in game.all_records().zip(0..) {
-            for call in &record.calls {
-                graph.add_call(&world, call, file, index, &mut known);
+        // Looking up what a call means takes most of the time, and that can happen on all cores.
+        let asker = Asker::new(&KNOWN);
+        let records: Vec<_> = game.ask(&asker).all_records().zip(0u32..).collect();
+        let parts = records.chunks((records.len() / 32).max(1000));
+        let mut askers: Vec<Asker> = parts.clone().map(|_| Asker::new(&KNOWN)).collect();
+        let found = on_all_cores(askers.iter_mut().zip(parts).collect(), |(asker, part)| {
+            let world = World { own: &own, game: Some(game.ask(asker)) };
+            let mut found = Vec::new();
+            for ((file, record), index) in part {
+                found.extend(record.calls.iter().map(|call| (*index, call, world.candidates(call, *file))));
             }
+            found
+        });
+        // Most calls mean the same functions as many others.
+        let mut known = Map::default();
+        for (index, call, found) in found.iter().flatten() {
+            graph.add_call(game, call, found, *index, &mut known);
         }
         graph
     }
 
-    fn add_call<'a>(
+    fn add_call<'f>(
         &mut self,
-        world: &World<'_, 'a>,
-        call: &Call<'a>,
-        file: FileId,
+        game: &Game,
+        call: &Call,
+        found: &'f Found,
         record: u32,
-        known: &mut Map<Same, u32>,
+        known: &mut Map<(Same<'f>, bool, bool), u32>,
     ) {
-        let found = world.candidates(call, file);
-        let places = |id| world.game.expect("this is about a whole game").place(id);
-        let mut add = || {
+        let add = || {
             let number = self.groups.len() as u32;
             for id in found.iter() {
                 debug_assert_ne!(id.file, OWN);
-                self.member_of[places(*id)].push(number);
+                self.member_of[game.place(*id)].push(number);
             }
             let (exact, each) = (found.exact, found.each);
             self.groups.push(Group { size: found.len() as u32, exact, each, calls: Vec::new() });
             number
         };
-        let group = match found.shared() {
-            Some(ids) => *known.entry((ids.as_ptr(), ids.len(), found.exact, found.each)).or_insert_with(add),
-            None => add(),
-        };
+        let same = found.shared().map_or(Same::Made(found), |ids| Same::Kept(ids.as_ptr(), ids.len()));
+        let group = *known.entry((same, found.exact, found.each)).or_insert_with(add);
         let filter = sounds_like_filter(call);
         self.groups[group as usize].calls.push(From { record, any: call.any, filter });
     }

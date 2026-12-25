@@ -115,8 +115,9 @@ function cargoTest(name, args, { ignored = [], look, ...more } = {}) {
 	});
 }
 
-// These need files or time. They have their own steps, or, for "pictures", a program of their own: tests/panel-pictures.mjs.
-const HAVE_THEIR_OWN_STEP = ["the_self_test_passes_in_the_stand_in", "benchmark", "pictures"];
+// These need files or time. They have their own steps, or a program of their own: tests/panel-pictures.mjs for "pictures",
+// and tests/changes.mjs for the public projects.
+const HAVE_THEIR_OWN_STEP = ["the_self_test_passes_in_the_stand_in", "benchmark", "pictures", "random_changes_in_public_projects"];
 
 // What the kinds of tests are made of ---------------------------------------------------------------------------------
 
@@ -413,6 +414,7 @@ async function clicks(rounds, seed) {
 
 async function random(rounds, seed) {
 	await clicks(Math.ceil(rounds / 10_000), seed);
+	await cargoTest("random changes in the labelled games", ["--test", "incremental", "random_changes_give"], { env: { ROUNDS: `${Math.ceil(rounds / 1000)}`, SEED: `${seed}` } });
 	await damaged("damaged scripts", rounds, seed);
 	const { problem, folder } = luauScripts();
 	if (problem) note("damaged official scripts", "NOT RUN", problem);
@@ -442,6 +444,9 @@ async function bench() {
 	// One after the other: they would slow each other down.
 	const sizes = options.large ? [100, 500, 1000, 2000, 4000, 8000, 10000, 20000] : [100, 500, 1000, 2000];
 	for (const kind of ["size", "edit", "fix"]) for (const size of kind === "fix" ? [2000] : sizes) await run([kind, `${size}`]);
+	const large = sizes.filter((size) => size === 2000 || size === 10000);
+	for (const kind of ["change inside a function", "change that others notice"]) for (const size of large) await run(["edit", `${size}`, kind]);
+	for (const size of large) await run(["fix-now", `${size}`]);
 	const kinds = ["functions", "handlers", "data store calls", "frame events", "misspelled names", "table rows", "problems", "modules in circles"];
 	for (const kind of kinds) for (const size of options.large ? [1000, 2000, 4000, 8000] : [1000, 2000, 4000]) await run(["growth", `${size}`, kind]);
 	await build();

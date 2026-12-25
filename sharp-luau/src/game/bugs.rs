@@ -1,5 +1,7 @@
 //! Finds serious bugs: lost progress, frozen games, and loops that pile up.
 
+use std::cell::OnceCell;
+
 use super::checker::{Checking, Edit, Handler, Problem};
 use super::facts::{self, At, Harm, Step, OWN};
 use super::follow::Seen;
@@ -263,6 +265,7 @@ impl<'a> Checking<'_, 'a> {
 
     fn check_loops(&mut self) {
         let p = self.p;
+        let handlers = OnceCell::new();
         for index in 1..=p.size() {
             let value = p.code(index);
             if value == "while" {
@@ -282,7 +285,7 @@ impl<'a> Checking<'_, 'a> {
                 continue;
             } else if is_frame_event(value) {
                 if p.code(index + 2) == "Connect" && p.starts_statement(p.path_start(index)) {
-                    self.check_stacking(index);
+                    self.check_stacking(index, &handlers);
                 }
             } else if repeats(value) && matches!(p.code(index + 2), "Connect" | "connect") && p.code(index + 3) == "(" {
                 self.check_calls_of(index + 4);
@@ -295,14 +298,13 @@ impl<'a> Checking<'_, 'a> {
     }
 
     /// Nobody keeps this connection, so it can never be stopped. Does it start again and again?
-    fn check_stacking(&mut self, index: At) {
+    /// `handlers` are the names of all functions that are given to such an event, once somebody needs them.
+    fn check_stacking(&mut self, index: At, handlers: &OnceCell<Set<&'a str>>) {
         let p = self.p;
+        let is_given = |at: At| p.code(at - 1) == "(" && repeats(p.code(at - 4));
+        let find = || (1..=p.size()).filter(|at| p.code(at + 1) == ")" && is_given(*at)).map(|at| p.code(at)).collect();
         let starts_again = p.real_functions().iter().filter(|func| func.holds(index)).any(|func| {
-            let is_given = |at: At| repeats(p.code(at - 4)) && p.code(at - 1) == "(";
-            is_given(func.start)
-                || func.name.is_some_and(|name| {
-                    (1..=p.size()).any(|at| p.code(at) == name && p.code(at + 1) == ")" && is_given(at))
-                })
+            is_given(func.start) || func.name.is_some_and(|name| handlers.get_or_init(find).contains(name))
         });
         if starts_again {
             self.report(Problem::new("stacking-loop", p.line(index)));

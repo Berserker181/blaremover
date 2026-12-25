@@ -104,7 +104,7 @@ These replace anything above that says otherwise.
 
 - **The checking moved to a Rust program.** The owner wanted the whole tool in Rust, because it is quicker. Studio only runs Luau, and a plugin can't start programs, so there are two parts: a thin plugin, and `sharp-luau` running next to Studio. The owner chose this over a plugin on its own, knowing that it is an extra install.
 - **They talk over HTTP on this computer.** `sharp-luau/src/server.rs` describes the requests. The program only listens on this computer (127.0.0.1 and ::1), and refuses everything that a web page could send.
-- **Nothing is learned again in pieces.** After a fix the plugin sends the one changed script and the whole game is checked again.
+- **Nothing is learned again in pieces.** After a fix the plugin sends the one changed script and the whole game is checked again. (Not any more: see "Checking only what a change needs".)
 - **The checks are the same.** The Rust version was compared with the Luau version on the tests and on about 4,000 open source scripts: the same findings, words, paths and fixes.
 - **Broken scripts are new.** The error finder reads every script too, and its errors (not its warnings) are shown.
 - **One download without a window.** The owner didn't want to move files into folders, or to see a console window. `ChatRuleChecker.exe` contains the plugin, puts it into Studio's plugin folder, shows one message and keeps running in the background. A newer one asks the older one to stop (`/stop`). `sharp-luau` without a command does the same in a console, for Macs. Copies that were put there by hand are renamed, not deleted, because each one would add another button.
@@ -138,6 +138,25 @@ How the plugin and the program talk. `sharp-luau/src/server.rs` has every reques
 - **A playtest finds its window** by when its process of Studio started, by two clocks ([testing.md](testing.md)). If that fits two windows, nobody gets the news, and the plugin says so. Tests with several players run in processes of their own, so their errors aren't shown.
 - **No password between plugin and program.** The program only listens on this computer, and refuses web pages (they can't send our header without asking, and send an origin). Another program of the same person could read a password out of the plugin's file, or the game itself, so it would only look safe.
 
+## Checking only what a change needs (2026-12-25)
+
+A complete check reads every script, puts together what they say about themselves, and then checks each one with that.
+After an edit most of this would come out the same, so `game/session.rs` keeps it.
+
+- **What is kept for each script:** what it says about itself (`Learned`), its findings, and which facts about the rest of the game they came from.
+- **Every fact about other scripts is asked for in one place,** `Ask` in `game/whole.rs`. Examples are "all functions called `give`", "what the module `Shop` offers" and "who listens to this remote". The check of a script writes down what it asked, also when the answer was "nothing". Nobody has to keep a list of who depends on whom by hand.
+- **Each step says which kinds of facts it reads.** Reading another kind stops the program, so a new check can't forget it.
+- **After a change** the changed scripts are read again. What they said before is compared with what they say now, without line numbers. A script is checked again if it changed itself, or asked for a fact that is different now. So a comment, or the inside of a function that does the same for others, leaves all other scripts alone.
+- **What is known about the whole game is never repaired,** only made again from what the scripts say. That takes a few milliseconds for 2,000 scripts, and can't be a little wrong after a thousand edits.
+- **Facts that go through many calls** ("does this filter text, itself or through what it calls?") are compared before and after for every function. Modules that need each other in a circle count as one group: if the group is different, whoever asked about one of them is checked again.
+- **If we aren't sure, everything is checked.** That happens the first time, when more than half of the scripts changed, and when too many old texts are kept.
+- **Old texts can't be used by mistake.** What is learned points into the texts. They all live as long as everything that points to them, which the Rust compiler checks, and are thrown away together.
+- **There are limits.** A script may take a certain number of steps (about 20 seconds). After that the list says that it couldn't be read, and there are no half findings about it. A newer request for the same game stops a check that still runs.
+- **The answer says what was done:** scripts that changed, were read, checked, checked again because of others, and left alone, the memory and the time (`work` in `src/server.rs`).
+
+On the computer where it was made (4 cores), a check after an edit in a made-up game of 2,000 scripts took 652 ms before, and takes 3 ms now, or 25 ms if the
+edit matters to other scripts. With 10,000 scripts it is 14 ms and 140 ms. Reading the scripts in Studio and sending them isn't in these numbers.
+
 ## The panel (2026-12-25)
 
 - **Studio's colours, not ours.** Surfaces, lines and text are mixed from the theme's own background and text colours, and repainted when the theme changes. Text is moved towards black or white until it has a contrast of at least 4.5 to 1.
@@ -154,6 +173,7 @@ How the plugin and the program talk. `sharp-luau/src/server.rs` has every reques
 | What | Where |
 |---|---|
 | A check on scripts | A failing test in `sharp-luau/tests/game/single.luau`, the words in `game/rules.rs`, and the check in the file of its kind (see below). The plugin shows it without a change |
+| A new kind of fact about other scripts | A way to ask for it in `Ask`, its line in `parts` (both in `game/whole.rs`), the step that reads it, and a game in `each_kind_of_fact_is_noticed` in `tests/incremental.rs` |
 | A check on things that aren't scripts | `src/Objects.luau` or `Scanner.check` notes the rule's name and the object. The words are in `rules.rs` too |
 | A fix | Give the `Problem` its `edits`. Preview, applying, "Fix all" and undo then work |
 | A preset | `Report.PRESETS` |
@@ -187,6 +207,8 @@ How the plugin and the program talk. `sharp-luau/src/server.rs` has every reques
   - `trace.rs`: follows player input inside a script
   - `learn.rs`, `facts.rs`: what each function does, as the other scripts need to know it
   - `follow.rs`, `known.rs`: connect those facts between scripts, and follow a value to where it does harm
+  - `whole.rs`, `shape.rs`: everything that is known about the whole game, who asks for which part of it, and what is different after a change
+  - `session.rs`: keeps all of this between checks. `../budget.rs` limits a check and stops it
   - `checker.rs`, `checks.rs`: chat and hacking checks, and the 2027 changes
   - `links.rs`, `hidden.rs`, `bugs.rs`: broken connections, hidden code, and saving, loops and client/server mistakes
   - `rules.rs`: all the words people see
@@ -194,5 +216,6 @@ How the plugin and the program talk. `sharp-luau/src/server.rs` has every reques
 - `sharp-luau/tests/game/tricky.luau`: realistic code meant to fool the checker, including clean code it must not flag
 - `sharp-luau/tests/game/complex.luau`: small games of several connected scripts, each with a clean twin where possible, then the same scripts damaged at random to make sure nothing stops the checker
 - `sharp-luau/tests/big_game.rs`: speed, and problems buried in 2,000 scripts
+- `sharp-luau/tests/incremental.rs`: after a change, the findings are those of a complete check, and only the needed scripts were checked. `stopping.rs`: how quickly a check stops
 - `sharp-luau/tests/server.rs`: the connection, and who may use it
 - [testing.md](testing.md): the tests of the plugin, in the stand-in for Studio and in the real one

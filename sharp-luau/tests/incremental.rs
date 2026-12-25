@@ -8,10 +8,10 @@
 mod lab;
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use sharp_luau::budget::Budget;
-use sharp_luau::game::session::{Answer, Item, Session, Stopped};
+use sharp_luau::game::session::{Answer, Item, Session};
 use sharp_luau::game::side::Runs;
 use sharp_luau::game::{check, check_fixes, Finding, Script};
 use sharp_luau::json::Json;
@@ -78,9 +78,6 @@ impl Followed {
     fn change(&mut self, path: &str, source: &str) {
         let at = self.items.iter_mut().find(|item| &*item.path == path).expect("a script with this name");
         at.source = source.into();
-    }
-    fn source(&self, path: &str) -> String {
-        self.items.iter().find(|item| &*item.path == path).expect("a script with this name").source.to_string()
     }
 }
 
@@ -250,36 +247,6 @@ fn a_fix_is_tried_without_reading_the_game_again() {
 
 // Budget ----------------------------------------------------------------------------------------
 
-fn large(size: usize) -> Followed {
-    let handler = |n| format!("r{n}.OnServerEvent:Connect(function(p, a)\n\tfirst.send(p, a)\n\tt[a](p)\nend)\n");
-    let source: String = (0..size).map(handler).collect();
-    let mut game = Followed::new(&[("Handlers", &source), ("Sign", SIGN)]);
-    game.items.extend((3..2000).map(|n| item(n, &format!("M{n}"), &OTHER.replace("Other", &format!("M{n}")))));
-    game
-}
-
-#[test]
-fn a_newer_change_stops_a_long_check_quickly() {
-    let mut game = large(6000);
-    for wait in [5, 60, 400, 1200] {
-        let budget = Arc::new(Budget::default());
-        let stop = budget.clone();
-        let clock = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(wait));
-            stop.cancel();
-            Instant::now()
-        });
-        game.change("Handlers", &format!("{}--{wait}", game.source("Handlers")));
-        let answer = game.session.check(game.items.clone(), Vec::new(), budget);
-        let took = clock.join().expect("a time").elapsed();
-        assert!(matches!(answer, Err(Stopped::Cancelled)), "it was over before {wait} ms");
-        assert!(took < Duration::from_millis(50), "it went on for {took:?} after {wait} ms");
-    }
-    // What was stopped is done the next time.
-    game.change("Handlers", SIGN);
-    game.compare("after it was stopped");
-}
-
 #[test]
 fn a_used_up_budget_is_told_and_gives_no_findings() {
     let mut game = signs();
@@ -289,7 +256,13 @@ fn a_used_up_budget_is_told_and_gives_no_findings() {
     let answer = game.session.check(game.items.clone(), Vec::new(), budget.into()).expect("not cancelled");
     assert_eq!(answer.unfinished, [5]);
     assert_eq!(rules(&answer), [(3, "unfiltered-text")], "the others are finished");
-    // It isn't kept, so with more steps it is done.
+    // The same steps would end at the same place, so nobody tries again without a reason.
+    game.change("Other", "return 2");
+    let mut budget = Budget::default();
+    budget.steps = 20_000;
+    let again = game.session.check(game.items.clone(), Vec::new(), budget.into()).expect("not cancelled");
+    assert_eq!((again.unfinished, again.counts.checked, again.counts.parsed), (vec![5], 1, 1));
+    // With more steps it is done.
     let answer = game.compare("with more steps");
     assert_eq!((answer.counts.checked, answer.unfinished.len()), (1, 0));
     let mut budget = Budget::default();
@@ -467,6 +440,55 @@ fn known_games() -> Vec<Named> {
         all.push((text(case.get("name").expect("a name")), scripts.map(pair).collect()));
     }
     all
+}
+
+/// `node tests/changes.mjs` runs this with public projects. It also says how long the checks took.
+#[test]
+#[ignore = "needs a list of projects: node tests/changes.mjs"]
+fn random_changes_in_public_projects() {
+    let list = std::fs::read_to_string(std::env::var("PROJECTS").expect("a list")).expect("the list");
+    let mut projects: Vec<Named> = Vec::new();
+    for line in list.lines() {
+        let [project, name, file] = line.split('\t').collect::<Vec<_>>()[..] else { panic!("{line:?}") };
+        let source = String::from_utf8_lossy(&std::fs::read(file).expect(file)).into_owned();
+        if projects.last().is_none_or(|(last, _)| last != project) {
+            projects.push((project.to_owned(), Vec::new()));
+        }
+        projects.last_mut().expect("just added").1.push((name.to_owned(), source));
+    }
+    let (rounds, seed) = (number("ROUNDS", 40), number("SEED", 1));
+    for (index, (name, scripts)) in projects.iter().enumerate() {
+        let (reused, all) = shaken(name, scripts, rounds, seed + index);
+        // One line in one script after the other, as when somebody types.
+        let scripts: Vec<(&str, &str)> = scripts.iter().map(|(path, source)| (&**path, &**source)).collect();
+        let mut game = Followed::new(&scripts);
+        let first = game.ask().counts;
+        let mut random = Random((seed + index) as u64 * 77 + 1);
+        let (mut times, mut checked) = (Vec::new(), 0);
+        for _ in 0..rounds {
+            let item = random.below(game.items.len());
+            let item = &mut game.items[item];
+            let mut lines: Vec<&str> = item.source.lines().collect();
+            let line = random.below(lines.len());
+            if line < lines.len() {
+                lines.remove(line);
+            }
+            item.source = lines.join("\n").into();
+            let counts = game.ask().counts;
+            times.push(counts.took);
+            checked += counts.checked;
+        }
+        game.compare(&format!("{name} after lines were lost"));
+        times.sort_unstable();
+        println!(
+            "{name}: {} scripts, {reused} of {all} left alone; first {:.1?}, a lost line {:.1?} (95 of 100: {:.1?}), {:.1} checked again each time",
+            scripts.len(),
+            first.took,
+            times[times.len() / 2],
+            times[times.len() * 95 / 100],
+            checked as f64 / rounds as f64
+        );
+    }
 }
 
 #[test]

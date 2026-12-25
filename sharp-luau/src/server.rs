@@ -13,11 +13,14 @@
 //!    - An object is anything else that matters: `{id, name, class, parent, value, tags, attributes}`. All that is
 //!      around a script has to be there. `value` is the `id` of what an ObjectValue points to.
 //! 3. `/check` with `{check, revision, count, numbers, items: [{rule, where, ...}]}` answers
-//!    `{check, revision, scripts, findings}`. `count` is how many scripts there should be. The items are things that
+//!    `{check, revision, scripts, findings, work}`. `count` is how many scripts there should be. The items are things that
 //!    the plugin noticed by itself, such as a spawn. They come back with the words for people, and with their
 //!    `object`, `script`, `line`, `code` and `note`, if they have them.
 //!    A finding in a script, and each step of its `path`, has the `script` and the `text` that it is about.
 //!    A finding that can be fixed has `edits: [{start, end, old, text, line}]`, in bytes counted from 0.
+//!    `work` says what the check did: `{changed, parsed, checked, invalidated, reused, keptFindings, complete, memory,
+//!    milliseconds}`. Only what a change needs is done again: see `game/session.rs`. A newer `/scripts`, `/check` or
+//!    `/finish` for the same check stops one that still runs, which then answers 409.
 //! 4. `/fix` with `{check, revision, findings: [id]}` answers `{good: [bool]}`: whether each fix, on its own, solves
 //!    its problem without causing another. The plugin is what changes the game, after asking.
 //!
@@ -45,14 +48,16 @@ use std::hash::{BuildHasher, Hasher};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
-use crate::game::rules::RULES;
+use crate::budget::Budget;
+use crate::game::rules::{Rule, RULES};
+use crate::game::session::{Counts, Session, Stopped};
 use crate::game::{self, Edit, Finding, Place};
 use crate::json::{map, Json};
 use playtests::{Playtests, Process};
-use snapshot::Snapshot;
+use snapshot::{out_of_step, Snapshot};
 
 pub const PORT: u16 = 34910;
 /// The ways of talking that this program knows. The number goes up when both sides would no longer understand each
@@ -73,6 +78,8 @@ const MOST_IN_WINDOW: usize = 4;
 const MOST_CHECKS: usize = 32;
 const MOST_CONNECTIONS: usize = 16;
 const PATIENCE: Duration = Duration::from_secs(20);
+/// For each script: about 20 seconds. Only thousands of connected functions in one script take that long.
+const MOST_STEPS: u64 = 1 << 29;
 
 /// Why there is no good answer: its status and words for people.
 type Refusal = (u16, String);
@@ -83,6 +90,7 @@ fn refuse<T>(status: u16, why: impl Into<String>) -> Result<T, Refusal> {
 }
 
 const MISSING: &str = "A part of the request is missing or wrong.";
+const BROKEN: &str = "The checker program made a mistake, so nothing was checked.";
 
 /// One game that is being checked.
 #[derive(Default)]
@@ -93,23 +101,30 @@ struct Check {
     /// What the game is called, for the lines in our own window.
     place: String,
     snapshot: Snapshot,
-    numbers: Vec<String>,
+    /// Remembers what it learned, so that the next check only looks at what changed.
+    session: Session,
+    /// How many bytes the session keeps, roughly.
+    kept: usize,
     /// From the last check, for the scripts as they are now.
     findings: Vec<Finding>,
 }
 
 impl Check {
-    fn numbers(&self) -> Vec<&str> {
-        self.numbers.iter().map(String::as_str).collect()
+    fn size(&self) -> usize {
+        self.snapshot.size() + self.kept
     }
 }
 
 pub struct Server {
     /// The last used one is at the end.
     checks: Mutex<Vec<Check>>,
+    /// What is being checked right now, and how to stop it.
+    running: Mutex<Option<Work>>,
     playtests: Mutex<Playtests>,
     /// How many bytes all games together can take.
     room: usize,
+    /// How much work one script may be.
+    steps: u64,
     connections: AtomicUsize,
     stopped: AtomicBool,
 }
@@ -165,11 +180,19 @@ impl Server {
     pub fn with_room(room: usize) -> Self {
         Self {
             checks: Mutex::default(),
+            running: Mutex::default(),
             playtests: Mutex::default(),
             room,
+            steps: MOST_STEPS,
             connections: AtomicUsize::new(0),
             stopped: AtomicBool::new(false),
         }
+    }
+
+    /// The same with another limit for the work that one script may be.
+    #[must_use]
+    pub fn with_steps(self, steps: u64) -> Self {
+        Self { steps, ..self }
     }
 
     /// Answers requests until one asks to stop. `tell` gets a line for people after each check.
@@ -223,8 +246,7 @@ impl Server {
         let answer = request.and_then(|(path, body)| {
             // A mistake in this program must not leave the plugin waiting.
             let answer = std::panic::AssertUnwindSafe(|| self.answer(&path, &body, tell));
-            std::panic::catch_unwind(answer)
-                .unwrap_or_else(|_| refuse(500, "The checker program made a mistake, so nothing was checked."))
+            std::panic::catch_unwind(answer).unwrap_or_else(|_| refuse(500, BROKEN))
         });
         let (status, body) = written(answer);
         let body = body.to_string();
@@ -254,6 +276,17 @@ impl Server {
             let mut playtests = self.playtests.lock().unwrap_or_else(PoisonError::into_inner);
             return if path == "/report" { playtests.keep(&body) } else { playtests.give(&body) };
         }
+        let name = body.get("check").and_then(Json::text);
+        // Nobody needs an answer about a game that changed since.
+        if ["/scripts", "/check", "/finish"].contains(&path) {
+            let running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+            let revision = body.get("revision").and_then(Json::index).unwrap_or(usize::MAX);
+            // A request that was late is about something older, and is refused below.
+            let is_newer = |work: &&Work| Some(work.check.as_str()) == name && revision >= work.revision;
+            if let Some(work) = running.as_ref().filter(is_newer) {
+                work.budget.cancel();
+            }
+        }
         // One at a time: a check already uses the whole computer.
         let mut checks = self.checks.lock().unwrap_or_else(PoisonError::into_inner);
         if path == "/start" {
@@ -262,7 +295,6 @@ impl Server {
         if !["/scripts", "/check", "/fix", "/finish", "/snapshot"].contains(&path) {
             return refuse(404, "The checker program doesn't know this request.");
         }
-        let name = body.get("check").and_then(Json::text);
         let Some(position) = checks.iter().position(|check| Some(check.name.as_str()) == name) else {
             return refuse(410, "The checker program was restarted. Check your game again.");
         };
@@ -276,14 +308,23 @@ impl Server {
         match path {
             "/scripts" => {
                 let answer = change_game(check, &body)?;
-                while checks.len() > 1 && checks.iter().map(|check| check.snapshot.size()).sum::<usize>() > self.room {
+                while checks.len() > 1 && checks.iter().map(Check::size).sum::<usize>() > self.room {
                     checks.remove(0);
                 }
                 Ok(answer)
             }
-            "/check" => check_game(check, &body, tell),
             "/snapshot" => Ok(check.snapshot.show()),
-            _ => check_fixes(check, &body),
+            _ => {
+                let mut budget = Budget::default();
+                (budget.steps, budget.memory) = (self.steps, LARGEST_GAME);
+                let budget = Arc::new(budget);
+                let _running = Running::new(&self.running, check, &budget);
+                if path == "/check" {
+                    check_game(check, &body, budget, tell)
+                } else {
+                    check_fixes(check, &body, budget)
+                }
+            }
         }
     }
 
@@ -334,6 +375,28 @@ pub fn written(answer: Result<Json, (u16, String)>) -> (u16, Json) {
     }
 }
 
+struct Work {
+    check: String,
+    revision: usize,
+    budget: Arc<Budget>,
+}
+
+/// As long as this is there, a newer request can stop the check.
+struct Running<'a>(&'a Mutex<Option<Work>>);
+
+impl<'a> Running<'a> {
+    fn new(place: &'a Mutex<Option<Work>>, check: &Check, budget: &Arc<Budget>) -> Self {
+        let work = Work { check: check.name.clone(), revision: check.snapshot.revision(), budget: budget.clone() };
+        *place.lock().unwrap_or_else(PoisonError::into_inner) = Some(work);
+        Self(place)
+    }
+}
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
 struct Open<'a>(&'a AtomicUsize);
 
 impl Drop for Open<'_> {
@@ -353,21 +416,47 @@ fn change_game(check: &mut Check, body: &Json) -> Answer {
     Ok(map([("scripts", check.snapshot.scripts().into())]))
 }
 
-fn check_game(check: &mut Check, body: &Json, tell: impl Fn(&str)) -> Answer {
-    let started = Instant::now();
+/// What to answer when there is no result.
+fn stopped<T>(why: Stopped) -> Result<T, Refusal> {
+    match why {
+        // The plugin already sent something newer, or went away.
+        Stopped::Cancelled => out_of_step(),
+        Stopped::Broken => refuse(500, BROKEN),
+    }
+}
+
+/// What the check did, and what it didn't have to do again.
+fn work(counts: &Counts) -> Json {
+    map([
+        ("changed", counts.changed.into()),
+        ("parsed", counts.parsed.into()),
+        ("checked", counts.checked.into()),
+        ("invalidated", counts.invalidated.into()),
+        ("reused", counts.reused.into()),
+        ("keptFindings", counts.kept_findings.into()),
+        ("complete", Json::Bool(counts.is_complete)),
+        ("memory", counts.memory.into()),
+        ("milliseconds", Json::Number(counts.took.as_secs_f64() * 1000.0)),
+    ])
+}
+
+fn check_game(check: &mut Check, body: &Json, budget: Arc<Budget>, tell: impl Fn(&str)) -> Answer {
     let list = |name| body.get(name).and_then(Json::list);
     let (Some(numbers), Some(items)) = (list("numbers"), list("items")) else { return refuse(400, MISSING) };
     let numbers: Option<Vec<_>> = numbers.iter().map(|name| name.text().map(str::to_owned)).collect();
     let items: Option<Vec<Json>> = items.iter().map(item).collect();
     let (Some(numbers), Some(items)) = (numbers, items) else { return refuse(400, MISSING) };
     let scripts = check.snapshot.read(body)?;
-    check.numbers = numbers;
-    check.findings = game::check(&scripts.list(), &check.numbers());
+    check.findings.clear();
+    let done = check.session.check(scripts.items.clone(), numbers, budget).or_else(stopped)?;
+    check.findings = done.findings;
+    check.kept = done.counts.memory;
     let place = |place: &Place| {
+        let (path, version) = scripts.about(place.script);
         vec![
-            ("script".to_owned(), scripts.ids[place.script].into()),
-            ("text".to_owned(), scripts.versions[place.script].into()),
-            ("where".to_owned(), scripts.paths[place.script].as_str().into()),
+            ("script".to_owned(), place.script.into()),
+            ("text".to_owned(), version.into()),
+            ("where".to_owned(), path.into()),
             ("line".to_owned(), (place.line as usize).into()),
             ("code".to_owned(), place.code.as_str().into()),
         ]
@@ -402,33 +491,50 @@ fn check_game(check: &mut Check, body: &Json, tell: impl Fn(&str)) -> Answer {
         }
         findings.push(Json::Map(entry));
     }
+    let took_too_long = RULES.iter().find(|rule| rule.name == "unread-script").expect("there is such a rule");
+    for number in &done.unfinished {
+        let (path, version) = scripts.about(*number);
+        let mut entry = about(took_too_long, path);
+        entry.push(("script".to_owned(), (*number).into()));
+        entry.push(("text".to_owned(), version.into()));
+        entry.push(("note".to_owned(), "Checking it took too long. Smaller scripts are easier to check.".into()));
+        findings.push(Json::Map(entry));
+    }
     findings.extend(items);
     let plural = |count: usize, what: &str| format!("{count} {what}{}", if count == 1 { "" } else { "s" });
-    let count = scripts.ids.len();
+    let count = scripts.items.len();
     let (all, problems) = (plural(count, "script"), plural(findings.len(), "problem"));
     let of = if check.place.is_empty() { String::new() } else { format!(" of {}", check.place) };
-    tell(&format!("Checked {all}{of} in {:.1} seconds: {problems}.", started.elapsed().as_secs_f32()));
+    let counts = &done.counts;
+    let again = if counts.is_complete { String::new() } else { format!(" ({} of them again)", counts.checked) };
+    tell(&format!("Checked {all}{of}{again} in {:.1} seconds: {problems}.", counts.took.as_secs_f32()));
     Ok(map([
         ("check", check.name.as_str().into()),
         ("revision", check.snapshot.revision().into()),
         ("scripts", count.into()),
         ("findings", Json::List(findings)),
+        ("work", work(counts)),
     ]))
+}
+
+/// What there is to say about a rule and a thing in the game.
+fn about(rule: &Rule, place: &str) -> Vec<(String, Json)> {
+    let known = [
+        ("where", place),
+        ("rule", rule.name),
+        ("label", rule.label.name()),
+        ("title", rule.title),
+        ("why", rule.why),
+        ("todo", rule.todo),
+    ];
+    known.map(|(name, value)| (name.to_owned(), value.into())).into()
 }
 
 /// A finding about something that isn't a line in a script.
 fn item(item: &Json) -> Option<Json> {
     let name = item.get("rule")?.text()?;
     let rule = RULES.iter().find(|rule| rule.name == name)?;
-    let known = map([
-        ("where", item.get("where")?.text()?.into()),
-        ("rule", rule.name.into()),
-        ("label", rule.label.name().into()),
-        ("title", rule.title.into()),
-        ("why", rule.why.into()),
-        ("todo", rule.todo.into()),
-    ]);
-    let Json::Map(mut entries) = known else { return None };
+    let mut entries = about(rule, item.get("where")?.text()?);
     for name in ["object", "script", "line", "code", "note"] {
         if let Some(value) = item.get(name) {
             entries.push((name.to_owned(), value.clone()));
@@ -437,14 +543,14 @@ fn item(item: &Json) -> Option<Json> {
     Some(Json::Map(entries))
 }
 
-fn check_fixes(check: &Check, body: &Json) -> Answer {
-    let scripts = check.snapshot.read(body)?;
-    let find = |id: &Json| check.findings.get(id.index()?.checked_sub(1)?);
+fn check_fixes(check: &mut Check, body: &Json, budget: Arc<Budget>) -> Answer {
+    check.snapshot.is_about(body)?;
+    let find = |id: &Json| check.findings.get(id.index()?.checked_sub(1)?).cloned();
     let findings = body.get("findings").and_then(Json::list).and_then(|ids| ids.iter().map(find).collect());
-    let Some::<Vec<&Finding>>(findings) = findings else {
+    let Some(findings) = findings else {
         return refuse(400, "The game was checked again since. Look for the problem in the new list.");
     };
-    let good = game::check_fixes(&scripts.list(), &check.numbers(), &findings);
+    let good = check.session.check_fixes(findings, budget).or_else(stopped)?;
     Ok(map([("good", Json::List(good.into_iter().map(Json::Bool).collect()))]))
 }
 

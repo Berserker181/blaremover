@@ -1,6 +1,8 @@
 //! What the plugin and the program promise each other: src/server.rs says it in words. These tests ask the program
 //! directly. tests/server.rs does it over a real connection, and tests/plugin.rs with the real plugin.
 
+use std::time::{Duration, Instant};
+
 use sharp_luau::json::{map, Json};
 use sharp_luau::server::{written, Server};
 
@@ -263,6 +265,88 @@ fn large_games_make_room_for_each_other() {
 }
 
 // Playtests ---------------------------------------------------------------------------------------------------
+
+// Checks that remember --------------------------------------------------------------------------
+
+/// The parts of the work that don't depend on the computer.
+fn work(answer: &Json) -> [usize; 5] {
+    let work = answer.get("work").expect("what was done");
+    ["changed", "parsed", "checked", "invalidated", "reused"]
+        .map(|name| work.get(name).and_then(Json::index).expect(name))
+}
+
+#[test]
+fn only_what_changed_is_checked_again() {
+    let server = Server::default();
+    let window = Window::new(&server, "one");
+    let scripts: Vec<String> = (1..=9).map(|id| script(id, &format!("S{id}"), 1, "print(1)")).collect();
+    window.ask("/scripts", &format!("{{'revision':1,'scripts':[{}],'objects':[{FOLDERS}]}}", scripts.join(",")));
+    assert_eq!(work(&window.check(1)), [9, 9, 9, 0, 0]);
+    window.ask("/scripts", &format!("{{'revision':2,'scripts':[{}]}}", script(4, "S4", 2, LOOP)));
+    let answer = window.check(2);
+    assert_eq!(work(&answer), [1, 1, 1, 0, 8]);
+    assert_eq!(answer.get("work").and_then(|work| work.get("complete")), Some(&Json::Bool(false)));
+    // The finding is about the newest text, also when nothing was checked for it.
+    let wanted = ["freezing-loop 4 2 ServerScriptService.Shops.S4 1"];
+    assert_eq!(window.findings(2), wanted);
+    assert_eq!(work(&window.check(2)), [0, 0, 0, 0, 9]);
+    // A folder with a new name changes what is shown, and nothing is read for that.
+    window.ask(
+        "/scripts",
+        "{'revision':3,'scripts':[],'objects':[{'id':11,'name':'Market','class':'Folder','parent':10}]}",
+    );
+    assert_eq!(window.findings(3), ["freezing-loop 4 2 ServerScriptService.Market.S4 1"]);
+    window.ask("/scripts", "{'revision':4,'scripts':[],'remove':[4]}");
+    assert_eq!(window.findings(4), Vec::<String>::new());
+}
+
+/// Thousands of connected functions, which take seconds.
+fn long_script(id: usize, version: usize) -> String {
+    let line = |n| format!("r{n}.OnServerEvent:Connect(function(p, a) first.send(p, a) t[a](p) end)\\n");
+    script(id, "Long", version, &(0..4000).map(line).collect::<String>())
+}
+
+#[test]
+fn a_newer_request_stops_the_check_that_runs() {
+    let server = Server::default();
+    let window = Window::new(&server, "one");
+    window.ask("/scripts", &format!("{{'revision':5,'scripts':[{}],'objects':[{FOLDERS}]}}", long_script(1, 1)));
+    let other = Window::new(&server, "two");
+    let newer = format!("{{'revision':6,'scripts':[{}]}}", script(1, "Long", 2, LOOP));
+    std::thread::scope(|scope| {
+        let running = scope.spawn(|| window.post("/check", "{'revision':5,'numbers':[],'items':[]}"));
+        std::thread::sleep(Duration::from_millis(300));
+        // One that is late, and one of another window, don't stop it.
+        let late = scope.spawn(|| window.post("/scripts", "{'revision':4,'scripts':[]}").0);
+        let others = scope.spawn(|| other.post("/finish", "{}").0);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!running.is_finished());
+        let sent = Instant::now();
+        assert_eq!(window.post("/scripts", &newer).0, 200);
+        let took = sent.elapsed();
+        assert_eq!(running.join().expect("an answer").0, 409);
+        assert!(took < Duration::from_millis(500), "it had to wait for {took:?}");
+        assert_eq!((late.join().expect("an answer"), others.join().expect("an answer")), (409, 200));
+    });
+    assert_eq!(window.findings(6), ["freezing-loop 1 2 ServerScriptService.Shops.Long 1"]);
+}
+
+#[test]
+fn a_script_that_takes_too_long_is_told_and_the_rest_is_checked() {
+    let server = Server::default().with_steps(100_000);
+    let window = Window::new(&server, "one");
+    let scripts = [long_script(1, 1), script(2, "Short", 1, LOOP)].join(",");
+    window.ask("/scripts", &format!("{{'revision':1,'scripts':[{scripts}],'objects':[{FOLDERS}]}}"));
+    assert_eq!(
+        window.findings(1),
+        ["freezing-loop 2 1 ServerScriptService.Shops.Short 1", "unread-script 1 1 ServerScriptService.Shops.Long "]
+    );
+    // The rest of the work goes on without it.
+    window.ask("/scripts", &format!("{{'revision':2,'scripts':[{}]}}", script(2, "Short", 2, "print(1)")));
+    let answer = window.check(2);
+    assert_eq!(work(&answer), [1, 1, 1, 0, 1]);
+    assert_eq!(answer.get("findings").and_then(Json::list).map(<[Json]>::len), Some(1));
+}
 
 fn process(start: f64, clock: f64) -> String {
     format!("'process':{{'start':{start},'clock':{clock}}}")
