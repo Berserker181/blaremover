@@ -84,14 +84,17 @@ adonis	failing-line	~make_assets_	right		no such function
 *	failing-line	note~'import'	unsure		made for a program that is not Roblox
 *	failing-line	note~'spy'	unsure		made for a program that is not Roblox
 bytenet	failing-line	*	unsure		nothing in the files sets these names; maybe a build step does
+minershaven	failing-line	src.ServerScriptService.PlayerDataGuardian.DataLib:163	right		"or" where "and" was meant: it only comes to Player.Parent if there is no Player
 minershaven	failing-line	*	right		adds two texts with +
 nevermore	failing-line	note~calling it fails	right		a template that a tool fills in: Roblox can not run it as it is
+nevermore	failing-line	src.adorneedata.src.Shared.AdorneeData:323	right		inside "if valueObject == nil", so it sets a value on nothing
 nevermore	failing-line	*	wrong	check not seen	a test that wants the error
 paint-or-hide	failing-line	note~'DEPS'	unsure		made for a program that is not Roblox
 paint-or-hide	failing-line	~string.format	right		the bracket closes too early
 paint-or-hide	failing-line	note~is not a number	wrong	check not seen	a test that wants the error
 paint-or-hide	failing-line	note~calculating with it	wrong	check not seen	a test that wants the error
 paint-or-hide	failing-line	*	wrong	library	the test tool TestEZ sets this name
+react-lua	freezing-loop	modules.react-noop-renderer.src.createReactNoop:1081	right		"until update == nil", and nothing in the loop changes update
 react-lua	failing-line	note~'PropTypes'	wrong	check not seen	a test that is switched off
 react-lua	failing-line	~resolveFamily(type)	wrong	check not seen	it returned before, while it was nil
 react-lua	failing-line	*	right		nothing sets this name

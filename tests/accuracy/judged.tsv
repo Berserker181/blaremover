@@ -17,7 +17,6 @@ adonis	freezing-loop	MainModule.Client.Client:191
 adonis	freezing-loop	MainModule.Client.Core.Anti:459
 adonis	freezing-loop	MainModule.Client.Core.Anti:88
 adonis	freezing-loop	MainModule.Client.Core.Anti:94
-adonis	freezing-loop	MainModule.Server.Dependencies.ClientLoader:74
 adonis	freezing-loop	MainModule.Server.Dependencies.ClientMover:106
 adonis	freezing-loop	MainModule.Server.Dependencies.ClientMover:111
 adonis	freezing-loop	MainModule.Server.Dependencies.ClientMover:117
@@ -198,6 +197,7 @@ maze-world	sends-data	src.serverStorage.GameAnalytics.HttpApi:199
 maze-world	unprotected-save	src.common.Leaderboards:134
 maze-world	unprotected-save	src.common.Leaderboards:141
 maze-world	unprotected-save	src.common.Leaderboards:148
+minershaven	failing-line	src.ServerScriptService.PlayerDataGuardian.DataLib:163
 minershaven	failing-line	src.Workspace.Market.MarketScript:180
 minershaven	hidden-code	src.ServerStorage.InnovationRobotDog.Script:15
 minershaven	may-2027	src.ServerScriptService.Main.ChatSystem:52
@@ -229,6 +229,7 @@ nevermore	broken-script	tools.nevermore-cli.templates.game-template.src.scripts.
 nevermore	broken-script	tools.nevermore-cli.templates.nevermore-library-package-template.src.Shared.{{packageNameProper}}Utils:7
 nevermore	broken-script	tools.nevermore-cli.templates.nevermore-service-package-template.src.Client.{{packageNameProper}}ServiceClient:9
 nevermore	broken-script	tools.nevermore-cli.templates.nevermore-service-package-template.src.Server.{{packageNameProper}}Service:9
+nevermore	failing-line	src.adorneedata.src.Shared.AdorneeData:323
 nevermore	failing-line	src.spring.src.Shared.LinearValue.spec:135
 nevermore	failing-line	src.spring.src.Shared.LinearValue.spec:138
 nevermore	failing-line	tools.nevermore-cli.templates.nevermore-library-package-template.test.scripts.Server.ServerMain:6
@@ -739,6 +740,7 @@ react-lua	failing-line	modules.react.src.__tests__.ReactElementValidator-interna
 react-lua	failing-line	modules.react.src.__tests__.ReactElementValidator-internal.spec:479
 react-lua	failing-line	modules.react.src.__tests__.ReactElementValidator-internal.spec:503
 react-lua	failing-line	modules.scheduler.src.__tests__.SchedulerProfiling.spec:166
+react-lua	freezing-loop	modules.react-noop-renderer.src.createReactNoop:1081
 roact	broken-script	testez.d:1
 roact	failing-line	bin.bench:11
 roact	failing-line	bin.run-tests:21

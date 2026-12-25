@@ -289,3 +289,23 @@ game.ReplicatedStorage.BuysByName.OnServerEvent:Connect(function(player, id)
 	player.leaderstats.Coins.Value -= cost --! client-amount: fine | the id is only used to look up the price
 	levels[id] = level + 1
 end)
+--@@ ServerScriptService.SwitchedOff (Script)
+local strict = false
+game.ReplicatedStorage.SwitchedOff.OnServerEvent:Connect(function(player, amount)
+	if strict then
+		if amount < 1 or amount > 10 then
+			return
+		end
+	end
+	player.leaderstats.Coins.Value += amount --! client-amount: confirmed | the check is switched off
+end)
+--@@ ServerScriptService.SwitchedOn (Script)
+local strict = true
+game.ReplicatedStorage.SwitchedOn.OnServerEvent:Connect(function(player, amount)
+	if strict then
+		if type(amount) ~= "number" or amount ~= amount or amount < 1 or amount > 10 then
+			return
+		end
+	end
+	player.leaderstats.Coins.Value += amount --! client-amount: fine
+end)
