@@ -63,7 +63,7 @@ ShopRemote:12 > ShopService:40 > Wallet:18
 
 It understands many ways of building a game: modules and classes, classes that extend other classes, signals, action tables, Knit, commands, stores with reducers and middleware, tags, components, attributes, value objects, queues and shared tables. When several problems come from the same function, it tells you where they meet, so one fix can solve them all.
 
-It checks a game with 2,000 scripts and 277,000 lines in about 2 seconds. Reading the scripts out of Studio comes on top of that.
+It checks a game with 2,000 scripts and 277,000 lines in about a second.
 
 ## What it can't do
 

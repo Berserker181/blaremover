@@ -53,7 +53,6 @@ local function newText(className: string, text: string, size: number, parent: In
 	label.BorderSizePixel = 0
 	label.Size = UDim2.fromScale(1, 0)
 	label.AutomaticSize = Enum.AutomaticSize.Y
-	-- Before it's on screen, because Studio measures the text only once.
 	label.Font = font or Enum.Font.SourceSans
 	label.TextSize = size
 	label.TextWrapped = true
@@ -86,6 +85,8 @@ local page = Instance.new("ScrollingFrame")
 page.Size = UDim2.fromScale(1, 1)
 page.BorderSizePixel = 0
 page.ScrollBarThickness = 8
+-- Always leave room for the bar. Texts don't grow taller when it appears later and makes them narrower.
+page.VerticalScrollBarInset = Enum.ScrollBarInset.Always
 page.CanvasSize = UDim2.new()
 page.AutomaticCanvasSize = Enum.AutomaticSize.Y
 page.ScrollingDirection = Enum.ScrollingDirection.Y

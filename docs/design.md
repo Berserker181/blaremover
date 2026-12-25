@@ -130,3 +130,5 @@ These replace anything above that says otherwise.
 - `sharp-luau/tests/server.rs`: the connection, and who may use it
 - `tests/fake-studio.luau` and `tests/plugin-check.luau`: run the finished plugin in a stand-in for Studio, with the real checker (`sharp-luau/tests/plugin.rs`)
 - `tests/studio-check.luau` and `tests/studio-test.mjs`: build a test place and a small helper plugin, to try the finished plugin in the real Studio
+
+This version passed the test in the real Studio on Windows on 2026-12-25.
