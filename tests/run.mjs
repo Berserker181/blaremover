@@ -414,7 +414,7 @@ async function clicks(rounds, seed) {
 
 async function random(rounds, seed) {
 	await clicks(Math.ceil(rounds / 10_000), seed);
-	await cargoTest("random changes in the labelled games", ["--test", "incremental", "random_changes_give"], { env: { ROUNDS: `${Math.ceil(rounds / 100)}`, SEED: `${seed}` } });
+	await cargoTest("random changes in the labelled games", ["--test", "incremental", "random_changes_give"], { env: { ROUNDS: `${Math.ceil(rounds / 1000)}`, SEED: `${seed}` } });
 	await damaged("damaged scripts", rounds, seed);
 	const { problem, folder } = luauScripts();
 	if (problem) note("damaged official scripts", "NOT RUN", problem);

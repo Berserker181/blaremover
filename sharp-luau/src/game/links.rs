@@ -231,6 +231,7 @@ fn closest<'a>(name: &str, defs: &Map<&'a str, Def<'a>>) -> Option<&'a str> {
 fn circle<'a>(start: &'a str, game: Ask<'_, 'a>) -> Option<Vec<&'a str>> {
     let mut came_from: Map<&str, &str> = Map::default();
     let (mut queue, mut position) = (vec![start], 0);
+    let knot = game.knot(start);
     while position < queue.len().min(4999) {
         let current = queue[position];
         position += 1;
@@ -246,7 +247,7 @@ fn circle<'a>(start: &'a str, game: Ask<'_, 'a>) -> Option<Vec<&'a str>> {
                 return Some(path);
             }
             // Whatever isn't in the same knot can't lead back.
-            if game.knot(name).is_some() && game.knot(name) == game.knot(start) && !came_from.contains_key(name) {
+            if !came_from.contains_key(name) && knot.is_some() && game.knot(name) == knot {
                 came_from.insert(name, current);
                 queue.push(name);
             }
