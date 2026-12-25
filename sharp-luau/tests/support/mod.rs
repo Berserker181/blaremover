@@ -1,6 +1,6 @@
 //! Runs test scripts that talk to the checker program as if they were the Studio plugin.
 
-use sharp_luau::server::Server;
+use sharp_luau::server::{written, Server};
 use sharp_luau::stdlib::enable_require;
 use sharp_luau::value::Value;
 use sharp_luau::vm::{Limits, Vm};
@@ -29,11 +29,8 @@ pub fn run(name: &str, source: &str) {
                 let bytes = vm.to_bytes(value).unwrap_or_else(|_| panic!("text"));
                 String::from_utf8(bytes).expect("valid text")
             };
-            let (status, body) = match server.answer(&text(path), &text(body), |_| ()) {
-                Ok(body) => (200.0, body.to_string()),
-                Err((status, why)) => (status.into(), format!("{{\"error\":\"{why}\"}}")),
-            };
-            answer = vec![Value::Number(status), vm.string_value(body.as_bytes())];
+            let (status, body) = written(server.answer(&text(path), &text(body), |_| ()));
+            answer = vec![Value::Number(status.into()), vm.string_value(body.to_string().as_bytes())];
         }
     };
     let thread = std::thread::Builder::new().stack_size(256 << 20).spawn(work).expect("a thread");

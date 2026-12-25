@@ -2,28 +2,45 @@
 //!
 //! The plugin can't start programs or read files, but it can send web requests. A check goes like this:
 //!
-//! 1. `/start` with `{protocol}` answers `{check}`, a name for this check.
-//! 2. `/scripts` with `{check, scripts: [{id, name, path, source}], remove: [id]}`, as often as needed, because
-//!    Studio limits the size of a request. A script with a known `id` replaces the old one. `remove` can be left out.
-//! 3. `/check` with `{check, numbers, items: [{rule, where, ...}]}` answers `{scripts, findings}`. The items are
-//!    things that the plugin noticed by itself, such as a spawn. They come back with the words for people, and
-//!    with their `object`, `script`, `line`, `code` and `note`, if they have them.
+//! 1. `/start` with `{protocol, oldest, window, process, place: {id, name}}` answers `{check, protocol}`: a name for
+//!    this check, and the way of talking that both know. `window` is a name that one Studio window made up for itself.
+//! 2. `/scripts` with `{check, revision, scripts, objects, remove: [id]}`, as often as needed, because Studio limits
+//!    the size of a request. An entry with a known `id` replaces the old one. `revision` goes up with each change of
+//!    the game, and what is older than the newest known one is refused.
+//!    - A script is `{id, name, class, parent, run, enabled, text, source, tags, attributes}`. `parent` is the `id` of
+//!      what it is in, `run` its RunContext, and `text` a number for this version of its text. Without `source`, the
+//!      text is the one with that number, which the program already has.
+//!    - An object is anything else that matters: `{id, name, class, parent, value, tags, attributes}`. All that is
+//!      around a script has to be there. `value` is the `id` of what an ObjectValue points to.
+//! 3. `/check` with `{check, revision, count, numbers, items: [{rule, where, ...}]}` answers
+//!    `{check, revision, scripts, findings}`. `count` is how many scripts there should be. The items are things that
+//!    the plugin noticed by itself, such as a spawn. They come back with the words for people, and with their
+//!    `object`, `script`, `line`, `code` and `note`, if they have them.
+//!    A finding in a script, and each step of its `path`, has the `script` and the `text` that it is about.
 //!    A finding that can be fixed has `edits: [{start, end, old, text, line}]`, in bytes counted from 0.
-//! 4. `/fix` with `{check, findings: [id]}` answers `{good: [bool]}`: whether each fix, on its own, solves its
-//!    problem without causing another. The plugin is what changes the game, after asking.
+//! 4. `/fix` with `{check, revision, findings: [id]}` answers `{good: [bool]}`: whether each fix, on its own, solves
+//!    its problem without causing another. The plugin is what changes the game, after asking.
 //!
-//! `/finish` with `{check}` forgets a check, to make room.
+//! `/finish` with `{check}` forgets a check, to make room. `/snapshot` with `{check}` answers what is known about it.
 //!
 //! During a playtest the plugin runs a second time, inside the running game, and can't talk to its other half.
-//! So it leaves what it sees here: `/report` with `{game, events}` keeps the events, and `/reports` with `{game}`
-//! answers `{events}` and forgets them.
+//! So it leaves what it sees here: `/report` with `{process, events}` keeps the events, and `/reports` with
+//! `{window, process}` answers `{events, unclear}` and forgets them. See [`playtests`].
 //!
 //! `/stop` with `{}` ends the program. A newer version sends it, to take over from an older one.
 //!
-//! Every request is a POST with JSON. If something is wrong the answer is `{error}`, in words for people.
+//! Every request is a POST with JSON. If something is wrong the answer is `{error, oldest, newest}`: words for people,
+//! and which protocols this program knows. 409 means that the plugin should send everything again, and 410 that it
+//! should start again.
+//!
+//! Protocol 3 is the same with most of it left out: scripts are only `{id, name, path, source}`, with the full name in
+//! `path`, and playtests go by `game`, the number of the place. It is still here because Studio only loads a new
+//! plugin when it starts again: until then the old one talks to the new program.
+
+mod playtests;
+mod snapshot;
 
 use std::collections::hash_map::RandomState;
-use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
@@ -32,12 +49,15 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::game::rules::RULES;
-use crate::game::{self, Edit, Finding, Place, Script};
+use crate::game::{self, Edit, Finding, Place};
 use crate::json::{map, Json};
+use playtests::{Playtests, Process};
+use snapshot::Snapshot;
 
 pub const PORT: u16 = 34910;
-/// Goes up when the plugin and the program would no longer understand each other.
-const PROTOCOL: usize = 3;
+/// The ways of talking that this program knows. The number goes up when both sides would no longer understand each
+/// other. The oldest one can go up when nobody has such a plugin any more.
+const PROTOCOLS: std::ops::RangeInclusive<usize> = 3..=4;
 /// Proves that a request is from the plugin. A web page can't send it without asking first, and gets a no.
 const HEADER: &str = "x-sharp-luau";
 
@@ -46,55 +66,58 @@ const LARGEST_BODY: usize = 4 << 20;
 const LARGEST_HEAD: u64 = 16 << 10;
 /// All scripts of one game together. The largest games have around 50 MB.
 const LARGEST_GAME: usize = 512 << 20;
-/// One for each open game. The one that was used longest ago makes room.
-const MOST_CHECKS: usize = 4;
+/// All games together. The one that was used longest ago makes room.
+const LARGEST_TOTAL: usize = 1 << 30;
+/// In one window: the list on the page, its next version, and a model that was just added.
+const MOST_IN_WINDOW: usize = 4;
+const MOST_CHECKS: usize = 32;
 const MOST_CONNECTIONS: usize = 16;
-/// From playtests that nobody asked about yet. A script that fails in every frame must not fill the memory.
-const MOST_EVENTS: usize = 500;
 const PATIENCE: Duration = Duration::from_secs(20);
 
-/// An answer: its status and its JSON.
-type Answer = Result<Json, (u16, String)>;
+/// Why there is no good answer: its status and words for people.
+type Refusal = (u16, String);
+type Answer = Result<Json, Refusal>;
 
-fn refuse<T>(status: u16, why: impl Into<String>) -> Result<T, (u16, String)> {
+fn refuse<T>(status: u16, why: impl Into<String>) -> Result<T, Refusal> {
     Err((status, why.into()))
 }
 
-struct Source {
-    name: String,
-    path: String,
-    source: String,
-}
+const MISSING: &str = "A part of the request is missing or wrong.";
 
 /// One game that is being checked.
 #[derive(Default)]
 struct Check {
     name: String,
-    scripts: BTreeMap<usize, Source>,
-    size: usize,
+    /// The Studio window that it belongs to. Empty for old plugins.
+    window: String,
+    /// What the game is called, for the lines in our own window.
+    place: String,
+    snapshot: Snapshot,
     numbers: Vec<String>,
     /// From the last check, for the scripts as they are now.
     findings: Vec<Finding>,
 }
 
 impl Check {
-    fn scripts(&self) -> Vec<Script<'_>> {
-        self.scripts.values().map(|s| Script { name: Some(&s.name), path: Some(&s.path), source: &s.source, ..Script::default() }).collect()
-    }
-
     fn numbers(&self) -> Vec<&str> {
         self.numbers.iter().map(String::as_str).collect()
     }
 }
 
-#[derive(Default)]
 pub struct Server {
     /// The last used one is at the end.
     checks: Mutex<Vec<Check>>,
-    /// What happened in playtests: the game's name and the event.
-    events: Mutex<Vec<(String, Json)>>,
+    playtests: Mutex<Playtests>,
+    /// How many bytes all games together can take.
+    room: usize,
     connections: AtomicUsize,
     stopped: AtomicBool,
+}
+
+impl Default for Server {
+    fn default() -> Self {
+        Self::with_room(LARGEST_TOTAL)
+    }
 }
 
 /// Starts to listen, only to programs on this computer.
@@ -137,6 +160,18 @@ pub fn take_over(port: u16) -> std::io::Result<Vec<TcpListener>> {
 }
 
 impl Server {
+    /// A server that forgets the game that was used longest ago when all of them take more bytes than this.
+    #[must_use]
+    pub fn with_room(room: usize) -> Self {
+        Self {
+            checks: Mutex::default(),
+            playtests: Mutex::default(),
+            room,
+            connections: AtomicUsize::new(0),
+            stopped: AtomicBool::new(false),
+        }
+    }
+
     /// Answers requests until one asks to stop. `tell` gets a line for people after each check.
     pub fn run(&self, listeners: &[TcpListener], tell: impl Fn(&str) + Sync) {
         std::thread::scope(|scope| {
@@ -191,10 +226,7 @@ impl Server {
             std::panic::catch_unwind(answer)
                 .unwrap_or_else(|_| refuse(500, "The checker program made a mistake, so nothing was checked."))
         });
-        let (status, body) = match answer {
-            Ok(body) => (200, body),
-            Err((status, why)) => (status, map([("error", why.as_str().into())])),
-        };
+        let (status, body) = written(answer);
         let body = body.to_string();
         let mut stream = stream;
         write!(
@@ -219,23 +251,15 @@ impl Server {
             return Ok(map([]));
         }
         if path == "/report" || path == "/reports" {
-            return self.events(path == "/report", &body);
+            let mut playtests = self.playtests.lock().unwrap_or_else(PoisonError::into_inner);
+            return if path == "/report" { playtests.keep(&body) } else { playtests.give(&body) };
         }
         // One at a time: a check already uses the whole computer.
         let mut checks = self.checks.lock().unwrap_or_else(PoisonError::into_inner);
         if path == "/start" {
-            if body.get("protocol").and_then(Json::index) != Some(PROTOCOL) {
-                return refuse(400, "The plugin and the checker program don't fit together. Download both again.");
-            }
-            if checks.len() >= MOST_CHECKS {
-                checks.remove(0);
-            }
-            // Hard to guess, and never the same after the program was started again.
-            let name = format!("{:016x}", RandomState::new().build_hasher().finish());
-            checks.push(Check { name: name.clone(), ..Check::default() });
-            return Ok(map([("check", name.as_str().into())]));
+            return self.begin(&mut checks, &body);
         }
-        if !["/scripts", "/check", "/fix", "/finish"].contains(&path) {
+        if !["/scripts", "/check", "/fix", "/finish", "/snapshot"].contains(&path) {
             return refuse(404, "The checker program doesn't know this request.");
         }
         let name = body.get("check").and_then(Json::text);
@@ -250,27 +274,63 @@ impl Server {
         checks[position..].rotate_left(1);
         let check = checks.last_mut().expect("it was just found");
         match path {
-            "/scripts" => add_scripts(check, &body),
+            "/scripts" => {
+                let answer = change_game(check, &body)?;
+                while checks.len() > 1 && checks.iter().map(|check| check.snapshot.size()).sum::<usize>() > self.room {
+                    checks.remove(0);
+                }
+                Ok(answer)
+            }
             "/check" => check_game(check, &body, tell),
+            "/snapshot" => Ok(check.snapshot.show()),
             _ => check_fixes(check, &body),
         }
     }
 
-    /// Keeps the events of a playtest, or hands them over.
-    fn events(&self, keep: bool, body: &Json) -> Answer {
-        let Some(game) = body.get("game").and_then(Json::text) else { return refuse(400, MISSING) };
-        let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
-        if keep {
-            let Some(new) = body.get("events").and_then(Json::list) else { return refuse(400, MISSING) };
-            events.extend(new.iter().map(|event| (game.to_owned(), event.clone())));
-            let extra = events.len().saturating_sub(MOST_EVENTS);
-            events.drain(..extra);
-            return Ok(map([]));
+    fn begin(&self, checks: &mut Vec<Check>, body: &Json) -> Answer {
+        let protocol = agree(body)?;
+        let text = |value: Option<&Json>| value.and_then(Json::text).unwrap_or_default().to_owned();
+        let window = text(body.get("window"));
+        if let (false, Some(process)) = (window.is_empty(), Process::read(body)) {
+            self.playtests.lock().unwrap_or_else(PoisonError::into_inner).meet(&window, process);
         }
-        let (mine, others) = std::mem::take(&mut *events).into_iter().partition(|(name, _)| name == game);
-        *events = others;
-        let mine: Vec<(String, Json)> = mine;
-        Ok(map([("events", Json::List(mine.into_iter().map(|(_, event)| event).collect()))]))
+        // A window that starts one check after the other must not push out the games of other windows.
+        if checks.iter().filter(|check| check.window == window).count() >= MOST_IN_WINDOW {
+            let oldest = checks.iter().position(|check| check.window == window);
+            checks.remove(oldest.expect("there are some"));
+        } else if checks.len() >= MOST_CHECKS {
+            checks.remove(0);
+        }
+        // Hard to guess, and never the same after the program was started again. Only who knows it gets at the game.
+        let name = format!("{:016x}", RandomState::new().build_hasher().finish());
+        let place = text(body.get("place").and_then(|place| place.get("name")));
+        checks.push(Check { name: name.clone(), window, place, ..Check::default() });
+        Ok(map([("check", name.as_str().into()), ("protocol", protocol.into())]))
+    }
+}
+
+/// The newest protocol that both sides know, or who of them is too old.
+fn agree(body: &Json) -> Result<usize, Refusal> {
+    let Some(newest) = body.get("protocol").and_then(Json::index) else { return refuse(400, MISSING) };
+    // Old plugins know only one.
+    let oldest = body.get("oldest").and_then(Json::index).unwrap_or(newest);
+    if newest < *PROTOCOLS.start() {
+        return refuse(400, "This plugin is older than the checker program. Close Studio and open it again, so that it loads the new plugin.");
+    }
+    if oldest > *PROTOCOLS.end() {
+        return refuse(400, "The checker program is older than this plugin. Open the newest ChatRuleChecker, then press Check my game again.");
+    }
+    Ok(newest.min(*PROTOCOLS.end()))
+}
+
+/// An answer as it is sent: its status and its body.
+pub fn written(answer: Result<Json, (u16, String)>) -> (u16, Json) {
+    match answer {
+        Ok(body) => (200, body),
+        Err((status, why)) => {
+            let (oldest, newest) = (*PROTOCOLS.start(), *PROTOCOLS.end());
+            (status, map([("error", why.as_str().into()), ("oldest", oldest.into()), ("newest", newest.into())]))
+        }
     }
 }
 
@@ -282,39 +342,15 @@ impl Drop for Open<'_> {
     }
 }
 
-const MISSING: &str = "A part of the request is missing or wrong.";
-
-fn add_scripts(check: &mut Check, body: &Json) -> Answer {
-    let read = |script: &Json| {
-        let text = |name| script.get(name).and_then(Json::text).map(str::to_owned);
-        let id = script.get("id")?.index()?;
-        Some((id, Source { name: text("name")?, path: text("path")?, source: text("source")? }))
-    };
-    let scripts = body.get("scripts").and_then(Json::list).and_then(|list| list.iter().map(read).collect());
-    let Some::<Vec<_>>(scripts) = scripts else { return refuse(400, MISSING) };
-    let gone: Option<Vec<usize>> = match body.get("remove") {
-        Some(ids) => ids.list().and_then(|ids| ids.iter().map(Json::index).collect()),
-        None => Some(Vec::new()),
-    };
-    let Some(gone) = gone else { return refuse(400, MISSING) };
+fn change_game(check: &mut Check, body: &Json) -> Answer {
+    check.snapshot.change(body)?;
     // They are about the old scripts.
     check.findings.clear();
-    for id in gone {
-        if let Some(old) = check.scripts.remove(&id) {
-            check.size -= old.source.len();
-        }
-    }
-    for (id, script) in scripts {
-        check.size += script.source.len();
-        if let Some(old) = check.scripts.insert(id, script) {
-            check.size -= old.source.len();
-        }
-    }
-    if check.size > LARGEST_GAME {
-        *check = Check { name: std::mem::take(&mut check.name), ..Check::default() };
+    if check.snapshot.size() > LARGEST_GAME {
+        check.snapshot = Snapshot::default();
         return refuse(413, "This game has more code than the checker program can hold.");
     }
-    Ok(map([("scripts", check.scripts.len().into())]))
+    Ok(map([("scripts", check.snapshot.scripts().into())]))
 }
 
 fn check_game(check: &mut Check, body: &Json, tell: impl Fn(&str)) -> Answer {
@@ -324,14 +360,14 @@ fn check_game(check: &mut Check, body: &Json, tell: impl Fn(&str)) -> Answer {
     let numbers: Option<Vec<_>> = numbers.iter().map(|name| name.text().map(str::to_owned)).collect();
     let items: Option<Vec<Json>> = items.iter().map(item).collect();
     let (Some(numbers), Some(items)) = (numbers, items) else { return refuse(400, MISSING) };
+    let scripts = check.snapshot.read(body)?;
     check.numbers = numbers;
-    check.findings = game::check(&check.scripts(), &check.numbers());
-    let ids: Vec<usize> = check.scripts.keys().copied().collect();
-    let paths: Vec<&str> = check.scripts.values().map(|script| script.path.as_str()).collect();
+    check.findings = game::check(&scripts.list(), &check.numbers());
     let place = |place: &Place| {
         vec![
-            ("script".to_owned(), ids[place.script].into()),
-            ("where".to_owned(), paths[place.script].into()),
+            ("script".to_owned(), scripts.ids[place.script].into()),
+            ("text".to_owned(), scripts.versions[place.script].into()),
+            ("where".to_owned(), scripts.paths[place.script].as_str().into()),
             ("line".to_owned(), (place.line as usize).into()),
             ("code".to_owned(), place.code.as_str().into()),
         ]
@@ -368,9 +404,16 @@ fn check_game(check: &mut Check, body: &Json, tell: impl Fn(&str)) -> Answer {
     }
     findings.extend(items);
     let plural = |count: usize, what: &str| format!("{count} {what}{}", if count == 1 { "" } else { "s" });
-    let (scripts, problems) = (plural(ids.len(), "script"), plural(findings.len(), "problem"));
-    tell(&format!("Checked {scripts} in {:.1} seconds: {problems}.", started.elapsed().as_secs_f32()));
-    Ok(map([("scripts", ids.len().into()), ("findings", Json::List(findings))]))
+    let count = scripts.ids.len();
+    let (all, problems) = (plural(count, "script"), plural(findings.len(), "problem"));
+    let of = if check.place.is_empty() { String::new() } else { format!(" of {}", check.place) };
+    tell(&format!("Checked {all}{of} in {:.1} seconds: {problems}.", started.elapsed().as_secs_f32()));
+    Ok(map([
+        ("check", check.name.as_str().into()),
+        ("revision", check.snapshot.revision().into()),
+        ("scripts", count.into()),
+        ("findings", Json::List(findings)),
+    ]))
 }
 
 /// A finding about something that isn't a line in a script.
@@ -395,12 +438,13 @@ fn item(item: &Json) -> Option<Json> {
 }
 
 fn check_fixes(check: &Check, body: &Json) -> Answer {
+    let scripts = check.snapshot.read(body)?;
     let find = |id: &Json| check.findings.get(id.index()?.checked_sub(1)?);
     let findings = body.get("findings").and_then(Json::list).and_then(|ids| ids.iter().map(find).collect());
     let Some::<Vec<&Finding>>(findings) = findings else {
         return refuse(400, "The game was checked again since. Look for the problem in the new list.");
     };
-    let good = game::check_fixes(&check.scripts(), &check.numbers(), &findings);
+    let good = game::check_fixes(&scripts.list(), &check.numbers(), &findings);
     Ok(map([("good", Json::List(good.into_iter().map(Json::Bool).collect()))]))
 }
 
