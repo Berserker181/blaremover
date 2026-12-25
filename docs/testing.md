@@ -72,6 +72,12 @@ Playtests:
 - `LogService:GetLogHistory` has them: the error, then `Stack Begin`, a line for each place, and `Stack End`. It keeps
   the newest 512 lines, so in a game that prints more than that at once, the first errors can be lost.
 
+Windows of plugins:
+
+- An automatically sized text gets no higher than the nearest parent with a fixed height, also in a scrolling frame.
+- Rounded cards that are built on a hidden page can miss their background when the page is shown, until it scrolls. Their
+  properties look normal. So the panel builds a page again when it changed while it was hidden.
+
 ## How the panel looks
 
     node tests/panel-pictures.mjs OUTPUT_FOLDER
@@ -84,8 +90,9 @@ folder, open the second, and run
 
     node tests/studio-look.mjs PATH/TO/sharp-luau.exe STUDIO_PROCESS_ID OUTPUT_FOLDER
 
-on Windows. It saves a picture of each state, and `CRC` lines tell about text that is cut off or hard to read. Remove
-`LookTest.rbxmx` afterwards.
+on Windows, at least two minutes after another test in Studio, because it also reads what Studio wrote just before. It
+saves a picture of each state, and `CRC` lines tell about text that is cut off or hard to read. Look at the
+pictures too: Studio can leave something out and still report it as shown. Remove `LookTest.rbxmx` afterwards.
 
 ## Measuring
 

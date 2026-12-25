@@ -105,6 +105,10 @@ function Controls.new(look: any, layer: any)
 		fit()
 		inside:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
 		frame:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+		-- What the tip is about moves away from the mouse, and Studio doesn't say so.
+		frame:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+			self.hideTip()
+		end)
 		return frame, inside
 	end
 	-- Scrolls until something that just appeared can be seen, but never past its top.

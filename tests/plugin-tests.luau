@@ -1929,6 +1929,40 @@ do
 		equal(shape()[1], "Vertical", "large text needs more room")
 		finish(studio)
 	end)
+	test("regression", "a list that changed on a hidden page is built again when the page is shown", function()
+		-- Studio leaves out the background of cards that were built on a hidden page.
+		local studio = startSample()
+		local function card() return studio.find("Player text is shown without a filter") end
+		local first = card()
+		studio.press("Settings")
+		studio.press("Problems")
+		equal(card() == first, true, "nothing changed")
+		local function builtHidden(change: () -> ()): any
+			local list = card()
+			while list.ClassName ~= "ScrollingFrame" do list = list.Parent end
+			studio.press("Settings")
+			change()
+			for _, object in list:GetDescendants() do
+				if object.ClassName == "TextLabel" and object.Text == "Player text is shown without a filter" then return object end
+			end
+			error("no card")
+		end
+		local hidden = builtHidden(function() studio.press("Extra large") end)
+		studio.press("Problems")
+		equal(card() == hidden, false, "the text size")
+		hidden = builtHidden(function()
+			studio.press("Check my game")
+			studio.press("Settings")
+			studio.press("Normal")
+		end)
+		studio.press("Problems")
+		local again = card()
+		equal(again == hidden, false, "a new check")
+		studio.press("Help")
+		studio.press("Problems")
+		equal(card() == again, true, "only once")
+		finish(studio)
+	end)
 	test("persistence", "the text size changes everything at once, and stays after a restart", function()
 		local files = {}
 		local function sizes(studio)
@@ -1974,6 +2008,13 @@ do
 		button.MouseLeave.fire()
 		studio.wait(2)
 		equal(studio.sees(TIP), false)
+		-- It scrolls away under a mouse that doesn't move.
+		studio.hover("Fix it")
+		studio.find(TIP)
+		local list = studio.buttonOf("Fix it")
+		repeat list = list.Parent until list.ClassName == "ScrollingFrame"
+		list.CanvasPosition = newFlat(0, 40)
+		equal(studio.sees(TIP), false, "scrolled")
 		-- What it is about goes away.
 		studio.hover("Fix it")
 		check(studio)

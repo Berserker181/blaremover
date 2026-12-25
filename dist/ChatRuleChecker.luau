@@ -2318,6 +2318,10 @@ function Controls.new(look: any, layer: any)
 		fit()
 		inside:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
 		frame:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+		-- What the tip is about moves away from the mouse, and Studio doesn't say so.
+		frame:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+			self.hideTip()
+		end)
 		return frame, inside
 	end
 	-- Scrolls until something that just appeared can be seen, but never past its top.
@@ -3818,7 +3822,7 @@ function Window.new(widget: any, cleaner: any, given: Actions)
 	self.applySettings = applyLooks
 	local view: View? = nil
 	local pages: { [string]: any } = {}
-	local placeSides, renderTabs
+	local placeSides, renderTabs, refreshHidden
 	local isTight = false
 	local actions: any = table.clone(given :: any)
 	function actions.setSetting(name: string, value: any)
@@ -3826,10 +3830,7 @@ function Window.new(widget: any, cleaner: any, given: Actions)
 		applyLooks()
 		if name == "textSize" then
 			placeSides()
-			-- Studio doesn't always measure texts again that are on a hidden page.
-			if view then
-				pages.Problems.content.show(view)
-			end
+			refreshHidden()
 		end
 	end
 	-- What was ignored isn't kept anywhere else.
@@ -3899,11 +3900,22 @@ function Window.new(widget: any, cleaner: any, given: Actions)
 	function self.go(name: string)
 		controls.hideTip()
 		current = name
-		open(name)
-		for other, page in pages do
-			page.frame.Visible = other == name
+		local page = open(name)
+		for other, one in pages do
+			one.frame.Visible = other == name
 		end
+		if page.isStale and view then
+			page.content.show(view)
+		end
+		page.isStale = false
 		renderTabs()
+	end
+	-- Studio doesn't always measure texts on a hidden page, and doesn't always draw the cards that were built there.
+	-- So a page that changed while it was hidden is built again when it's shown.
+	function refreshHidden()
+		for name, page in pages do
+			page.isStale = page.isStale or name ~= current
+		end
 	end
 	-- Shows the list from its top, for example after a new check.
 	function self.goToTop()
@@ -3948,6 +3960,7 @@ function Window.new(widget: any, cleaner: any, given: Actions)
 		for _, page in pages do
 			page.content.show(new)
 		end
+		refreshHidden()
 		renderTabs()
 	end
 
