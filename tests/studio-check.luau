@@ -71,10 +71,8 @@ elseif marker then
 
 		-- Each step starts with the same game, whatever became of the step before.
 		local PLACES = { s.game, s.gui, workspace, game:GetService("ServerStorage") }
-		local original, atStart, attributes = {}, {}, {}
+		local original, atStart = {}, {}
 		for _, place in PLACES do
-			attributes[place] = {}
-			for name in place:GetAttributes() do attributes[place][name] = true end -- Studio has some of its own.
 			for _, object in place:GetChildren() do original[object] = { parent = place, name = object.Name } end
 		end
 		for _, object: any in s.game:GetDescendants() do
@@ -299,8 +297,14 @@ elseif marker then
 				waitFor("Studio's redo", function() return Scanner.read(target) == fixed end)
 				idle()
 			end
+			-- Only names like ours: other plugins leave things in the game too.
 			for _, place in PLACES do
-				for name in place:GetAttributes() do assert(attributes[place][name], `{name} was left in {place.Name}`) end
+				local all = place:GetDescendants()
+				table.insert(all, place)
+				for _, object: any in all do
+					assert(not string.find(object.Name, "ChatRuleChecker", 1, true) or original[object], `{Paths.of(object)} was left`)
+					for name in object:GetAttributes() do assert(not string.find(name, "ChatRuleChecker", 1, true), `{name} was left in {Paths.of(object)}`) end
+				end
 			end
 		end)
 		step("a fix in an open script can be undone in Studio, and typed text is never lost", function()
