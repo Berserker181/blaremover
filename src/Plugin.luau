@@ -200,7 +200,17 @@ local function openPlace(place: any)
 	end
 end
 
--- Moves changes back or forward, and says how it went.
+-- Says how it went to move changes back or forward.
+local function tellMoved(back: boolean, moved: number, all: number, problem: any)
+	local word = if moved == 0 then nil elseif back then "Undone." else "Done again."
+	if moved < all then
+		local left = all - moved
+		show(word, `Couldn't change {left} {if left == 1 then "script" else "scripts"} back: edited after the fix, or locked. Your edits are still there.`)
+	else
+		show(word, if problem then `The list below is older. {problem}` else nil)
+	end
+end
+
 local function move(back: boolean)
 	run(function()
 		if isPlaying() then
@@ -216,13 +226,7 @@ local function move(back: boolean)
 			window.say(if back then "There is no fix to undo." else "There is no fix to do again.")
 			return
 		end
-		local word = if moved == 0 then nil elseif back then "Undone." else "Done again."
-		if moved < all then
-			local left = all - moved
-			show(word, `Couldn't change {left} {if left == 1 then "script" else "scripts"} back: edited after the fix, or locked. Your edits are still there.`)
-		else
-			show(word, if problem then `The list below is older. {problem}` else nil)
-		end
+		tellMoved(back, moved, all, problem)
 	end)
 end
 
@@ -520,15 +524,39 @@ else
 			end
 		end
 	end)
-	-- Studio's own Undo can take a fix back without a word about the script.
-	local function lookAgain()
-		for target in session:fixed() do
-			missed[target] = true
+	-- Studio's own Undo and Redo. The person can be quicker than the work, so the steps wait in a row.
+	local pressed: { { name: string, undone: boolean } } = {}
+	local isFollowing = false
+	local function follow(name: string, undone: boolean)
+		if not session:isStep(name) then
+			catchUp()
+			return
 		end
-		catchUp()
+		table.insert(pressed, { name = name, undone = undone })
+		if isFollowing then
+			return
+		end
+		isFollowing = true
+		while pressed[1] and isRunning do
+			local isDone = run(function()
+				local step = table.remove(pressed, 1) :: any
+				local back, moved, all, problem = session:follow(step.name, step.undone)
+				if all > 0 then
+					tellMoved(back, moved, all, problem)
+				end
+			end)
+			if not isDone then
+				task.wait(0.1)
+			end
+		end
+		isFollowing = false
 	end
-	cleaner:listen(ChangeHistoryService.OnUndo, lookAgain)
-	cleaner:listen(ChangeHistoryService.OnRedo, lookAgain)
+	cleaner:listen(ChangeHistoryService.OnUndo, function(name)
+		follow(name, true)
+	end)
+	cleaner:listen(ChangeHistoryService.OnRedo, function(name)
+		follow(name, false)
+	end)
 
 	-- Studio says when a playtest starts and ends.
 	local found, StudioTestService = pcall(function()

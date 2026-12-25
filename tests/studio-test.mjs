@@ -31,7 +31,11 @@ const sample = {
 };
 const scripts = process.argv[3] ? JSON.parse(readFileSync(process.argv[3], "utf8")) : sample;
 const items = Object.entries(scripts).map(([name, source]) => item(/^return [\w{]|\nreturn [\w{]/.test(source) ? "ModuleScript" : /LocalPlayer|:FireServer\(/.test(source) ? "LocalScript" : "Script", name, source));
-writeFileSync(join(out, "TestGame.rbxlx"), file([item("ServerScriptService", "ServerScriptService", "", items.join("\n")), item("ServerStorage", "ServerStorage", "", item("Folder", "ChatRuleCheckerTestPlace"))]));
+// Scripts that fail at the start of a playtest, and so many milliseconds later. Studio starts them before the plugin.
+const fails = (kind) => [0, 10, 50, 100, 500, 1000, 4000].map((time) => item(kind, `Fails${time}`, `${time ? `task.wait(${time / 1000})\n` : ""}local words = script:GetAttribute("Words")\nprint(words.Length)`)).join("\n");
+const server = [items.join("\n"), item("Folder", "Playtest", "", fails("Script") + item("ModuleScript", "FailsInside", "local words = script:GetAttribute('Words')\nreturn words.Length") + item("Script", "Asks", "require(script.Parent.FailsInside)"))];
+const client = item("StarterPlayerScripts", "StarterPlayerScripts", "", fails("LocalScript"));
+writeFileSync(join(out, "TestGame.rbxlx"), file([item("ServerScriptService", "ServerScriptService", "", server.join("\n")), item("StarterPlayer", "StarterPlayer", "", client), item("ServerStorage", "ServerStorage", "", item("Folder", "ChatRuleCheckerTestPlace"))]));
 
 const read = (name) => readFileSync(join(root, name), "utf8").replaceAll("\r\n", "\n");
 // Its own port, and its own names for settings and shortcuts, in the plugin and in the tests.

@@ -106,6 +106,7 @@ elseif marker then
 			settingsStore.values.watch = true
 			table.clear(session.done)
 			table.clear(session.undone)
+			session.events, session.isStale = {}, true
 			window.setInside(nil)
 			Selection:Set({})
 			if #usual > 0 then
@@ -390,9 +391,28 @@ elseif marker then
 		step("a playtest brings its errors back to the list", function()
 			local result = StudioTestService:ExecutePlayModeAsync("CRC")
 			waitFor("errors from the playtest", function() return has("test-error") end, 30)
-			local finding = has("test-error")
-			assert(finding.target and finding.line, "the error has no place")
-			return `{tostring(result)}: {finding.where}:{finding.line} {finding.note}`
+			idle()
+			local times: { [string]: number } = {}
+			for _, finding in session.findings do
+				if finding.rule == "test-error" then
+					print(`CRC TOLD {finding.where}:{finding.line} {finding.note}`)
+					local place = `{finding.where}:{finding.line}`
+					times[place] = (times[place] or 0) + 1
+					assert(finding.target, place .. " can't be opened")
+				end
+			end
+			local wrong, count = {}, 0
+			local function expect(place: string)
+				count += 1
+				if times[place] ~= 1 then table.insert(wrong, `{place} {times[place] or 0} times`) end
+			end
+			for _, folder in { "ServerScriptService.Playtest", "StarterPlayer.StarterPlayerScripts" } do
+				for _, time in { 0, 10, 50, 100, 500, 1000, 4000 } do expect(`{folder}.Fails{time}:{if time == 0 then 2 else 3}`) end
+			end
+			expect("ServerScriptService.Playtest.FailsInside:2")
+			expect("ServerScriptService.Playtest.Asks:1")
+			assert(#wrong == 0, "not told once: " .. table.concat(wrong, ", "))
+			return `{tostring(result)}: all {count} errors, from the first moment to 4 s later, once each`
 		end)
 		print("CRC LOOK")
 		task.wait(10) -- Time to take a picture of the panel.

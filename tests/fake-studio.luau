@@ -45,7 +45,7 @@ local function class(...): any
 end
 local CLASSES: { [string]: any } = {
 	Script = class(SCRIPT), LocalScript = class(SCRIPT), ModuleScript = class({ Source = "" }),
-	Folder = class(), Model = class(), Configuration = class(), RemoteEvent = class(), RemoteFunction = class(), Sound = class(), Humanoid = class({ Health = 100 }),
+	Folder = class(), StarterPlayerScripts = class(), Model = class(), Configuration = class(), RemoteEvent = class(), RemoteFunction = class(), Sound = class(), Humanoid = class({ Health = 100 }),
 	Part = class(PART), WedgePart = class(PART), MeshPart = class(PART), UnionOperation = class(PART), Seat = class(PART),
 	SpawnLocation = class(PART, { Enabled = true, Neutral = true, TeamColor = { Number = 194 } }),
 	Team = class({ TeamColor = { Number = 194 } }), Tool = class({ RequiresHandle = true }),
@@ -84,7 +84,7 @@ local Vector3 = { new = newVector }
 -- `options`: files (what settings are saved in), game (its number), name, legacyChat, running, server, startsAt (what the clock shows).
 local function newStudio(options: any?): any
 	local set = options or {}
-	local studio: any = { files = set.files or {}, writes = 0, connections = 0, requests = {}, latency = 0.01, programRuns = true, clockCost = 0, errors = {}, colors = 0 }
+	local studio: any = { files = set.files or {}, writes = 0, marks = 0, connections = 0, requests = {}, latency = 0.01, programRuns = true, clockCost = 0, errors = {}, colors = 0 }
 
 	-- Time ---------------------------------------------------------------------------
 	-- Everything that waits is put in one queue. Time only moves in `studio.wait`, so tests don't depend on speed.
@@ -191,7 +191,11 @@ local function newStudio(options: any?): any
 	-- Things in the game ---------------------------------------------------------------
 
 	local inside: any = setmetatable({}, { __mode = "k" }) -- What Studio knows about each instance.
+	-- Studio's own history. As measured in Studio 0.751 (docs/testing.md): it never has the text of scripts in it, and
+	-- a change that nobody recorded becomes a part of the next step.
 	local recording: any = nil
+	local loose: { any } = {} -- Changes that aren't in a step yet.
+	local isFresh = true -- The first step in a place that was just opened is a step even without a change.
 	local undoStack: { any }, redoStack: { any } = {}, {}
 	local game: any
 
@@ -245,6 +249,8 @@ local function newStudio(options: any?): any
 		events["Changed" .. name] = events["Changed" .. name] or signal()
 		return events["Changed" .. name]
 	end
+	function methods.GetAttribute(self, name) return inside[self].props["@" .. name] end
+	function methods.SetAttribute(self, name, value) studio.write(self, "@" .. name, value) end
 	function methods.CaptureFocus(self) assert(self.ClassName == "TextBox") studio.focus = self end
 	function methods.SetActive(_, on) studio.active = on end
 	function methods.GetConnectedParts(self) return if inside[self].attached then { self, inside[self].attached } else { self } end
@@ -280,13 +286,14 @@ local function newStudio(options: any?): any
 	local function write(object: any, key: string, value: any)
 		local mine = inside[object]
 		if game and object ~= game and (object:IsDescendantOf(game) or key == "Parent" and value ~= nil and (value == game or value:IsDescendantOf(game))) then
-			studio.writes += 1
-			if recording then
-				table.insert(recording.changes, { object = object, key = key, before = mine.props[key], after = value })
+			if string.sub(key, 1, 1) == "@" then studio.marks += 1 else studio.writes += 1 end
+			if key ~= "Source" then
+				table.insert(loose, { object = object, key = key, before = mine.props[key], after = value, at = now })
 			end
 		end
 		if key == "Parent" then setParent(object, value) else mine.props[key] = value end
 	end
+	studio.write = write
 	local meta: any = {}
 	function meta.__index(self, key)
 		local mine = inside[self]
@@ -506,14 +513,49 @@ local function newStudio(options: any?): any
 			if change.key == "Parent" then setParent(change.object, value) else inside[change.object].props[change.key] = value end
 		end
 	end
+	-- Whether these changes make a step. What comes and goes in the same moment doesn't. If it was there for a while, it
+	-- does, also if nothing is left of it.
+	local function doAnything(list: { any }): boolean
+		local first, last = {}, {}
+		for index, change in list do
+			local id = change.key
+			first[id], last[id] = first[id] or {}, last[id] or {}
+			if first[id][change.object] == nil then first[id][change.object] = { change.before } end
+			last[id][change.object] = change.after
+			if index == #list or list[index + 1].at ~= change.at then
+				for key, objects in first do
+					for object, before in objects do
+						if before[1] ~= last[key][object] then return true end
+					end
+				end
+				first, last = {}, {}
+			end
+		end
+		return false
+	end
+	local function endStep(name: string)
+		local isStep = doAnything(loose)
+		if isStep or isFresh then
+			table.insert(undoStack, { name = name, changes = loose, isStep = isStep })
+			redoStack = {}
+		end
+		loose, isFresh = {}, false
+	end
 	services.ChangeHistoryService = {
 		OnUndo = signal(), OnRedo = signal(),
-		Undo = function() studio.undo() end,
-		Redo = function() studio.redo() end,
-		TryBeginRecording = function(_, name)
+		Undo = function() assert(studio.undo(), "Attempt to unplay before the change history") end,
+		Redo = function() assert(studio.redo(), "Attempt to play beyond change history") end,
+		GetCanUndo = function() return #undoStack > 0, if #undoStack > 0 then undoStack[#undoStack].name else nil end,
+		GetCanRedo = function() return #redoStack > 0, if #redoStack > 0 then redoStack[#redoStack].name else nil end,
+		IsRecordingInProgress = function() return recording ~= nil end,
+		SetWaypoint = function(_, name)
 			assert(type(name) == "string")
-			if recording or studio.refuseRecording then return nil end
-			recording = { changes = {} }
+			endStep(name)
+		end,
+		TryBeginRecording = function(_, name, shown)
+			assert(type(name) == "string" and (shown == nil or type(shown) == "string"))
+			if recording or studio.refuseRecording or set.running then return nil end
+			recording = { name = name, from = #loose + 1 }
 			return "recording"
 		end,
 		FinishRecording = function(_, id, how)
@@ -521,31 +563,44 @@ local function newStudio(options: any?): any
 			local done = recording
 			recording = nil
 			if how == fakeEnum.FinishRecordingOperation.Cancel then
-				apply(done.changes, true)
+				local mine = table.move(loose, done.from, #loose, 1, {})
+				for index = #loose, done.from, -1 do loose[index] = nil end
+				apply(mine, true)
 			else
-				table.insert(undoStack, done.changes)
-				redoStack = {}
+				-- Append makes a step of its own too, whatever Studio's manual says.
+				endStep(done.name)
 			end
 		end,
 	}
 	studio.isRecording = function() return recording ~= nil end
-	studio.undoSteps = function() return #undoStack end
-	-- The person presses Ctrl+Z or Ctrl+Y in Studio.
-	function studio.undo()
-		local list = table.remove(undoStack)
-		if list then
-			apply(list, true)
-			table.insert(redoStack, list)
-			services.ChangeHistoryService.OnUndo.fire("")
-		end
+	-- How many steps there are, without the empty one that Studio makes in a place that was just opened.
+	function studio.undoSteps(): number
+		local count = 0
+		for _, step in undoStack do count += if step.isStep then 1 else 0 end
+		return count
 	end
-	function studio.redo()
-		local list = table.remove(redoStack)
-		if list then
-			apply(list, false)
-			table.insert(undoStack, list)
-			services.ChangeHistoryService.OnRedo.fire("")
-		end
+	-- The person presses Ctrl+Z or Ctrl+Y in Studio. Returns whether there was a step.
+	function studio.undo(): boolean
+		local step = table.remove(undoStack)
+		if not step then return false end
+		apply(loose, true)
+		loose = {}
+		apply(step.changes, true)
+		table.insert(redoStack, step)
+		services.ChangeHistoryService.OnUndo.fire(step.name)
+		return true
+	end
+	function studio.redo(): boolean
+		local step = table.remove(redoStack)
+		if not step then return false end
+		apply(step.changes, false)
+		table.insert(undoStack, step)
+		services.ChangeHistoryService.OnRedo.fire(step.name)
+		return true
+	end
+	-- What was in the place before the plugin started is no step.
+	function studio.startHistory()
+		loose = {}
 	end
 	inside[game].props.GetService = function(_, name)
 		local found = services[name]

@@ -61,7 +61,7 @@ do
 		studio.find("Workspace.Tree.(blank name), line 1")
 		studio.find("ServerScriptService.Locked")
 		studio.find("Expected 'end'", "ServerScriptService.Half")
-		equal(studio.writes, 0, "changes to the game")
+		equal({ studio.writes, studio.marks }, { 0, 0 }, "changes to the game")
 		finish(studio)
 	end)
 	test("end to end", "checking twice gives exactly the same page", function()
@@ -268,6 +268,107 @@ do
 		studio.redo()
 		studio.wait(5)
 		equal(studio.sees("Player text is shown without a filter"), false)
+		finish(studio)
+	end)
+	test("regression", "Ctrl+Z and Ctrl+Y move a fix back and forward, and nothing else", function()
+		local studio = start(nil, onlyScript(PETS))
+		check(studio)
+		-- Studio would undo this together with the fix, because nobody recorded it.
+		local part = studio.new("Part", "Mine", studio.services.Workspace, { Anchored = true, Position = Vector3.new(90, 0, 90) })
+		applyFix(studio)
+		local fixed = studio.script.Source
+		for _ = 1, 3 do
+			studio.undo()
+			studio.wait(5)
+			equal(studio.script.Source, PETS)
+			equal(part.Parent.Name, "Workspace")
+			studio.find("Undone.")
+			studio.find("Redo")
+			studio.redo()
+			studio.wait(5)
+			equal(studio.script.Source, fixed)
+			studio.find("Undo last fix")
+		end
+		equal(studio.services.ServerStorage:GetAttribute("ChatRuleCheckerStep"), nil, "left in the game")
+		finish(studio)
+	end)
+	test("regression", "Ctrl+Z, Ctrl+Y and the plugin's own undo can be mixed", function()
+		local studio = start(nil, onlyScript(PETS))
+		check(studio)
+		applyFix(studio)
+		local fixed = studio.script.Source
+		studio.press("Undo last fix")
+		equal(studio.script.Source, PETS)
+		studio.undo() -- Takes back the undo.
+		studio.wait(5)
+		equal(studio.script.Source, fixed)
+		studio.undo() -- Takes back the fix.
+		studio.wait(5)
+		equal(studio.script.Source, PETS)
+		studio.press("Redo")
+		equal(studio.script.Source, fixed)
+		studio.undo()
+		studio.wait(5)
+		equal(studio.script.Source, PETS)
+		finish(studio)
+	end)
+	test("regression", "three quick Ctrl+Z take three fixes back, in the right order", function()
+		local studio = start(nil, onlyScript(LOOP .. "\n" .. LOOP .. "\n" .. LOOP))
+		check(studio)
+		local texts = { studio.script.Source }
+		for index = 1, 3 do
+			applyFix(studio)
+			texts[index + 1] = studio.script.Source
+			assert(texts[index + 1] ~= texts[index], "nothing was fixed")
+		end
+		for _ = 1, 3 do studio.undo() end
+		studio.wait(5)
+		equal(studio.script.Source, texts[1])
+		studio.redo()
+		studio.redo()
+		studio.wait(5)
+		equal(studio.script.Source, texts[3])
+		finish(studio)
+	end)
+	test("regression", "Ctrl+Z leaves a script alone that was edited after the fix", function()
+		local studio = start(nil, onlyScript(PETS))
+		check(studio)
+		applyFix(studio)
+		studio.type(studio.script, studio.script.Source .. "\n-- my own edit")
+		studio.undo()
+		studio.wait(5)
+		assert(string.find(studio.script.Source, "my own edit", 1, true), "the edit is gone")
+		studio.find("Your edits are still there")
+		finish(studio)
+	end)
+	test("regression", "Ctrl+Z after a fix that was stopped halfway takes back what was written", function()
+		local scripts = {}
+		local studio = start(nil, function(studio, s)
+			for index = 1, 40 do scripts[index] = studio.new("Script", "Pet" .. index, s.ServerScriptService, { Source = PETS }) end
+		end)
+		check(studio)
+		studio.press("Fix all 40")
+		studio.press("Apply 40 fixes", nil, 0.2)
+		studio.press("Cancel")
+		local function fixed(): number
+			local count = 0
+			for _, one in scripts do count += if one.Source ~= PETS then 1 else 0 end
+			return count
+		end
+		assert(fixed() > 0 and fixed() < 40, `{fixed()} were fixed`)
+		studio.undo()
+		studio.wait(5)
+		equal(fixed(), 0)
+		finish(studio)
+	end)
+	test("regression", "Ctrl+Z works without the checker program", function()
+		local studio = start(nil, onlyScript(PETS))
+		check(studio)
+		applyFix(studio)
+		studio.programRuns = false
+		studio.undo()
+		studio.wait(5)
+		equal(studio.script.Source, PETS)
 		finish(studio)
 	end)
 	test("undo and redo", "the plugin's undo works after Studio's undo was faster", function()
@@ -1096,7 +1197,8 @@ do
 				elseif action <= 5 then
 					if studio.sees("Fix it") then
 						studio.press("Fix it", nil, 0.1)
-						studio.find("Apply this fix").Activated.fire()
+						-- A Ctrl+Z from just before can bring a new page at this moment.
+						if studio.sees("Apply this fix") then studio.find("Apply this fix").Activated.fire() end
 					end
 				elseif action == 6 and studio.sees("Undo last fix") then
 					studio.press("Undo last fix", nil, 0.1)

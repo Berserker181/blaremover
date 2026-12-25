@@ -17,6 +17,8 @@ Session.__index = Session
 local MOST_UNDO = 50
 
 type Change = { target: any, before: string, after: string }
+-- What was changed together. `name` is what Studio's own history calls the step.
+type Batch = { name: string, changes: { Change } }
 type Known = Scanner.Known
 type Set = { [Instance]: boolean }
 export type Session = typeof(setmetatable({} :: {
@@ -41,8 +43,10 @@ export type Session = typeof(setmetatable({} :: {
 	checked: boolean, -- Whether there was a check before, so that something can be new.
 	scripts: number,
 	unread: number,
-	done: { { Change } }, -- For undo: what was changed together.
-	undone: { { Change } }, -- For redo.
+	done: { Batch }, -- For undo.
+	undone: { Batch }, -- For redo.
+	steps: { [string]: { batch: string, back: boolean } }, -- What each step in Studio's own history did to which batch.
+	lastStep: number,
 }, Session))
 
 -- The part of a session that belongs to one scan.
@@ -56,6 +60,7 @@ end
 function Session.new(): Session
 	local self = newScan()
 	self.events, self.findings, self.checked, self.scripts, self.unread, self.done, self.undone = {}, {}, false, 0, 0, {}, {}
+	self.steps, self.lastStep = {}, 0
 	return setmetatable(self, Session) :: any
 end
 
@@ -322,14 +327,36 @@ end
 
 -- Changes ----------------------------------------------------------------------
 
--- Lets Studio's own Undo know about a change to the game. `work` returns whether it did anything.
-function Session.record(name: string, work: () -> boolean): boolean
+-- Studio's history never keeps the text of a script, so its own Undo can't bring that back. But it tells the name of
+-- the step that it undoes, and then `follow` moves the text. For a step there has to be a change that Studio does keep:
+-- an attribute that is there for a moment. Nothing of it stays in the game.
+local MARK, MARK_SECONDS = "ChatRuleCheckerStep", 0.1
+
+local function mark(name: string)
+	local place = game:GetService("ServerStorage")
+	place:SetAttribute(MARK, name)
+	pcall(task.wait, MARK_SECONDS)
+	place:SetAttribute(MARK, nil)
+end
+
+-- Makes a change to the game one step for Studio's own Undo. `work` returns whether it did anything.
+-- `step` is the name for a change of script text, which needs a mark.
+function Session.record(title: string, work: () -> boolean, step: string?): boolean
 	-- This gives nothing during a playtest, or while another recording runs. The change is still fine.
 	local asked, recording = pcall(function()
-		return ChangeHistoryService:TryBeginRecording("ChatRuleChecker", name)
+		-- What nobody recorded until now would be undone together with this change.
+		if not ChangeHistoryService:IsRecordingInProgress() then
+			ChangeHistoryService:SetWaypoint("Before Chat Rule Checker")
+		end
+		return ChangeHistoryService:TryBeginRecording(step or "ChatRuleChecker", title)
 	end)
 	local ok, changed = pcall(work)
 	if asked and recording then
+		pcall(function()
+			if ok and changed and step then
+				mark(step)
+			end
+		end)
 		pcall(function()
 			ChangeHistoryService:FinishRecording(recording, if ok and changed then Enum.FinishRecordingOperation.Commit else Enum.FinishRecordingOperation.Cancel)
 		end)
@@ -338,6 +365,13 @@ function Session.record(name: string, work: () -> boolean): boolean
 		error(changed, 0)
 	end
 	return changed
+end
+
+-- A name for the next step. The time is in it, because Studio's history can still have steps from before the plugin was
+-- started again.
+local function nextStep(self: Session): string
+	self.lastStep += 1
+	return `ChatRuleChecker {os.time()} {self.lastStep}`
 end
 
 -- Replaces a script's text, but only if it is still exactly what we expect.
@@ -352,8 +386,9 @@ local function replaceSource(target: any, expected: string, text: string): boole
 	return ok and matched and Scanner.read(target) == text
 end
 
-local function remember(self: Session, batch: { Change })
+local function remember(self: Session, batch: Batch)
 	table.insert(self.done, batch)
+	self.steps[batch.name] = { batch = batch.name, back = false }
 	if #self.done > MOST_UNDO then
 		table.remove(self.done, 1)
 	end
@@ -433,37 +468,48 @@ function Session.fix(self: Session, findings: { any }, step: ((number) -> ())?):
 	end
 
 	local ok, problem = true, nil
+	local name = nextStep(self)
 	Session.record(if #findings == 1 then "Fix a problem" else "Fix problems", function()
 		ok, problem = pcall(function()
 			while fixRound() do
 			end
 		end)
 		return #batch > 0
-	end)
+	end, name)
 	if #batch > 0 then
-		remember(self, batch)
+		remember(self, { name = name, changes = batch })
 	end
 	return #batch, if ok then nil else problem
 end
 
 -- Moves one batch of changes back (or forward again). Scripts that were edited since keep their edits, and can be
--- tried again later. Returns how many changes were moved, how many there were, and what went wrong afterwards.
-local function move(self: Session, from: { { Change } }, to: { { Change } }, back: boolean): (number, number, any)
-	local batch = from[#from]
+-- tried again later. `step` is the name of the new step in Studio's history, if there should be one.
+-- Returns how many changes were moved, how many there were, and what went wrong afterwards.
+local function move(self: Session, back: boolean, name: string?, step: string?): (number, number, any)
+	local from, to = self.done, self.undone
+	if not back then
+		from, to = to, from
+	end
+	local index = #from
+	while name and index > 0 and from[index].name ~= name do
+		index -= 1
+	end
+	local batch = from[index]
 	if not batch then
 		return 0, 0, nil
 	end
+	local changes = batch.changes
 	local moved: { Change }, left: { Change } = {}, {}
 	local isEdited = false
-	Session.record(if back then "Undo a fix" else "Redo a fix", function()
+	local function write(): boolean
 		-- One script can be in a batch more than once, so undo has to go backwards.
-		for index = if back then #batch else 1, if back then 1 else #batch, if back then -1 else 1 do
-			local change = batch[index]
+		for at = if back then #changes else 1, if back then 1 else #changes, if back then -1 else 1 do
+			local change = changes[at]
 			local expected, text = change.after, change.before
 			if not back then
 				expected, text = change.before, change.after
 			end
-			-- Studio's own Undo may have been faster.
+			-- The person may have been faster, with Undo in the script itself.
 			local now = Scanner.read(change.target)
 			local isMoved = now == text or replaceSource(change.target, expected, text)
 			isEdited = isEdited or (not isMoved and now ~= expected)
@@ -471,43 +517,50 @@ local function move(self: Session, from: { { Change } }, to: { { Change } }, bac
 			table.insert(list, if back then 1 else #list + 1, change)
 		end
 		return #moved > 0
-	end)
-	table.remove(from)
+	end
+	if step then
+		Session.record(if back then "Undo a fix" else "Redo a fix", write, step)
+		self.steps[step] = { batch = batch.name, back = back }
+	else
+		write()
+	end
+	table.remove(from, index)
 	if #left > 0 then
 		-- What the person edited may never fit again, so it must not stand in the way of older changes.
-		table.insert(from, if isEdited then 1 else #from + 1, left)
+		table.insert(from, if isEdited then 1 else index, { name = batch.name, changes = left })
 	end
 	if #moved == 0 then
-		return 0, #batch, nil
+		return 0, #changes, nil
 	end
-	table.insert(to, moved)
+	table.insert(to, { name = batch.name, changes = moved })
 	local targets = {}
 	for _, change in moved do
 		targets[change.target] = true
 	end
 	local ok, problem = pcall(self.update, self, targets)
-	return #moved, #batch, if ok then nil else problem
+	return #moved, #changes, if ok then nil else problem
 end
 
 function Session.undo(self: Session): (number, number, any)
-	return move(self, self.done, self.undone, true)
+	return move(self, true, nil, nextStep(self))
 end
 
 function Session.redo(self: Session): (number, number, any)
-	return move(self, self.undone, self.done, false)
+	return move(self, false, nil, nextStep(self))
 end
 
--- Every script that a fix changed.
-function Session.fixed(self: Session): { [Instance]: boolean }
-	local targets = {}
-	for _, list in { self.done, self.undone } do
-		for _, batch in list do
-			for _, change in batch do
-				targets[change.target] = true
-			end
-		end
-	end
-	return targets
+-- Whether a step in Studio's history is about script text that this plugin changed.
+function Session.isStep(self: Session, name: string): boolean
+	return self.steps[name] ~= nil
+end
+
+-- Studio undid (or did again) the step with this name, so the text of the scripts has to follow.
+-- Returns whether that means back, and then the same as `undo`.
+function Session.follow(self: Session, name: string, undone: boolean): (boolean, number, number, any)
+	local step = self.steps[name]
+	-- To undo an undo is to do it again.
+	local back = step.back ~= undone
+	return back, move(self, back, step.batch)
 end
 
 -- Takes something out of the game, in a way that Studio's own Undo brings back.
