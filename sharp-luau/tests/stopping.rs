@@ -18,22 +18,26 @@ fn a_newer_change_stops_a_long_check_quickly() {
     let long: String = (0..6000).map(handler).collect();
     let module = "local M = {}\nfunction M.add(a, b)\n\treturn a + b\nend\nreturn M";
     let mut items: Vec<Item> = (1..2000).map(|number| item(number, if number == 1 { &long } else { module })).collect();
+    let started = Instant::now();
+    Session::default().check(items.clone(), Vec::new(), Arc::default()).expect("nobody stopped it");
+    let whole = started.elapsed();
     let mut session = Session::default();
-    // In the middle of reading, of putting the game together, and of the checks.
-    for wait in [5, 60, 400, 1200] {
+    // In the middle of reading, of learning, and of the checks, however quick this computer is.
+    for percent in [1, 10, 25, 40, 55, 70] {
+        let wait = whole * percent / 100;
         let budget = Arc::new(Budget::default());
         let stop = budget.clone();
         let clock = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(wait));
+            std::thread::sleep(wait);
             stop.cancel();
             Instant::now()
         });
-        items[0].source = format!("{long}--{wait}").into();
+        items[0].source = format!("{long}--{percent}").into();
         let answer = session.check(items.clone(), Vec::new(), budget);
         let took = clock.join().expect("a time").elapsed();
-        assert!(matches!(answer, Err(Stopped::Cancelled)), "it was over before {wait} ms");
-        assert!(took < Duration::from_millis(50), "it went on for {took:?} after {wait} ms");
-        println!("stopped {took:?} after it was told to, at {wait} ms");
+        assert!(matches!(answer, Err(Stopped::Cancelled)), "it was over before {wait:?} of {whole:?}");
+        assert!(took < Duration::from_millis(50), "it went on for {took:?} after {wait:?} of {whole:?}");
+        println!("stopped {took:?} after it was told to, at {wait:?} of {whole:?}");
     }
     // What was stopped is done the next time.
     items[0].source = "while true do end".into();

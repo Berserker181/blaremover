@@ -15,6 +15,7 @@ use super::parse::{is_connect, is_filter_name, not_operand, player_like, Func, P
 use super::token::Kind;
 use super::util::{self, add, has, has_any, is_money, Map, Set};
 use super::whole::Ask;
+use crate::budget::Steps;
 
 /// The parameters that a value came from, one bit for each.
 pub type Params = u64;
@@ -280,6 +281,8 @@ pub struct Tracer<'t, 'a> {
     /// Anything the player picked: what they sent, or what was looked up using it.
     chosen: Map<&'a str, Params>,
     declared: Set<&'a str>,
+    /// A value that went through thousands of calls takes long, so that work counts too.
+    steps: Steps,
     made_here: Set<&'a str>,
     /// Names for things that were stored earlier: "local target = job.target" keeps "target".
     kept: Map<&'a str, Cow<'a, str>>,
@@ -309,6 +312,7 @@ pub fn trace<'a>(
         from: Map::default(),
         chosen: Map::default(),
         declared: Set::default(),
+        steps: Steps::default(),
         made_here: Set::default(),
         kept: Map::default(),
         checked: find_checks(p, number, false),
@@ -742,8 +746,13 @@ impl<'a> Tracer<'_, 'a> {
         result.stored = stored;
         // "a = mix(a) .. a" would double them each time.
         for calls in [&mut result.through, &mut result.after] {
-            let mut seen = Set::default();
-            calls.retain(|call| seen.insert(Arc::as_ptr(call)));
+            if calls.len() > 1 {
+                let mut seen = Set::with_capacity_and_hasher(calls.len(), Default::default());
+                calls.retain(|call| {
+                    self.steps.tick();
+                    seen.insert(Arc::as_ptr(call))
+                });
+            }
         }
         (any && (result.text != Text::No || result.amount)).then(|| Rc::new(result))
     }

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use sharp_luau::budget::Budget;
-use sharp_luau::game::session::{Answer, Item, Session};
+use sharp_luau::game::session::{Answer, Item, Session, Stopped};
 use sharp_luau::game::side::Runs;
 use sharp_luau::game::{check, check_fixes, Finding, Script};
 use sharp_luau::json::Json;
@@ -762,4 +762,21 @@ fn each_line_that_is_missing_for_a_moment() {
         }
         game.compare(&format!("{name} as it was"));
     }
+}
+
+/// Somebody who goes on typing while a large game is checked for the first time stops that check again and again.
+#[test]
+fn a_first_check_can_be_stopped_many_times() {
+    let mut session = Session::default();
+    let game = |time: usize| {
+        (0..1500).map(|number| item(number, &format!("Game.M{number}"), &format!("local a = {time}\n"))).collect()
+    };
+    for time in 0..20 {
+        let budget = Budget::default();
+        budget.cancel();
+        let answer = session.check(game(time), Vec::new(), Arc::new(budget));
+        assert!(matches!(answer, Err(Stopped::Cancelled)), "it broke at time {time}");
+    }
+    let answer = session.check(game(20), Vec::new(), Arc::default()).expect("nobody stopped it");
+    assert_eq!((answer.counts.scripts, answer.unfinished), (1500, vec![]));
 }

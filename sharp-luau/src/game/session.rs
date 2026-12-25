@@ -249,9 +249,7 @@ impl<'a> Index<'a> {
 
     /// Is there no more room for these, or too much that nobody needs?
     fn is_worn(&self, items: &[Item], budget: &Budget) -> bool {
-        if self.game.is_none() {
-            return false;
-        }
+        // Also before the first check is through: each one that was stopped left its texts here.
         let live: usize = self.entries.iter().map(|entry| entry.source.len()).sum();
         // Each script needs at most two texts, and only new ones need any.
         let new = items.len().saturating_sub(self.entries.len()) + self.changed(items, budget.steps);
@@ -337,6 +335,8 @@ impl<'a> Index<'a> {
             })
         });
         if budget.is_cancelled() {
+            // Somebody waits for this to be over, and in a large game it takes long to free what was learned.
+            on_all_cores(learned, drop);
             return Err(Stopped::Cancelled);
         }
         counts.parsed += learned.len();

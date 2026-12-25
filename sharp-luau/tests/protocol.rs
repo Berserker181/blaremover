@@ -310,9 +310,15 @@ fn long_script(id: usize, version: usize) -> String {
 fn a_newer_request_stops_the_check_that_runs() {
     let server = Server::default();
     let window = Window::new(&server, "one");
-    window.ask("/scripts", &format!("{{'revision':5,'scripts':[{}],'objects':[{FOLDERS}]}}", long_script(1, 1)));
+    // Each line needs what all lines before it say. Many such scripts, so that the check goes on for much longer than
+    // this test waits.
+    let lines = "a = mix(a) .. a\\n".repeat(1000);
+    let source = format!("local function mix(a) return a end\\nlocal function on(p, a)\\n{lines}print(a)\\nend\\nscript.R.OnServerEvent:Connect(on)");
+    let scripts: Vec<_> = (101..301).chain([1]).map(|id| script(id, "Long", 1, &source)).collect();
+    window.ask("/scripts", &format!("{{'revision':5,'scripts':[{}],'objects':[{FOLDERS}]}}", scripts.join(",")));
     let other = Window::new(&server, "two");
-    let newer = format!("{{'revision':6,'scripts':[{}]}}", script(1, "Long", 2, LOOP));
+    let gone: Vec<_> = (101..301).map(|id| id.to_string()).collect();
+    let newer = format!("{{'revision':6,'scripts':[{}],'remove':[{}]}}", script(1, "Long", 2, LOOP), gone.join(","));
     std::thread::scope(|scope| {
         let running = scope.spawn(|| window.post("/check", "{'revision':5,'numbers':[],'items':[]}"));
         std::thread::sleep(Duration::from_millis(300));

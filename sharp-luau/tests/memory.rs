@@ -33,7 +33,7 @@ fn check(session: &mut Session, scripts: usize) -> usize {
         let name: Arc<str> = format!("Module{number}").into();
         Item { number, path: name.clone(), name, source: script(number).into(), runs: Runs::default() }
     });
-    session.check(items.collect(), Vec::new(), Arc::new(Budget::default())).ok().expect("an answer").findings.len()
+    session.check(items.collect(), Vec::new(), Arc::new(Budget::default())).expect("an answer").findings.len()
 }
 
 #[test]
