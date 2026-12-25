@@ -296,7 +296,8 @@ fn functions_that_change_places() {
     const TOP: &str = "local Saves = {}\nlocal store = game:GetService(\"DataStoreService\"):GetDataStore(\"Coins\")\n";
     let save = |name: &str| format!("function Saves.{name}(player)\n\tstore:SetAsync(player.UserId, 5)\nend\n");
     let (one, two) = (save("one"), save("two"));
-    let caller = "local Saves = require(script.Parent.Saves)\npcall(function()\n\tSaves.one(game.Players:GetPlayers()[1])\nend)";
+    let caller =
+        "local Saves = require(script.Parent.Saves)\npcall(function()\n\tSaves.one(game.Players:GetPlayers()[1])\nend)";
     let mut game = Followed::new(&[
         ("Saves", &format!("{TOP}{one}{two}return Saves")),
         ("Caller", caller),
@@ -318,7 +319,8 @@ fn functions_without_a_name_that_change_places() {
     const HUB: &str = "local Hub = {}\nlocal handlers, before = {}, {}\nfunction Hub.on(name, handler)\n\thandlers[name] = handler\nend\nfunction Hub.use(first)\n\ttable.insert(before, first)\nend\nscript.Hub.OnServerEvent:Connect(function(player, name, ...)\n\thandlers[name](player, ...)\nend)\nreturn Hub";
     let first = "local Hub = require(script.Parent.Hub)\nHub.on(\"Say\", function(player, words)\n\tlocal clean = game.TextService:FilterStringAsync(words, player.UserId)\n\tworkspace.Sign.Label.Text = clean:GetNonChatStringForBroadcastAsync()\nend)";
     let top = "local Hub = require(script.Parent.Hub)\nlocal last = 0\n";
-    let limit = "Hub.use(function(player)\n\tif os.clock() - last < 60 then return false end\n\tlast = os.clock()\nend)\n";
+    let limit =
+        "Hub.use(function(player)\n\tif os.clock() - last < 60 then return false end\n\tlast = os.clock()\nend)\n";
     let other = "local all = { function()\n\tprint(1)\nend }\n";
     let mut game = Followed::new(&[
         ("First", first),

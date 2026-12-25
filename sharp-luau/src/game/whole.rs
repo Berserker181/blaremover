@@ -96,6 +96,13 @@ pub struct Step {
     makes: Kinds,
 }
 
+#[cfg(test)]
+impl Step {
+    pub fn reads(&self) -> Kinds {
+        self.reads
+    }
+}
+
 /// What the functions that a call could mean depend on.
 const CALLS: Kinds = NAMED | FUNCTION | FUNCTIONS | WHOLE | ANY_CASE | CHILDREN | HEAD | SIBLING;
 
@@ -108,6 +115,9 @@ pub const KNOWN: Step = Step { name: "known", reads: CALLS, makes: DOES };
 pub const PROTECT: Step = Step { name: "protect", reads: CALLS | HANDED | DOES, makes: SAFE };
 /// [`knots`]
 pub const TIE: Step = Step { name: "tie", reads: GIVES | LOADS, makes: KNOT };
+/// What the steps read that work out what follows from the whole game. If nothing of this is different, and every script
+/// has the same functions, that stays as it is.
+pub const FOLLOWS: Kinds = KNOWN.reads | PROTECT.reads | TIE.reads;
 /// The checks of one script.
 pub const CHECK: Step = Step {
     name: "check",
@@ -137,13 +147,17 @@ pub const CHECK: Step = Step {
 };
 
 /// One fact that somebody can ask for: its kind, and the name that it is about. If two of them get the same number,
-/// a script is checked once too often, and nothing is missed.
+/// a script is checked once too often, and nothing is missed. The lowest five bits are the kind.
 pub type Cell = u64;
 
 fn cell(kind: Kinds, about: impl Hash) -> Cell {
     let mut hasher = Quick::default();
-    (kind, about).hash(&mut hasher);
-    hasher.finish()
+    about.hash(&mut hasher);
+    hasher.finish() << 5 | u64::from(kind.trailing_zeros())
+}
+/// The kinds that these facts have.
+pub fn kinds<'c>(cells: impl IntoIterator<Item = &'c Cell>) -> Kinds {
+    cells.into_iter().fold(0, |all, cell| all | 1 << (cell & 31))
 }
 pub fn text_cell(number: usize) -> Cell {
     cell(TEXT, number)

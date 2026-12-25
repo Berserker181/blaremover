@@ -23,9 +23,12 @@ use super::facts::{Call, End, Pass, Record, Store};
 use super::learn::{learn, Learned};
 use super::side::Runs;
 use super::util::Set;
-use super::whole::{changed, has_same_functions, number_cell, text_cell, Asker, Cell, Game, CHECK};
+use super::whole::{changed, has_same_functions, kinds, number_cell, text_cell, Asker, Cell, Game, CHECK, FOLLOWS};
 use super::{check_fix, check_one, mistakes, on_all_cores, parse, read, Finding, Mistake, Read, Script, STACK};
 use crate::budget::{within, Budget, Over};
+
+#[cfg(test)]
+mod each_kind;
 
 /// A script of the game, as it is now.
 #[derive(Clone, Debug)]
@@ -55,6 +58,8 @@ pub struct Counts {
     pub kept_findings: usize,
     /// Everything was checked, because it was the first time, too much changed, or old texts had to go.
     pub is_complete: bool,
+    /// What follows from the calls between all scripts was worked out again.
+    pub is_connected: bool,
     /// How many bytes are kept for the next time, roughly.
     pub memory: usize,
     pub took: Duration,
@@ -199,6 +204,9 @@ struct Index<'a> {
     asset_numbers: Arc<Set<String>>,
     /// More is kept than was allowed.
     is_over: bool,
+    /// What the last change was, for the tests.
+    #[cfg(test)]
+    last: each_kind::Last,
 }
 
 /// What an update finds out about one script before anything is changed.
@@ -209,7 +217,15 @@ enum Plan<'a> {
 
 impl<'a> Index<'a> {
     fn new(texts: &'a Texts) -> Self {
-        Self { texts, entries: Vec::new(), game: None, asset_numbers: Arc::default(), is_over: false }
+        Self {
+            texts,
+            entries: Vec::new(),
+            game: None,
+            asset_numbers: Arc::default(),
+            is_over: false,
+            #[cfg(test)]
+            last: each_kind::Last::default(),
+        }
     }
 
     /// Does one job after the other. Gives back the one for which everything has to be made again.
@@ -414,7 +430,7 @@ impl<'a> Index<'a> {
             old => {
                 drop(old);
                 self.game = Some(make(None));
-                counts.is_complete = true;
+                (counts.is_complete, counts.is_connected) = (true, true);
                 self.entries.iter_mut().for_each(|entry| entry.is_due = true);
                 return;
             }
@@ -442,9 +458,11 @@ impl<'a> Index<'a> {
                 };
                 told.iter().all(is_same)
             };
-            if own.is_empty() && has_same_scripts && has_same_functions() {
+            if kinds(&own) & FOLLOWS == 0 && has_same_scripts && has_same_functions() {
+                cells.extend(own);
                 make(Some(old.into_derived()))
             } else {
+                counts.is_connected = true;
                 let solved = old.solved();
                 let before = old.marks(solved);
                 drop(old);
@@ -473,6 +491,8 @@ impl<'a> Index<'a> {
             }
         };
         self.game = Some(game);
+        #[cfg(test)]
+        self.note(&cells);
         for entry in self.entries.iter_mut().filter(|entry| !entry.is_due) {
             entry.is_due = asks_any(&entry.asked, &cells);
             counts.invalidated += usize::from(entry.is_due);
