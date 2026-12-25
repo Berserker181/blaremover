@@ -15,6 +15,7 @@ mod known;
 mod learn;
 mod links;
 mod parse;
+mod passed;
 pub mod reasons;
 pub mod rules;
 pub mod session;

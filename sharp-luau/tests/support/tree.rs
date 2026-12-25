@@ -1,12 +1,17 @@
 //! Checks that a syntax tree holds together: every place is inside the text, every use has a declaration that it can
 //! see, and the lists of uses say the same as the tree.
 
+#[path = "paths.rs"]
+mod paths;
+
 use sharp_luau::ast::{Ast, Block, Function, FunctionId, LocalId, Part, Place, StatKind, Use, MAIN};
 use sharp_luau::parser::parse;
+use sharp_luau::paths::Paths;
 
 pub fn holds_together(source: &[u8]) -> Result<(), String> {
     let parsed = parse(source);
-    tree_holds(source, &parsed.ast, parsed.errors.is_empty())
+    tree_holds(source, &parsed.ast, parsed.errors.is_empty())?;
+    paths::paths_hold(source.len(), &Paths::new(&parsed.ast))
 }
 
 /// What a walk through the tree finds, to compare it with the lists.

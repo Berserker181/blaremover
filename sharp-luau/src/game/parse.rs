@@ -7,6 +7,7 @@ use super::facts::{self, At, Call, File, Key, Listener, Need, Own, Record};
 use super::token::{tokenize, Kind, Token};
 use super::util::{self, has_any, is_money, is_player_name, starts_can, starts_has, Map, Set, Words};
 use crate::budget::Steps;
+use crate::paths::Paths;
 use crate::picture::{Picture, Root};
 
 /// The first and last token of a value.
@@ -22,7 +23,7 @@ pub struct Name<'a> {
     pub text: &'a str,
     /// One more than the number of the local variable, or 0 for anything else: a field, a global, or a script with a
     /// mistake, of which nobody knows what belongs to what.
-    variable: u32,
+    pub(super) variable: u32,
 }
 
 /// Something about names. Whoever asks about a local variable only hears what is known about that very variable. For
@@ -157,6 +158,8 @@ pub struct Parsed<'a> {
     owned: Map<&'a str, Vec<usize>>,
     /// For each token, which name it is if it is a local variable. Nothing for a script with a mistake.
     variables: Vec<u32>,
+    /// The paths through each function. Nothing for a script with a mistake.
+    pub flow: Arc<Paths>,
     /// For each token that is called or a variable, where it comes from.
     roots: Vec<Root>,
     function_named: Names<'a, usize>,
@@ -500,6 +503,10 @@ impl<'a> Parsed<'a> {
     pub fn text(&self, index: At) -> Option<&'a str> {
         self.token(index).filter(|token| token.kind == Kind::Text).map(|token| token.value)
     }
+    /// Where a token starts, in bytes.
+    pub fn place_of(&self, index: At) -> u32 {
+        self.token(index).map_or(self.source.len(), Token::start) as u32
+    }
     pub fn line(&self, index: At) -> u32 {
         self.token(index).map_or(0, |token| token.line)
     }
@@ -628,6 +635,7 @@ impl<'a> Parsed<'a> {
             functions: Vec::new(),
             function_at: vec![0; size],
             variables: Vec::new(),
+            flow: picture.paths.clone(),
             roots: Vec::new(),
             function_named: Names::default(),
             which: Map::default(),

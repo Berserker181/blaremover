@@ -5,9 +5,11 @@
 //! two variables with the same name apart.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use crate::ast::{Ast, BinOp, Call, Expr, ExprKind, Function, LocalId, Stat, StatKind};
 use crate::lint::roblox;
+use crate::paths::Paths;
 
 /// Why a call, a module or a value can't be followed any further. There are no other reasons: what isn't followed has
 /// one of these, so nobody has to guess what "unknown" means.
@@ -88,6 +90,7 @@ pub struct Picture {
     pub roots: Vec<Root>,
     /// From top to bottom.
     pub calls: Vec<Called>,
+    pub paths: Arc<Paths>,
 }
 
 impl Picture {
@@ -117,7 +120,7 @@ impl Picture {
             calls.into_iter().map(|call| Called { at: call.name_at(), root: roots.of_function(call) }).collect();
         calls.sort_unstable_by_key(|call| call.at);
         let all = (0..of.len()).map(|id| roots.of_variable(id)).collect();
-        Self { mentions, roots: all, calls }
+        Self { mentions, roots: all, calls, paths: Arc::new(Paths::new(ast)) }
     }
 }
 

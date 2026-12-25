@@ -1,5 +1,15 @@
 # What the checks say about the labelled games. Tabs between the fields.
 # The holdout games are not in here on purpose: see README.md.
+regressions/checks-on-every-path	client-amount	ServerScriptService.OnePath:7	player.leaderstats.Coins.Value += amount
+regressions/checks-on-every-path	client-amount	ServerScriptService.OtherBranch:9	player.leaderstats.Coins.Value += amount
+regressions/checks-on-every-path	client-amount	ServerScriptService.TooLate:2	player.leaderstats.Coins.Value += amount
+regressions/checks-on-every-path	client-amount	ServerScriptService.NeverRuns:7	player.leaderstats.Coins.Value += amount
+regressions/checks-on-every-path	client-amount	ServerScriptService.OnlyPrints:5	player.leaderstats.Coins.Value += amount
+regressions/checks-on-every-path	client-amount	ServerScriptService.SkippedInLoop:7	player.leaderstats.Coins.Value += amount
+regressions/checks-on-every-path	client-amount	ServerScriptService.LeavesEarly:11	player.leaderstats.Coins.Value += amount
+regressions/checks-on-every-path	client-amount	ServerScriptService.HelperOnePath:8	player.leaderstats.Coins.Value += amount
+regressions/checks-on-every-path	client-amount	ServerScriptService.UsesBank:6	Bank.gift(player, amount)
+regressions/checks-on-every-path	client-delete	ServerScriptService.Delete:8	model:Destroy()
 regressions/checks-with-names	client-amount	ServerScriptService.Market:18	player.leaderstats.Coins.Value += amount
 regressions/checks-with-names	client-delete	ServerScriptService.Market:32	item:Destroy()
 regressions/checks-with-names	client-delete	ServerScriptService.Market:37	item:Destroy()

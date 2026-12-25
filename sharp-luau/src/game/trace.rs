@@ -892,7 +892,7 @@ impl<'a> Tracer<'_, 'a> {
             let cleaned = known.cleaned.iter().flat_map(|cleaned| cleaned.iter());
             cleaned.into_iter().any(|(part, how)| *part == field && matches!(how, How::Certain))
         };
-        if known.names.iter().any(|name| self.checked.bits(*name) & IS_LISTED != 0)
+        if known.names.iter().any(|name| self.checked.bits_at(p, *name, index) & IS_LISTED != 0)
             || field.is_some_and(is_clean)
             || text == Text::Yes && !outer.text
             || text == Text::Maybe && !outer.unknown
@@ -919,11 +919,12 @@ impl<'a> Tracer<'_, 'a> {
         let mut all = Checks { bits: known.done.unwrap_or(0), open: None };
         for name in &known.names {
             let Some(check) = self.checked.names.get(name) else { continue };
+            let bits = self.checked.bits_at(self.p, *name, index);
             if check.open.is_some() {
-                all.open = if check.bits & IS_CLOSED != 0 { None } else { check.open.clone() };
+                all.open = if bits & IS_CLOSED != 0 { None } else { check.open.clone() };
             }
             let is_object = self.checked.object_at.get(name).is_none_or(|at| *at < index);
-            all.bits |= if is_object { check.bits } else { check.bits & !IS_OBJECT };
+            all.bits |= if is_object { bits } else { bits & !IS_OBJECT };
         }
         all
     }
@@ -952,7 +953,7 @@ impl<'a> Tracer<'_, 'a> {
     fn keep(&mut self, index: At, key: Option<Key>, last: At) {
         let Some(key) = key else { return };
         if let (Some(params), true) = (self.is_chosen(last), self.p.code(last) != ")") {
-            let is_owned = self.checked.is_owned(self.root_of(last), index);
+            let is_owned = self.checked.is_owned(self.p, self.root_of(last), index);
             self.found.keeps.push(Keep { index, key, params, is_owned });
         }
     }
@@ -1485,8 +1486,8 @@ impl<'a> Tracer<'_, 'a> {
                 if let Some(params) = self.is_chosen(range.last) {
                     let root = self.root_of(range.last);
                     let proof = self.checked.names.get(&root).cloned().unwrap_or_default();
-                    let owner = if self.checked.is_owned(root, index) { HAS_OWNER } else { 0 };
-                    let checks = Checks { bits: proof.bits | owner, open: proof.open };
+                    let owner = if self.checked.is_owned(p, root, index) { HAS_OWNER } else { 0 };
+                    let checks = Checks { bits: self.checked.bits_at(p, root, index) | owner, open: proof.open };
                     for argument in start..=finish {
                         let (call, checks) = (call.clone(), checks.clone());
                         self.found.picks.push(Pick { index, call, argument, params, checks });
@@ -1510,7 +1511,7 @@ impl<'a> Tracer<'_, 'a> {
             Name::word("")
         };
         let picked = self.chosen.get(&deleted).copied();
-        let is_owned = |tracer: &Self, name: Name<'a>| tracer.checked.is_owned(name, index);
+        let is_owned = |tracer: &Self, name: Name<'a>| tracer.checked.is_owned(p, name, index);
         if let (Some(params), false, Some(_)) = (picked, is_owned(self, deleted), func.has_param(deleted)) {
             self.found.deletes.push(Harmed { index, params, key: None });
         } else if is_delete {

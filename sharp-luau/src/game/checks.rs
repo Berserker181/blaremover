@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use super::facts::{At, Bits, HAS_LIMIT, HAS_OWNER, HAS_SIGN, IS_CLOSED, IS_LISTED, IS_OBJECT};
 use super::parse::{player_like, Func, Name, Parsed};
+use super::passed::Passed;
 use super::token::Kind;
 use super::util::{self, has_any, starts_can, Map, Set, OWNER};
 
@@ -19,6 +20,8 @@ pub struct Checked<'a> {
     pub object_at: Map<Name<'a>, At>,
     /// The part of the code that is only run for the owner.
     owner_in: Map<Name<'a>, (At, At)>,
+    /// Where each check is, and so which paths go past it.
+    passed: Passed,
 }
 
 #[derive(Clone, Default)]
@@ -42,8 +45,17 @@ impl<'a> Checked<'a> {
     pub fn bits(&self, name: Name<'a>) -> Bits {
         self.names.get(&name).map_or(0, |check| check.bits)
     }
-    pub fn is_owned(&self, name: Name<'a>, index: At) -> bool {
-        self.bits(name) & HAS_OWNER != 0
+    /// The checks that every path to `index` goes through, with the value that the name has there. [`Self::bits`] has
+    /// those that are anywhere in the function.
+    pub fn bits_at(&self, p: &Parsed<'a>, name: Name<'a>, index: At) -> Bits {
+        let anywhere = self.bits(name);
+        if anywhere == 0 || name.variable == 0 {
+            return anywhere;
+        }
+        anywhere & self.passed.at(p, name, index)
+    }
+    pub fn is_owned(&self, p: &Parsed<'a>, name: Name<'a>, index: At) -> bool {
+        self.bits_at(p, name, index) & HAS_OWNER != 0
             || self.owner_in.get(&name).is_some_and(|(first, last)| index > *first && index < *last)
     }
     /// What a path has to be. `root` is the first name in it.
@@ -54,10 +66,14 @@ impl<'a> Checked<'a> {
         !self.types.is_empty()
     }
     fn mark(&mut self, name: Name<'a>, bits: Bits, index: At) {
+        self.mark_as(name, bits | if bits & HAS_LIMIT != 0 { IS_CLOSED } else { 0 }, index);
+    }
+    fn mark_as(&mut self, name: Name<'a>, bits: Bits, index: At) {
         if name.text.is_empty() {
             return;
         }
-        self.names.entry(name).or_default().bits |= bits | if bits & HAS_LIMIT != 0 { IS_CLOSED } else { 0 };
+        self.names.entry(name).or_default().bits |= bits;
+        self.passed.add(name, bits, index);
         if bits & IS_OBJECT != 0 {
             self.object_at.entry(name).or_insert(index);
         }
@@ -73,7 +89,7 @@ fn word_at(p: &Parsed, index: At, list: util::Words) -> bool {
     }
 }
 
-fn root_before<'a>(p: &Parsed<'a>, mut index: At) -> Name<'a> {
+pub fn root_before<'a>(p: &Parsed<'a>, mut index: At) -> Name<'a> {
     if !p.is_name(index) {
         return Name::word("");
     }
@@ -440,11 +456,8 @@ fn asked<'a>(p: &Parsed<'a>, number: usize, index: At, is_option: bool, all: &mu
             // "stillOwns(player, offer.pets)" says nothing about offer.coins.
             let is_part = p.code(inner + 1) == "." && sounds_owned;
             let bits = if is_part { HAS_OWNER } else { HAS_SIGN | HAS_LIMIT | IS_OBJECT | HAS_OWNER };
-            let was_closed = all.bits(name) & IS_CLOSED;
-            all.mark(name, bits, index);
-            if let Some(check) = all.names.get_mut(&name) {
-                check.bits = check.bits & !IS_CLOSED | was_closed;
-            }
+            // It isn't certain, so this doesn't say IS_CLOSED.
+            all.mark_as(name, bits, index);
         }
     }
 }
