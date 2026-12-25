@@ -490,7 +490,7 @@ else
 		end
 		local changed = missed
 		missed = {}
-		local started, breathe = os.clock(), newBreather(SECONDS_PER_QUIET_STEP)
+		local started, waited, breathe = os.clock(), Program.waited, newBreather(SECONDS_PER_QUIET_STEP)
 		local ok, updated = true, nil
 		run(function()
 			-- The session keeps what it couldn't tell the program.
@@ -502,7 +502,9 @@ else
 				show(nil, nil, nil, "Updated.")
 			end
 		end, true)
-		nextLook = os.clock() + (os.clock() - started) * LOOK_SHARE
+		-- Waiting for a program that isn't there is no work, and must not put off the look that finds it again.
+		local worked = os.clock() - started - (Program.waited - waited)
+		nextLook = os.clock() + worked * LOOK_SHARE
 		if not ok and not isAway then
 			lastProblem = tostring(updated)
 			window.say(`{lastProblem} The list below is older than your game.`, "error")

@@ -368,6 +368,9 @@ Program.RESTARTED = "The checker program was restarted. Check your game again."
 Program.OUT_OF_STEP = "The plugin and the checker program lost track of each other. Check your game again."
 local OLD_PROGRAM = "The checker program is older than this plugin. Open the newest ChatRuleChecker, then press Check my game again."
 
+-- How many seconds went by while nobody answered. On Windows, each try can take two.
+Program.waited = 0
+
 -- What the program is told about a script, or about something around it. See Tree.
 type Entry = { id: number, name: string, class: string, text: number?, source: string? }
 -- Something the plugin noticed by itself. `object` is its place in the session's list of objects.
@@ -375,6 +378,7 @@ type Item = { rule: string, where: string, object: number?, script: number?, lin
 
 -- Sends one request. Stops with an error in plain words if there is no good answer.
 local function ask(path: string, body: string): any
+	local started = os.clock()
 	local ok, response = pcall(function()
 		return HttpService:RequestAsync({
 			Url = ADDRESS .. path,
@@ -384,6 +388,7 @@ local function ask(path: string, body: string): any
 		})
 	end)
 	if not ok then
+		Program.waited += os.clock() - started
 		local problem = tostring(response)
 		error(if string.find(problem, "ConnectFail", 1, true) then Program.NOT_RUNNING else `{Program.NOT_RUNNING} (Studio said: {problem})`, 0)
 	end
@@ -1209,6 +1214,39 @@ function Scanner.collect(objects: { Instance }, found: Found, step: (Found) -> (
 	end
 end
 
+-- Puts things in the order of the game, as GetDescendants gives them.
+function Scanner.inOrder(objects: { Instance }): { Instance }
+	local places: { [Instance]: { [Instance]: number } } = {}
+	local wayTo: { [Instance]: { number } } = {}
+	for _, object in objects do
+		local way, at = {}, object
+		while at.Parent do
+			local parent = at.Parent :: Instance
+			if not places[parent] then
+				local place = {}
+				for index, child in parent:GetChildren() do
+					place[child] = index
+				end
+				places[parent] = place
+			end
+			table.insert(way, 1, places[parent][at])
+			at = parent
+		end
+		wayTo[object] = way
+	end
+	local sorted = table.clone(objects)
+	table.sort(sorted, function(a, b)
+		local first, second = wayTo[a], wayTo[b]
+		for index = 1, math.min(#first, #second) do
+			if first[index] ~= second[index] then
+				return first[index] < second[index]
+			end
+		end
+		return #first < #second
+	end)
+	return sorted
+end
+
 -- Goes through the whole game.
 function Scanner.scan(step: (Found) -> ()): Found
 	local found = Scanner.empty()
@@ -1702,7 +1740,21 @@ function Session.update(self: Session, changed: { [Instance]: boolean }, step: (
 			self.changed[item.target] = true
 		end
 	end
+	-- A set has no order, but scripts with the same name are numbered in the order that they are met.
+	local new, targets = {}, {}
 	for target in self.changed do
+		if not self.idOf[target] and target:IsDescendantOf(game) then
+			table.insert(new, target)
+		end
+		table.insert(targets, target)
+	end
+	for _, target in Scanner.inOrder(new) do
+		numberOf(self, target)
+	end
+	table.sort(targets, function(a, b)
+		return (self.idOf[a] or 0) < (self.idOf[b] or 0)
+	end)
+	for _, target in targets do
 		takeOver(self, target)
 	end
 	table.clear(self.changed)
@@ -4822,7 +4874,7 @@ else
 		end
 		local changed = missed
 		missed = {}
-		local started, breathe = os.clock(), newBreather(SECONDS_PER_QUIET_STEP)
+		local started, waited, breathe = os.clock(), Program.waited, newBreather(SECONDS_PER_QUIET_STEP)
 		local ok, updated = true, nil
 		run(function()
 			-- The session keeps what it couldn't tell the program.
@@ -4834,7 +4886,9 @@ else
 				show(nil, nil, nil, "Updated.")
 			end
 		end, true)
-		nextLook = os.clock() + (os.clock() - started) * LOOK_SHARE
+		-- Waiting for a program that isn't there is no work, and must not put off the look that finds it again.
+		local worked = os.clock() - started - (Program.waited - waited)
+		nextLook = os.clock() + worked * LOOK_SHARE
 		if not ok and not isAway then
 			lastProblem = tostring(updated)
 			window.say(`{lastProblem} The list below is older than your game.`, "error")

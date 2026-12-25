@@ -157,6 +157,8 @@ Playtests:
   writer wins.
 - A test with several players opens new processes, so it doesn't lead back to its window. `EditModeActive` doesn't change
   either. The plugin shows nothing from such a test.
+- A table that is used as a set of instances gives them in any order, and not the same one each time. Two runs of the self-test
+  differed because of that.
 - `Changed` on a script tells about `Enabled`, `RunContext` and `Name`. It also names `Source` when that is the same.
 
 ### Which scripts run where

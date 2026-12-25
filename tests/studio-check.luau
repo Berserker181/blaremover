@@ -234,7 +234,8 @@ elseif marker then
 			waitFor("the problem", function() return has("freezing-loop", "ServerScriptService.Twins.Main") end)
 			local id = session.idOf[second]
 			local finding = has("freezing-loop", "ServerScriptService.Twins.Main")
-			assert(finding.target == second and finding.script == id and finding.twin == 2, "it is at the wrong script")
+			assert(finding.target == second and finding.script == id, "it is at the wrong script")
+			assert(finding.twin == 2, `the second one has the number {finding.twin}`)
 			waitForText("ServerScriptService.Twins.Main, line 1 (number 2 with this name)")
 			folder.Name = "Renamed"
 			waitFor("the new name", function() return has("freezing-loop", "ServerScriptService.Renamed.Main") end)
@@ -244,6 +245,31 @@ elseif marker then
 			folder.Parent = s.game
 			waitFor("them again", function() return has("freezing-loop", "ServerScriptService.Renamed.Main") end)
 			assert(has("freezing-loop", "ServerScriptService.Renamed.Main").script == id, "it came back as another one")
+		end)
+		step("scripts with one name that arrive together are numbered in the order of the game", function()
+			local all, made = Instance.new("Folder"), {}
+			all.Name = "Pairs"
+			for index = 1, 20 do
+				local folder = Instance.new("Folder")
+				folder.Name, folder.Parent = "Pair" .. index, all
+				for number = 1, 3 do table.insert(made, { script = newScript("Main", "print(1)", folder), number = number }) end
+			end
+			all.Parent = s.game
+			local function areInOrder(what: string)
+				local wrong = 0
+				for _, one in made do wrong += if session.known[session.idOf[one.script]].twin == one.number then 0 else 1 end
+				assert(wrong == 0, `{wrong} of {#made} have the wrong number {what}`)
+			end
+			waitFor("all scripts", function()
+				for _, one in made do
+					if not session.known[session.idOf[one.script] or 0] then return false end
+				end
+				return not busy
+			end)
+			areInOrder("when they are new")
+			all.Name = "Renamed"
+			waitFor("the new name", function() return session.known[session.idOf[made[1].script]].path == "ServerScriptService.Renamed.Pair1.Main" and not busy end)
+			areInOrder("in a renamed folder")
 		end)
 		step("the program knows the kind, the switch, tags, attributes and references", function()
 			local folder = Instance.new("Folder")

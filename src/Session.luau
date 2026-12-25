@@ -398,7 +398,21 @@ function Session.update(self: Session, changed: { [Instance]: boolean }, step: (
 			self.changed[item.target] = true
 		end
 	end
+	-- A set has no order, but scripts with the same name are numbered in the order that they are met.
+	local new, targets = {}, {}
 	for target in self.changed do
+		if not self.idOf[target] and target:IsDescendantOf(game) then
+			table.insert(new, target)
+		end
+		table.insert(targets, target)
+	end
+	for _, target in Scanner.inOrder(new) do
+		numberOf(self, target)
+	end
+	table.sort(targets, function(a, b)
+		return (self.idOf[a] or 0) < (self.idOf[b] or 0)
+	end)
+	for _, target in targets do
 		takeOver(self, target)
 	end
 	table.clear(self.changed)

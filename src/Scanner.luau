@@ -79,6 +79,39 @@ function Scanner.collect(objects: { Instance }, found: Found, step: (Found) -> (
 	end
 end
 
+-- Puts things in the order of the game, as GetDescendants gives them.
+function Scanner.inOrder(objects: { Instance }): { Instance }
+	local places: { [Instance]: { [Instance]: number } } = {}
+	local wayTo: { [Instance]: { number } } = {}
+	for _, object in objects do
+		local way, at = {}, object
+		while at.Parent do
+			local parent = at.Parent :: Instance
+			if not places[parent] then
+				local place = {}
+				for index, child in parent:GetChildren() do
+					place[child] = index
+				end
+				places[parent] = place
+			end
+			table.insert(way, 1, places[parent][at])
+			at = parent
+		end
+		wayTo[object] = way
+	end
+	local sorted = table.clone(objects)
+	table.sort(sorted, function(a, b)
+		local first, second = wayTo[a], wayTo[b]
+		for index = 1, math.min(#first, #second) do
+			if first[index] ~= second[index] then
+				return first[index] < second[index]
+			end
+		end
+		return #first < #second
+	end)
+	return sorted
+end
+
 -- Goes through the whole game.
 function Scanner.scan(step: (Found) -> ()): Found
 	local found = Scanner.empty()

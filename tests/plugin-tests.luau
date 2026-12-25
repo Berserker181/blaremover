@@ -2335,6 +2335,40 @@ do
 		studio.find(SECOND)
 		finish(studio)
 	end)
+	test("regression", "scripts with one name that arrive together are numbered in the order of the game", function()
+		local studio = start(nil, onlyScript("print(1)"))
+		check(studio)
+		local session = studio.modules.session
+		for round = 1, 5 do
+			-- Between other new things, and one of them deeper than the others.
+			local folder = studio.new("Folder", "Round" .. round)
+			local made = {}
+			for index = 1, 8 do
+				made[index] = studio.new("Script", "Main", studio.new("Folder", "Same", folder), { Source = LOOP })
+				studio.new("Script", "Other" .. index, folder, { Source = "print(1)" })
+			end
+			-- Studio goes through a set of things in any order, and this one from the first to the last. So it gets the last first.
+			local function updateBackwards()
+				local changed = {}
+				for index = #made, 1, -1 do changed[made[index]] = true end
+				studio.globals.task.spawn(session.update, session, changed)
+				studio.wait(6)
+			end
+			folder.Parent = studio.services.ServerScriptService
+			updateBackwards()
+			local function areInOrder(what: string)
+				for index, script in made do equal(session.known[session.idOf[script]].twin, index, `round {round}, {what}`) end
+			end
+			areInOrder("new")
+			-- Every one of them has another path now.
+			folder.Name = "Renamed" .. round
+			updateBackwards()
+			areInOrder("in a renamed folder")
+			folder:Destroy()
+			studio.wait(6)
+		end
+		finish(studio)
+	end)
 	test("regression", "of two scripts with one name, a new problem in the second is shown at the second", function()
 		local studio = start(nil, function(studio, s)
 			twins(studio, s)
@@ -2654,6 +2688,20 @@ do
 		assert(isCut)
 		equalToGame(studio, "afterwards")
 		studio.find("ServerScriptService.S1, line 1")
+		finish(studio)
+	end)
+
+	test("failure recovery", "waiting in vain for the program doesn't put off the next look", function()
+		local studio = start(nil, onlyScript(LOOP))
+		check(studio)
+		-- On Windows it can take two seconds until a connection fails.
+		studio.programRuns, studio.latency = false, 2
+		studio.type(studio.script, "print(1)\n" .. LOOP)
+		studio.wait(6)
+		studio.find("The checker program isn't running")
+		studio.programRuns, studio.latency = true, 0.01
+		studio.wait(8)
+		studio.find("ServerScriptService.Main, line 2")
 		finish(studio)
 	end)
 

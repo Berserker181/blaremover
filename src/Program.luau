@@ -25,6 +25,9 @@ Program.RESTARTED = "The checker program was restarted. Check your game again."
 Program.OUT_OF_STEP = "The plugin and the checker program lost track of each other. Check your game again."
 local OLD_PROGRAM = "The checker program is older than this plugin. Open the newest ChatRuleChecker, then press Check my game again."
 
+-- How many seconds went by while nobody answered. On Windows, each try can take two.
+Program.waited = 0
+
 -- What the program is told about a script, or about something around it. See Tree.
 export type Entry = { id: number, name: string, class: string, text: number?, source: string? }
 -- Something the plugin noticed by itself. `object` is its place in the session's list of objects.
@@ -32,6 +35,7 @@ export type Item = { rule: string, where: string, object: number?, script: numbe
 
 -- Sends one request. Stops with an error in plain words if there is no good answer.
 local function ask(path: string, body: string): any
+	local started = os.clock()
 	local ok, response = pcall(function()
 		return HttpService:RequestAsync({
 			Url = ADDRESS .. path,
@@ -41,6 +45,7 @@ local function ask(path: string, body: string): any
 		})
 	end)
 	if not ok then
+		Program.waited += os.clock() - started
 		local problem = tostring(response)
 		error(if string.find(problem, "ConnectFail", 1, true) then Program.NOT_RUNNING else `{Program.NOT_RUNNING} (Studio said: {problem})`, 0)
 	end
