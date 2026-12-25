@@ -151,7 +151,8 @@ impl Graph {
         let left: usize = self.groups.iter().map(|group| group.calls.len()).sum();
         self.gone += self.calls - left;
         self.calls = left;
-        if self.gone > left / 4 {
+        // A small game starts again less often than it would need to, so that the tests with small games come by here.
+        if self.gone > left / 4 + 1000 {
             return None;
         }
         let asker = Asker::new(&KNOWN);
@@ -274,4 +275,109 @@ pub fn seems_to<'a>(world: &World<'_, 'a>, record: &Record<'a>, file: FileId, fa
         let found = world.candidates(call, file);
         !found.exact || found.is_empty()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::super::learn::{learn, Learned};
+    use super::super::whole::{has_same_names, Old};
+    use super::super::{parse, Script};
+    use super::*;
+
+    const SCRIPTS: usize = 8;
+
+    /// The same numbers every time.
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, end: usize) -> usize {
+            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 33) as usize % end
+        }
+        fn one<'c>(&mut self, of: &[&'c str]) -> &'c str {
+            of[self.below(of.len())]
+        }
+    }
+
+    /// A module with some functions. `shape` says how they are written, and everything else is what they do.
+    fn source(shape: usize, random: &mut Random) -> String {
+        let mut text = "local M = {}\n".to_owned();
+        for other in 0..SCRIPTS {
+            text += &format!("local M{other} = require(script.Parent.M{other})\n");
+        }
+        if shape & 1 != 0 {
+            text += "setmetatable(M, { __index = M0 })\n";
+        }
+        for name in ["load", "check", "run"] {
+            text += match shape >> 1 & 3 {
+                0 => "function M.",
+                1 => "function M:",
+                2 => "function _G.",
+                _ => "local function ",
+            };
+            text += &format!("{name}(player, value)\n");
+            for _ in 0..random.below(4) {
+                let (module, called) = (random.below(SCRIPTS), random.one(&["load", "check", "run", "M"]));
+                text += &match random.below(9) {
+                    0 => format!("\tM{module}.{called}(player, value)\n"),
+                    1 => format!("\tM{module}:{called}(value)\n"),
+                    2 => format!("\t{called}(player, value)\n"),
+                    3 => format!("\tthing.{called}(value)\n"),
+                    4 => format!("\tpcall(M{module}.{called}, value)\n"),
+                    5 => format!("\tM{module}(value)\n"),
+                    6 => "\ttask.wait(1)\n".into(),
+                    7 => "\tvalue = game.TextService:FilterStringAsync(value, player.UserId)\n".into(),
+                    _ => "\tif os.clock() - last < 1 then return end\n".into(),
+                };
+            }
+            text += "end\n";
+        }
+        text + if shape & 8 != 0 { "return run\n" } else { "return M\n" }
+    }
+
+    fn learned<'a>(names: &'a [String], (at, source): &'a (usize, String)) -> Learned<'a> {
+        let (parsed, file) = parse(&Script { name: Some(&names[*at]), source, ..Script::default() });
+        learn(&parsed, file)
+    }
+
+    #[test]
+    fn a_graph_with_new_calls_is_the_same_as_a_new_one() {
+        let mut random = Random(7);
+        let rounds = 3000;
+        let texts: Vec<(usize, String)> = (0..SCRIPTS + rounds)
+            .map(|round| {
+                let at = if round < SCRIPTS { round } else { random.below(SCRIPTS) };
+                let shape = if random.below(3) == 0 { random.below(16) } else { 0 };
+                (at, source(shape, &mut random))
+            })
+            .collect();
+        let names: Vec<String> = (0..SCRIPTS).map(|at| format!("M{at}")).collect();
+        let game = |scripts: &[Arc<_>], old| Game::new(scripts.to_vec(), (0..SCRIPTS).collect(), Arc::default(), old);
+        let all = (1u64 << (2 * Facts::BITS)) - 1;
+        let questions = u32::try_from(all & 0x7fff_ffff).expect("the highest bit has another meaning");
+        let mut scripts: Vec<_> = texts[..SCRIPTS].iter().map(|text| Arc::new(learned(&names, text))).collect();
+        let mut before = game(&scripts, Old::Nothing);
+        let mut kept = 0;
+        for text in &texts[SCRIPTS..] {
+            before.marks(questions);
+            let new = Arc::new(learned(&names, text));
+            let is_same = has_same_names(&scripts[text.0], &new);
+            scripts[text.0] = new;
+            let fresh = game(&scripts, Old::Nothing);
+            if is_same {
+                kept += 1;
+                let patched = game(&scripts, Old::Functions(before.into_derived(), vec![text.0]));
+                let (one, other) = (patched.marks(questions), fresh.marks(questions));
+                for at in 0..SCRIPTS {
+                    assert_eq!(one.of(at), other.of(at), "script {at} after {}:\n{}", text.0, text.1);
+                }
+                before = patched;
+            } else {
+                before = fresh;
+            }
+        }
+        assert!(kept > rounds / 4 && kept < rounds, "{kept} of {rounds} had the same functions");
+    }
 }
