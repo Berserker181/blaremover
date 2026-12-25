@@ -48,7 +48,7 @@ jobs:
       - run: rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST"
       - run: node tests/run.mjs full
       - name: Start the download, as people do
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !cancelled()
         run: node tests/exe-start.mjs
       - uses: actions/upload-artifact@v7
         if: always()

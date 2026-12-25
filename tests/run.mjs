@@ -7,7 +7,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { cpus, platform, release, tmpdir, totalmem } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { conformanceTotals, countTests, scriptsHash, studioTotals } from "./count.mjs";
 import { exeProblem } from "./exe.mjs";
@@ -131,7 +131,8 @@ function luauScripts() {
 			console.log(`LUAU_CONFORMANCE isn't set. Getting Luau ${version} from GitHub...`);
 			rmSync(copy, { recursive: true, force: true });
 			mkdirSync(copy, { recursive: true });
-			for (const args of [["init", "-q"], ["fetch", "-q", "--depth", "1", "https://github.com/luau-lang/luau", commit], ["checkout", "-q", "FETCH_HEAD"]]) {
+			// Git on Windows would change the line ends, and some of these scripts test them.
+			for (const args of [["init", "-q"], ["config", "core.autocrlf", "false"], ["fetch", "-q", "--depth", "1", "https://github.com/luau-lang/luau", commit], ["checkout", "-q", "FETCH_HEAD"]]) {
 				const { status, stderr, error } = spawnSync("git", args, { cwd: copy, encoding: "utf8" });
 				if (status !== 0) {
 					rmSync(copy, { recursive: true, force: true });
@@ -429,6 +430,14 @@ renameSync(`${file}.new`, file);
 
 console.log(`\n${suite}: ${count("passed")} of ${steps.length} steps passed${failed ? `, ${failed} FAILED` : ""}${missing ? `, ${missing} NOT RUN` : ""}${leftOut ? `, ${leftOut} left out on purpose` : ""}. Report: ${relative(root, file)}`);
 for (const entry of steps.filter((entry) => entry.status !== "passed")) console.log(`  ${entry.status}: ${entry.name}`);
+if (process.env.GITHUB_ACTIONS) {
+	// GitHub shows these on the page of the run, also to people who can't open the log.
+	const escape = (text) => text.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
+	for (const { name, status, detail, log } of steps.filter((entry) => entry.status !== "passed")) {
+		const end = log ? readFileSync(resolve(root, log), "utf8").trimEnd().split("\n").slice(-60).join("\n") : "";
+		console.log(`::error title=${status}::${escape(`${name}: ${detail ?? ""}\n${end}`)}`);
+	}
+}
 if (suite !== "studio") console.log("The real Studio was not part of this.");
 if (suite === "bench") console.log("These are times to compare. Nothing judges them.");
 console.log(["All checks passed", "Some checks FAILED", , "INCOMPLETE: nothing failed, but not everything ran"][status]);
