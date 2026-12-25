@@ -215,6 +215,27 @@ elseif marker then
 			waitFor("its end", function() return not has("freezing-loop", "ServerScriptService.Renamed") end)
 			return string.format("after %.1f s", took)
 		end)
+		step("what counts is what happens on every path", function()
+			local CHECK = 'if typeof(amount) ~= "number" or amount ~= amount or amount < 1 or amount > 10 then return end'
+			local function remote(check: string): string
+				return `game.ReplicatedStorage.Paid.OnServerEvent:Connect(function(player, amount)\n\t{check}\n\tplayer.leaderstats.Coins.Value += amount\nend)`
+			end
+			local made = {
+				newScript("Always", remote(CHECK), s.game),
+				newScript("Sometimes", remote(`if player:GetAttribute("Vip") then {CHECK} end`), s.game),
+				newScript("NeverWaits", "while true do\n\tif false then task.wait() end\nend", s.game),
+				newScript("MayWait", 'while true do\n\tif script:GetAttribute("Slow") then task.wait() end\nend', s.game),
+			}
+			waitFor("the two problems", function()
+				return has("client-amount", "ServerScriptService.Sometimes") and has("freezing-loop", "ServerScriptService.NeverWaits")
+			end)
+			idle()
+			assert(not has("client-amount", "ServerScriptService.Always"), "the check on every path was not seen")
+			assert(not has("freezing-loop", "ServerScriptService.MayWait"), "a loop that may wait was called a freeze")
+			for _, object in made do object:Destroy() end
+			waitFor("their end", function() return not has("client-amount", "ServerScriptService.Sometimes") end)
+			return nil
+		end)
 		-- What the program knows about the game.
 		local function known(): any
 			local HttpService = game:GetService("HttpService")
