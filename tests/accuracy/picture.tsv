@@ -11,6 +11,8 @@ regressions/formatting-numbers	scrambled-code	ReplicatedStorage.Format:12	Format
 regressions/formatting-numbers	scrambled-code	ReplicatedStorage.Format:13	Format.other = string.reverse("gnirtsdaol")
 regressions/formatting-numbers	scrambled-code	ServerScriptService.Codes:2	108, 111, 99, 97, 108, 32, 120, 32, 61, 32, 49, 32, 112, 114, 105, 110, 116, 40, 120, 41, ...
 regressions/formatting-numbers	scrambled-code	ServerScriptService.CodesAtOnce:2	108, 111, 99, 97, 108, 32, 120, 32, 61, 32, 49, 32, 112, 114, 105, 110, 116, 40, 120, 41, ...
+regressions/guarded-saves	unprotected-save	ServerScriptService.Saves:30	store:SetAsync("later", 1)
+regressions/guarded-saves	unprotected-save	ServerScriptService.Saves:37	store:SetAsync("job", 1)
 regressions/library-environments	hidden-code	ServerScriptService.Computed:1	local names = getfenv()
 regressions/library-environments	hidden-code	ServerScriptService.Direct:1	getfenv()["require"](6677889911)
 regressions/library-environments	hidden-code	ServerScriptService.Plain:1	getfenv(0).loadstring("print(1)")()
@@ -33,6 +35,9 @@ regressions/names-that-fool	feb-2027	ReplicatedStorage.Joints:6	return thing:IsA
 regressions/names-that-fool	feb-2027	ReplicatedStorage.OnlyOld:2	return thing:IsA("Motor6D")
 regressions/packages-and-paths	load-loop	ReplicatedStorage.Selfish:1	local again = require(script)
 regressions/packages-and-paths	missing-function	StarterGui.ChatBar:6	Whisper.Stop()
+regressions/scripts-that-share	unfiltered-text	ServerScriptService.TakesNames:6	guild.motto = words
+regressions/scripts-that-share	unfiltered-text	ServerScriptService.TakesNames:8	script.GuildSlogan.Value = words
+regressions/scripts-that-share	unfiltered-text	ServerScriptService.TakesNames:9	PetData.pets.nickname = words
 regressions/tables-with-text	unfiltered-text	ServerScriptService.Signs:8	Text = text,
 regressions/tables-with-text	unfiltered-text	ServerScriptService.Signs:13	Text = text,
 regressions/tables-with-text	unfiltered-text	ServerScriptService.Signs:18	Text = text,

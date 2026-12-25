@@ -1,6 +1,8 @@
 {
 	"about": "Made during the first audit, 2026-12-25, while reading the checks. Not a blind test. See sharp-luau/tests/accuracy.rs.",
 	"examples": [
+		{"name": "bad text through _G.name in another script", "want": ["unfiltered-text"], "now": [], "scripts": [["Main", "game.ReplicatedStorage.R.OnServerEvent:Connect(function(player, x)\n\t_G.news = x\nend)"], ["Sign", "workspace.Sign.Gui.Label.Text = _G.news"]]},
+		{"name": "bad text through a value object that has no name of its own", "want": ["unfiltered-text"], "now": [], "scripts": [["Main", "game.ReplicatedStorage.R.OnServerEvent:Connect(function(player, x)\n\tworkspace.Slogan.Value = x\nend)"], ["Sign", "workspace.Sign.Gui.Label.Text = workspace.Slogan.Value"]]},
 		{"name": "bad text direct", "want": ["unfiltered-text"], "scripts": [["Main", "game.ReplicatedStorage.R.OnServerEvent:Connect(function(player, x)\n\tworkspace.Sign.Gui.Label.Text = x\nend)"]]},
 		{"name": "bad text RichText via string.format", "want": ["unfiltered-text"], "scripts": [["Main", "game.ReplicatedStorage.R.OnServerEvent:Connect(function(player, x)\n\tworkspace.Sign.Gui.Label.Text = string.format(\"%s says %s\", player.Name, x)\nend)"]]},
 		{"name": "bad coins", "want": ["client-amount"], "scripts": [["Main", "game.ReplicatedStorage.R.OnServerEvent:Connect(function(player, x)\n\tplayer.leaderstats.Coins.Value += x\nend)"]]},
