@@ -120,7 +120,15 @@ fn errors_say_where_and_what() {
 #[test]
 fn limits_stop_scripts() {
     let steps = |source| run_with(Limits { steps: 100_000, ..Limits::default() }, source).expect_err(source);
-    for source in ["while true do end", "repeat until false", "local function f() f() end while true do pcall(f) end"] {
+    for source in [
+        "while true do end",
+        "while true do continue end",
+        "repeat until false",
+        "repeat continue until false",
+        "for i = 1, math.huge do continue end",
+        "for _ in function() return 1 end do continue end",
+        "local function f() f() end while true do pcall(f) end",
+    ] {
         assert!(steps(source).contains("step limit"), "{source}");
     }
     // Scripts cannot catch the limit.

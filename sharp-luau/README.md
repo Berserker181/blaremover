@@ -78,12 +78,12 @@ finds many mistakes, not all.
 
     cargo test --release
 
-Luau's own test scripts are not included. To run them too:
+Luau's own test scripts are not included. This gets them and runs them:
 
-    git clone https://github.com/luau-lang/luau ../luau
-    LUAU_CONFORMANCE=../luau/tests/conformance cargo test --release --test conformance
+    node ../tests/run.mjs conformance
 
-`tests/conformance.rs` lists the scripts and parts that are left out, and why.
+`tests/conformance.rs` lists the scripts and parts that are left out, and why. `../docs/testing.md` has the other kinds
+of tests.
 
 ## Layout
 

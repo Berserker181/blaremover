@@ -209,20 +209,24 @@ const windowsProgram = () => {
 };
 
 function damaged(name, rounds, seed, more = {}) {
+	const unfinished = () => readdirSync(failures).filter((file) => file.startsWith("running-"));
+	// From a run that someone stopped.
+	for (const file of unfinished()) rmSync(join(failures, file));
 	return cargoTest(name, ["--test", "robustness", "--", "--nocapture"], {
-		timeout: 60 * MINUTE,
+		// Several times what a slow computer needs. A script that never ends would keep it busy until then.
+		timeout: 5 * MINUTE + rounds * 10,
 		...more,
 		env: { ROUNDS: `${rounds}`, SEED: `${seed}`, FAILURES: failures, ...more.env },
 		look(output, result) {
 			result.rounds = { from: seed, count: rounds };
 			result.said = output.match(/^.*damaged scripts did no harm.*$/m)?.[0];
-			// Still there if the program itself died.
-			const running = readdirSync(failures).filter((file) => file.startsWith("running-"));
+			// Still there if the program itself died, or never ended.
+			const running = unfinished();
 			const stuck = running.map((file) => readFileSync(join(failures, file), "utf8"));
 			for (const file of running) rmSync(join(failures, file));
 			if (stuck.length) {
-				writeFileSync(join(failures, `stopped-at-${stuck[0]}.txt`), `One of these rounds took the program down: ${stuck.join(", ")}\nTry each: node tests/run.mjs random --rounds 1 --seed NUMBER\nScripts: ${more.env?.SCRIPTS ?? "tests/scripts"}\n`);
-				return `one of these rounds took the program down: ${stuck.join(", ")}`;
+				writeFileSync(join(failures, `stopped-at-${stuck[0]}.txt`), `One of these rounds stopped the program, or never ended: ${stuck.join(", ")}\nTry each: node tests/run.mjs random --rounds 1 --seed NUMBER\nScripts: ${more.env?.SCRIPTS ?? "tests/scripts"}\n`);
+				return `one of these rounds stopped the program, or never ended: ${stuck.join(", ")}`;
 			}
 		},
 	});

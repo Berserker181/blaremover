@@ -2,12 +2,67 @@
 
     node tests/run-all.mjs
 
-builds the plugin and runs every test. While you work, run only what you need:
+builds the plugin and runs every test that doesn't need Studio. It is the same as `node tests/run.mjs full`.
 
-    node build.mjs
+## Kinds of test runs
+
+    node tests/run.mjs KIND
+
+| Kind | What it does | Takes about |
+|---|---|---|
+| `quick` | The checks, the server and the plugin in the stand-in. For while you work | 10 s, and 25 s to compile |
+| `full` | Every test, the self-test in the stand-in, Luau's official scripts, and whether the Windows program is up to date | 1 min |
+| `studio` | Makes the self-test for the real Studio, waits for you to open it, and counts its steps. Windows only | 3 min |
+| `conformance` | Luau's official scripts. `--only "calls gc"` runs some of them | 2 s |
+| `random` | 60,000 damaged scripts, and 15,000 damaged official ones. `--rounds N --seed N` | 1 min |
+| `accuracy` | The labelled examples in `tests/accuracy/`: right, false alarms and missed, for each rule | 1 s |
+| `bench` | Times and memory. `--large` goes up to 20,000 scripts, `--compare FILE` compares with an earlier `bench.json` | 1 min |
+| `overnight` | Constant garbage collection, new random numbers and edits, again and again. `--hours 8` | as long as you say |
+| `ci` | `full`, and also formatting, warnings of the compiler, and whether `dist/` is committed | 2 min |
+
+Each run writes a report and the output of every step to `test-results/`. It ends with one of these, and only the first
+gives the status 0:
+
+- `All checks passed` (status 0)
+- `Some checks FAILED` (status 1)
+- `INCOMPLETE` (status 3): nothing failed, but something could not run. It says what.
+
+`full --without conformance` or `--without exe` leaves something out on purpose, and the end of the run says so.
+
+After a failure, run only what failed. The report has the command of each step. For example:
+
     cd sharp-luau
     cargo test --release --test game
     CRC_ONLY="undo" cargo test --release --test plugin -- --nocapture
+
+A damaged script that causes trouble is kept in `test-results/failures/`, with its number:
+`node tests/run.mjs random --rounds 1 --seed NUMBER` repeats it.
+
+### Luau's official scripts
+
+`tests/luau.json` says which version. The runner uses `LUAU_CONFORMANCE` (the folder `tests/conformance` of a Luau
+checkout), or downloads that version once into `sharp-luau/target/`. Without them, or with other ones, the run doesn't
+pass. `cargo test` alone leaves them out, and `cargo test --test conformance` fails without `LUAU_CONFORMANCE`.
+
+The run counts apart: scripts that pass as they are, scripts that pass with parts left out, scripts for things we don't
+have, scripts that need Luau's own test program, skipped ones, expected failures and unexpected results. What is left out
+is tried anyway. When it starts to pass, or fails in another way, the run fails, so the lists in
+`sharp-luau/tests/conformance.rs` stay true.
+
+### The Windows program
+
+`dist/ChatRuleChecker.exe` has the plugin inside, and is in Git. After a change to the plugin or the checker:
+
+    node build-exe.mjs
+
+It writes down in `dist/ChatRuleChecker.json` what the program was built from. `full` fails when that isn't the source
+code any more. `node tests/exe-start.mjs` starts the program on Windows and uses it, with a made-up folder instead of
+Studio's. It refuses to run while another checker runs.
+
+### On GitHub
+
+`.github/workflows/test.yml` runs `ci` on Linux and `full` on Windows and Mac for each change, and `night.yml` runs
+`overnight` and `bench`. GitHub can't run the real Studio.
 
 ## Where the tests are
 
@@ -17,6 +72,8 @@ builds the plugin and runs every test. While you work, run only what you need:
 | `tests/shared-tests.luau` | Parts of the plugin that need no window. They run in the stand-in and in the real Studio |
 | `tests/plugin-tests.luau` | The finished plugin in a stand-in for Studio (`tests/fake-studio.luau`), against the real checker: press this, expect that on screen |
 | `tests/studio-check.luau` | The finished plugin in the real Studio |
+| `tests/accuracy/` | Labelled examples: what should be found, and what the checks don't do yet |
+| `tests/tools-test.mjs` | The programs that count and judge the other tests |
 
 A new test goes next to its likes: `test(kind, name, body)`. Write it first, and see it fail.
 
@@ -41,7 +98,8 @@ first, so that a test fails.
 The self-test only starts in its own test place, and uses its own port and settings. An installed plugin and its program
 can stay as they are. `studio-run.mjs` stops its copy of the program halfway and starts it again, to test the recovery.
 
-`node tests/run-all.mjs` also runs the self-test in the stand-in. That finds mistakes in the self-test, but proves
+`node tests/run.mjs studio --program PATH/TO/sharp-luau` does the second half of this in one go, and also notices steps
+that never reported. `node tests/run-all.mjs` runs the self-test in the stand-in. That finds mistakes in the self-test, but proves
 nothing about Studio.
 
 ## How Studio behaves
@@ -74,7 +132,9 @@ Playtests:
 
 ## Measuring
 
-    cd sharp-luau
-    cargo test --release --test plugin -- --ignored --nocapture
+    node tests/run.mjs bench
+    node tests/run.mjs bench --compare OLD/bench.json
 
-The numbers are good to compare two versions on one computer. The self-test prints times from the real Studio.
+The numbers are good to compare two versions on one computer. Times differ by some tens of percent on their own, so
+nothing fails because of them. `sharp-luau/benches/checker.rs` measures the checker, `tests/benchmark.luau` the plugin in
+the stand-in, and the self-test prints times from the real Studio.

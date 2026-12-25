@@ -336,7 +336,9 @@ impl Compiler<'_> {
                 self.block(body)?;
                 self.f().top = top;
                 self.position = body.end.start;
-                self.end_loop(start, start, exits);
+                // `continue` goes to the jump back, which counts the steps, and not straight to the start.
+                let back = self.here();
+                self.end_loop(start, back, exits);
             }
             StatKind::Repeat { body, cond } => {
                 let start = self.here();
