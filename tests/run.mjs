@@ -101,10 +101,11 @@ function cargoTest(name, args, { ignored = [], look, ...more } = {}) {
 		look(output, result) {
 			const counts = (result.tests = countTests(output));
 			result.said = `${counts.passed} passed, ${counts.failed} failed, ${counts.ignored.length} left out${counts.inside.map((line) => `\n${line}`).join("")}`;
+			const told = look?.(output, result);
+			if (told) return told;
 			if (counts.passed + counts.failed === 0) return "no test ran";
 			const surprise = counts.ignored.filter((test) => !ignored.includes(test));
 			if (surprise.length) return `these tests were left out: ${surprise.join(", ")}`;
-			return look?.(output, result);
 		},
 	});
 }
