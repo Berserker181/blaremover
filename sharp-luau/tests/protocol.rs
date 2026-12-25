@@ -138,7 +138,8 @@ fn late_and_lost_messages_are_refused() {
     // Nothing of a refused message counts.
     assert_eq!(window.findings(5).len(), 1);
     // A check, or a fix, for another state of the game.
-    let status = |path: &str, rest: &str| window.post(path, &format!("{{'numbers':[],'items':[],'findings':[1],{rest}}}")).0;
+    let status =
+        |path: &str, rest: &str| window.post(path, &format!("{{'numbers':[],'items':[],'findings':[1],{rest}}}")).0;
     assert_eq!(status("/check", "'revision':4"), 409);
     assert_eq!(status("/check", "'revision':5,'count':2"), 409);
     assert_eq!(status("/check", "'revision':5,'count':1"), 200);
@@ -150,8 +151,8 @@ fn late_and_lost_messages_are_refused() {
 fn a_tree_that_cannot_be_is_refused() {
     let server = Server::default();
     for objects in [
-        "",                                                                                 // The parent never came.
-        "{'id':11,'name':'A','class':'Folder','parent':11}",                                // Inside itself.
+        "",                                                  // The parent never came.
+        "{'id':11,'name':'A','class':'Folder','parent':11}", // Inside itself.
         "{'id':11,'name':'A','class':'Folder','parent':12},{'id':12,'name':'B','class':'Folder','parent':11}",
     ] {
         let window = Window::new(&server, "A");
@@ -209,7 +210,8 @@ fn keeps_everything_that_the_plugin_says_about_a_thing() {
 fn the_kind_of_script_and_its_service_count() {
     let server = Server::default();
     let window = Window::new(&server, "A");
-    let source = "script.Buy.OnServerEvent:Connect(function(player, amount) player.leaderstats.Cash.Value += amount end)";
+    let source =
+        "script.Buy.OnServerEvent:Connect(function(player, amount) player.leaderstats.Cash.Value += amount end)";
     let one = |id: usize, class: &str, parent: usize, rest: &str| {
         format!("{{'id':{id},'name':'S','class':'{class}','parent':{parent},'text':1,'source':'{source}'{rest}}}")
     };
@@ -221,9 +223,11 @@ fn the_kind_of_script_and_its_service_count() {
     ]
     .join(",");
     // A service with another name is still that service.
-    let objects = "{'id':10,'name':'My scripts','class':'ServerScriptService'},{'id':11,'name':'Workspace','class':'Workspace'}";
+    let objects =
+        "{'id':10,'name':'My scripts','class':'ServerScriptService'},{'id':11,'name':'Workspace','class':'Workspace'}";
     window.ask("/scripts", &format!("{{'revision':1,'scripts':[{scripts}],'objects':[{objects}]}}"));
-    let rules: Vec<_> = window.findings(1).iter().map(|it| it.split(' ').take(2).collect::<Vec<_>>().join(" ")).collect();
+    let rules: Vec<_> =
+        window.findings(1).iter().map(|it| it.split(' ').take(2).collect::<Vec<_>>().join(" ")).collect();
     assert_eq!(rules, ["client-amount 1", "client-stats 2", "client-stats 3", "client-amount 4"]);
 }
 
@@ -231,7 +235,8 @@ fn the_kind_of_script_and_its_service_count() {
 fn a_busy_window_does_not_push_out_the_others() {
     let server = Server::default();
     let quiet = Window::new(&server, "quiet");
-    quiet.ask("/scripts", &format!("{{'revision':1,'scripts':[{}],'objects':[{FOLDERS}]}}", script(1, "Main", 1, LOOP)));
+    quiet
+        .ask("/scripts", &format!("{{'revision':1,'scripts':[{}],'objects':[{FOLDERS}]}}", script(1, "Main", 1, LOOP)));
     let old = Window::new(&server, "busy");
     for _ in 0..20 {
         Window::new(&server, "busy");
@@ -299,6 +304,12 @@ fn news_of_a_playtest_goes_to_its_own_window() {
 fn news_that_could_be_from_two_windows_goes_to_nobody() {
     let server = Server::default();
     let (a, b) = (process(1e12, 100.0), process(1e12 + 100.0, 104.0));
+    assert_eq!(reports(&server, "A", &a), (String::new(), 0));
+    assert_eq!(reports(&server, "B", &b), (String::new(), 0));
+    // Many others don't make the program forget the ones that it heard last, whatever they are called.
+    for number in 0..100 {
+        reports(&server, &format!("{number}"), &process(1e12, 5000.0 + 10.0 * f64::from(number)));
+    }
     assert_eq!(reports(&server, "A", &a), (String::new(), 0));
     assert_eq!(reports(&server, "B", &b), (String::new(), 0));
     report(&server, &process(1e12, 102.0), &["one", "two"]);

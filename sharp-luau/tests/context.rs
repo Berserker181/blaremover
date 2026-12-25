@@ -53,7 +53,8 @@ fn knows_where_each_kind_of_script_runs() {
 
 #[test]
 fn a_message_from_a_player_only_arrives_on_the_server() {
-    let give = "script.Buy.OnServerEvent:Connect(function(player, amount)\n\tplayer.leaderstats.Cash.Value += amount\nend)";
+    let give =
+        "script.Buy.OnServerEvent:Connect(function(player, amount)\n\tplayer.leaderstats.Cash.Value += amount\nend)";
     same_text(give, ["client-amount", "client-stats", "client-amount"]);
     // LocalPlayer in the text is no proof when it is known where the script runs.
     let mixed = format!("local me = game.Players.LocalPlayer\n{give}");

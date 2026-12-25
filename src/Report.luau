@@ -24,9 +24,10 @@ function Report.meaning(label: string): string
 	return LABELS[ORDER[label]].meaning
 end
 
-export type Place = { where: string?, line: number?, target: any, finding: any }
+-- `twin` is more than 1 if something of the same kind and name is in the same place, and comes first.
+export type Place = { where: string?, line: number?, twin: number?, target: any, finding: any }
 -- `meet` is one line where many of the problems in a group come together.
-export type Meet = { where: string, line: number, count: number, target: any }
+export type Meet = { where: string, line: number, twin: number?, count: number, target: any }
 export type Group = { key: string, label: string, title: string, why: string, todo: string, places: { Place }, meet: Meet? }
 
 -- In a big game, twenty problems can all pass through one function. Fixing it there is far less work.
@@ -37,8 +38,8 @@ local function findMeet(places: { Place }): Meet?
 		local path = place.finding.path
 		local step = if path then path[#path] else nil
 		if step then
-			local key = step.where .. ":" .. step.line
-			local meet = count[key] or { where = step.where, line = step.line, count = 0, target = step.target }
+			local key = `{step.where}|{step.twin}|{step.line}`
+			local meet = count[key] or { where = step.where, line = step.line, twin = step.twin, count = 0, target = step.target }
 			count[key] = meet
 			meet.count += 1
 			if meet.count >= MANY and (not best or meet.count > best.count) then
@@ -49,8 +50,17 @@ local function findMeet(places: { Place }): Meet?
 	return best
 end
 
+-- A place in words. Two scripts can have the same name in the same place, and then the later ones say which they are.
+function Report.placeText(place: any): string
+	local text = place.where or "?"
+	if place.line then
+		text ..= `, line {place.line}`
+	end
+	return if (place.twin or 1) > 1 then `{text} (number {place.twin} with this name)` else text
+end
+
 function Report.meetText(meet: Meet): string
-	return `{meet.count} of these meet at {meet.where}, line {meet.line}. Look there first: one fix there may solve them all.`
+	return `{meet.count} of these meet at {Report.placeText(meet)}. Look there first: one fix there may solve them all.`
 end
 
 -- Problems with the same reason and the same advice belong together.
@@ -70,7 +80,7 @@ function Report.group(findings): { Group }
 			byKey[key] = group
 			table.insert(groups, group)
 		end
-		table.insert(group.places, { where = finding.where, line = finding.line, target = finding.target, finding = finding })
+		table.insert(group.places, { where = finding.where, line = finding.line, twin = finding.twin, target = finding.target, finding = finding })
 	end
 	local position = {}
 	for index, group in groups do
@@ -93,7 +103,9 @@ end
 
 -- Names a finding in a way that survives edits elsewhere in the script, so it can be ignored for good.
 function Report.key(finding): string
-	return `{finding.rule}|{finding.where or ""}|{finding.code or ""}`
+	local key = `{finding.rule}|{finding.where or ""}|{finding.code or ""}`
+	-- Without this, ignoring a problem in one script would also hide it in another one with the same name.
+	return if (finding.twin or 1) > 1 then `{key}|#{finding.twin}` else key
 end
 
 -- Which findings to show. `text` is looked for in everything a person can read about a finding. `labels` and
@@ -181,7 +193,7 @@ function Report.advice(findings): Advice?
 		return nil
 	end
 	local function start(finding, why: string): Advice
-		local place = { where = finding.where, line = finding.line, target = finding.target, finding = finding }
+		local place = { where = finding.where, line = finding.line, twin = finding.twin, target = finding.target, finding = finding }
 		return { text = `Start here: {Report.placeText(place)}. {why}`, place = place }
 	end
 	local fixable = 0
@@ -203,7 +215,7 @@ function Report.advice(findings): Advice?
 	for _, group in groups do
 		if group.meet then
 			local meet = group.meet
-			return { text = `Start here: {meet.where}, line {meet.line}. {meet.count} problems meet there, so one fix may solve them all.`, place = { where = meet.where, line = meet.line, target = meet.target, finding = group.places[1].finding } }
+			return { text = `Start here: {Report.placeText(meet)}. {meet.count} problems meet there, so one fix may solve them all.`, place = { where = meet.where, line = meet.line, twin = meet.twin, target = meet.target, finding = group.places[1].finding } }
 		end
 	end
 	return start(groups[1].places[1].finding, groups[1].title .. ".")
@@ -254,12 +266,8 @@ function Report.summary(findings, scripts: number, unread: number): string
 	return text .. notRead(unread)
 end
 
-function Report.placeText(place: Place): string
-	return (place.where or "?") .. (if place.line then `, line {place.line}` else "")
-end
-
 function Report.stepText(step): string
-	return `then {step.where}, line {step.line}`
+	return "then " .. Report.placeText(step)
 end
 
 function Report.toText(findings, scripts: number, unread: number): string
@@ -305,13 +313,13 @@ function Report.askAI(source: string, finding, sourceOf: (any) -> string?): stri
 	for index, step in finding.path or {} do
 		local text = if index > 1 then sourceOf(step) else nil
 		if text then
-			way ..= `\n\nThen it goes to {step.where}, line {step.line}:\n{step.code}\n{excerpt(text, step.line, STEP_LINES_AROUND)}`
+			way ..= `\n\nThen it goes to {Report.placeText(step)}:\n{step.code}\n{excerpt(text, step.line, STEP_LINES_AROUND)}`
 		end
 	end
 	return table.concat({
 		"I'm making a Roblox game and I'm a beginner. A checker found a possible problem in my code.",
 		"",
-		`Script: {finding.where or "?"}, line {line}`,
+		`Script: {Report.placeText({ where = finding.where, line = line, twin = finding.twin })}`,
 		`Problem: {finding.title}` .. (if finding.note then ` ({finding.note})` else ""),
 		finding.why,
 		`Suggested fix: {finding.todo}`,

@@ -21,7 +21,12 @@ fn main() {
     for (project, files) in &projects {
         let scripts: Vec<Script> = files
             .iter()
-            .map(|(name, source)| Script { name: name.rsplit('.').next(), path: Some(name), source, ..Script::default() })
+            .map(|(name, source)| Script {
+                name: name.rsplit('.').next(),
+                path: Some(name),
+                source,
+                ..Script::default()
+            })
             .collect();
         for finding in check(&scripts, &[]) {
             let text = |text: &str| Json::from(text);

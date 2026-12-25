@@ -67,11 +67,11 @@ local function class(...): any
 end
 local CLASSES: { [string]: any } = {
 	Script = class(SCRIPT), LocalScript = class(SCRIPT), ModuleScript = class({ Source = "" }),
-	Folder = class(), StarterPlayerScripts = class(), Terrain = class(PART), Camera = class(), Model = class(), Configuration = class(), RemoteEvent = class(), RemoteFunction = class(), Sound = class(), Humanoid = class({ Health = 100 }),
+	Folder = class(), StarterPlayerScripts = class(), Terrain = class(PART), Camera = class(), Model = class(), Configuration = class(), RemoteEvent = class(), RemoteFunction = class(), UnreliableRemoteEvent = class(), BindableEvent = class(), BindableFunction = class(), Sound = class(), Humanoid = class({ Health = 100 }),
 	Part = class(PART), WedgePart = class(PART), MeshPart = class(PART), UnionOperation = class(PART), Seat = class(PART),
 	SpawnLocation = class(PART, { Enabled = true, Neutral = true, TeamColor = { Number = 194 } }),
 	Team = class({ TeamColor = { Number = 194 } }), Tool = class({ RequiresHandle = true }),
-	IntValue = class({ Value = 0 }), NumberValue = class({ Value = 0 }), StringValue = class({ Value = "" }), ObjectValue = class(),
+	IntValue = class({ Value = 0 }), NumberValue = class({ Value = 0 }), StringValue = class({ Value = "" }), ObjectValue = class({ Value = false }),
 	Player = class({ Neutral = true, TeamColor = { Number = 194 }, Character = false }),
 	ScreenGui = class({ Enabled = true }), BillboardGui = class({ Enabled = true }),
 	Frame = class(GUI), ScrollingFrame = class(GUI, { Active = true, ScrollBarThickness = 12, CanvasSize = "", CanvasPosition = newFlat(0, 0), AutomaticCanvasSize = "", ScrollingDirection = "", ScrollBarImageColor3 = "" }),
@@ -105,10 +105,19 @@ end }
 local Vector3 = { new = newVector }
 
 -- `options`: files (what settings are saved in), game (its number), name, legacyChat, running, startsAt (what the clock shows),
--- theme, server (the other studio, which is the server of the playtest in which this one is a player).
+-- process (what a window and its playtests have in common), theme, server (the other studio, which is the server of the playtest in which this one is a player).
+-- Measured in Studio 0.751 (docs/testing.md): two windows that were opened together started 18 ms apart, and their clocks
+-- 733 ms. A playtest has the same numbers as its window.
+local processes, windows = 0, 0
+local function newProcess(): any
+	processes += 1
+	return { start = processes * 0.018, clock = processes * -0.733 }
+end
+
 local function newStudio(options: any?): any
 	local set = options or {}
-	local studio: any = { files = set.files or {}, writes = 0, marks = 0, connections = 0, requests = {}, latency = 0.01, programRuns = true, clockCost = 0, errors = {}, colors = 0 }
+	local process = set.process or newProcess()
+	local studio: any = { files = set.files or {}, writes = 0, marks = 0, connections = 0, requests = {}, latency = 0.01, programRuns = true, clockCost = 0, errors = {}, colors = 0, process = process }
 
 	-- Time ---------------------------------------------------------------------------
 	-- Everything that waits is put in one queue. Time only moves in `studio.wait`, so tests don't depend on speed.
@@ -184,6 +193,8 @@ local function newStudio(options: any?): any
 		now = stop
 	end
 	studio.now = function() return now end
+	-- How long this process runs. Studio is open for a while before the plugin's first check.
+	local function elapsed(): number return 1000 + (set.startsAt or 0) + now end
 
 	local function signal(): any
 		local handlers = {}
@@ -301,6 +312,8 @@ local function newStudio(options: any?): any
 		end
 		return all
 	end
+	function methods.GetTags(self) return table.clone(inside[self].tags) end
+	function methods.AddTag(self, tag) table.insert(inside[self].tags, tag) end
 	function methods.GetAttribute(self, name) return inside[self].props["@" .. name] end
 	function methods.SetAttribute(self, name, value) studio.write(self, "@" .. name, value) end
 	function methods.CaptureFocus(self)
@@ -360,7 +373,7 @@ local function newStudio(options: any?): any
 			return mine.events[key]
 		end
 		if key == "Parent" then return nil end
-		if key == "Character" then return nil end
+		if key == "Character" or (key == "Value" and mine.class == "ObjectValue") then return nil end
 		local default = CLASSES[mine.class][key]
 		if default == nil then error(`{key} is not a valid member of {mine.class} "{mine.props.Name}"`, 2) end
 		return default
@@ -383,7 +396,7 @@ local function newStudio(options: any?): any
 	local function new(className: string, name: string?, parent: any?, props: any?): any
 		assert(CLASSES[className], "unknown class " .. className)
 		local object = setmetatable({}, meta)
-		inside[object] = { class = className, children = {}, events = {}, props = { ClassName = className, Name = name or className } }
+		inside[object] = { class = className, children = {}, events = {}, tags = {}, props = { ClassName = className, Name = name or className } }
 		for key, value in props or {} do
 			if key == "attached" then inside[object].attached = value
 			elseif key == "unreadable" then inside[object].unreadable = value
@@ -504,6 +517,11 @@ local function newStudio(options: any?): any
 		end,
 	}
 	services.HttpService = {
+		GenerateGUID = function(_, braces)
+			assert(braces == false)
+			windows += 1
+			return `window-{windows}`
+		end,
 		JSONEncode = function(_, value) return Json.encode(value) end,
 		JSONDecode = function(_, text) return Json.decode(text) end,
 		RequestAsync = function(_, request)
@@ -689,8 +707,10 @@ local function newStudio(options: any?): any
 		game = game, workspace = workspace, Enum = fakeEnum, task = task,
 		os = { clock = function()
 			now += studio.clockCost
-			return if studio.realTime then realClock() else now
+			return if studio.realTime then realClock() else elapsed() + process.clock
 		end, time = function() return math.floor(1_800_000_000 + (set.startsAt or 0) + now) end },
+		elapsedTime = elapsed,
+		DateTime = { now = function() return { UnixTimestampMillis = math.floor((1_800_000_000 + process.start + elapsed()) * 1000) } end },
 		Instance = { new = function(name) return new(name) end },
 		Vector3 = Vector3,
 		CFrame = { new = function(position) return { Position = position } end },

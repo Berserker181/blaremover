@@ -591,8 +591,11 @@ else
 				return
 			end
 			task.wait(1) -- The last news may still be on its way.
-			local ok, answer = pcall(Program.reports, Playtest.place())
+			local ok, answer, unclear = pcall(Program.reports)
 			local events = if ok then Playtest.since(answer, started) else {}
+			if ok and unclear > 0 then
+				window.say("Your playtest told something, but it could also be from another Studio window that is open. Close the other one and playtest again.", "warning")
+			end
 			if #events == 0 then
 				return
 			end

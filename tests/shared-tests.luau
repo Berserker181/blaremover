@@ -295,18 +295,18 @@ do
 
 	-- Text that is sent
 	test("invalid input", "text that isn't valid is made valid, valid text stays the same", function()
-		equal(P.Program.clean("a\255b"), "a?b")
-		equal(P.Program.clean("caf\u{e9} \u{1F600}"), "caf\u{e9} \u{1F600}")
-		equal(P.Program.clean(""), "")
+		equal(P.Paths.clean("a\255b"), "a?b")
+		equal(P.Paths.clean("caf\u{e9} \u{1F600}"), "caf\u{e9} \u{1F600}")
+		equal(P.Paths.clean(""), "")
 	end)
 	test("randomized", "300 random texts are always valid afterwards, and cleaning twice changes nothing", function()
 		local random = Random.new(3)
 		for _ = 1, 300 do
 			local bytes = {}
 			for _ = 1, random:NextInteger(0, 60) do table.insert(bytes, string.char(random:NextInteger(0, 255))) end
-			local once = P.Program.clean(table.concat(bytes))
+			local once = P.Paths.clean(table.concat(bytes))
 			assert(utf8.len(once), "still not valid")
-			equal(P.Program.clean(once), once)
+			equal(P.Paths.clean(once), once)
 		end
 	end)
 

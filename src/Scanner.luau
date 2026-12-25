@@ -7,6 +7,7 @@ local Players = game:GetService("Players")
 local Objects = require("./Objects")
 local Paths = require("./Paths")
 local Program = require("./Program")
+local Tree = require("./Tree")
 
 local Scanner = {}
 
@@ -20,10 +21,9 @@ local SCRIPTS = { Script = true, LocalScript = true, ModuleScript = true }
 -- A back door can keep its asset number in a value object instead of in the code.
 local VALUES = { IntValue = true, NumberValue = true, StringValue = true }
 
--- One script, as the checker program knows it. It is never changed, only replaced.
-export type Known = { target: any, source: string, path: string }
+export type Read = { target: any, source: string }
 export type Found = {
-	known: { Known },
+	known: { Read },
 	watched: { Instance }, -- Everything worth a look, in the order of the game.
 	unreadable: { [Instance]: boolean },
 }
@@ -43,7 +43,7 @@ local LOOKED_AT = { TextBox = true, Tool = true, SpawnLocation = true }
 -- Most things in a game are parts and folders, which are never looked at again.
 function Scanner.isWorthALook(object: Instance): boolean
 	local class = object.ClassName
-	return SCRIPTS[class] == true or LOOKED_AT[class] == true or VALUES[class] == true or Objects.isAdminTool(object.Name)
+	return SCRIPTS[class] == true or LOOKED_AT[class] == true or VALUES[class] == true or Tree.isTracked(object) or Objects.isAdminTool(object.Name)
 end
 
 function Scanner.read(target: any): string?
@@ -54,7 +54,7 @@ function Scanner.read(target: any): string?
 end
 
 function Scanner.pathOf(object: Instance): string
-	return Program.clean(Paths.of(object))
+	return Paths.of(object)
 end
 
 function Scanner.empty(): Found
@@ -70,7 +70,7 @@ function Scanner.collect(objects: { Instance }, found: Found, step: (Found) -> (
 			if Scanner.isScript(object) then
 				local source = Scanner.read(object)
 				if source then
-					table.insert(found.known, { target = object, source = source, path = Scanner.pathOf(object) })
+					table.insert(found.known, { target = object, source = source })
 				else
 					found.unreadable[object] = true
 				end
@@ -118,7 +118,7 @@ function Scanner.check(watched: { Instance }, unreadable: { [Instance]: boolean 
 			end
 		elseif VALUES[class] then
 			if string.find(tostring((object :: any).Value), "^%d%d%d%d%d%d+$") then
-				numbers[Program.clean(name)] = true
+				numbers[Paths.clean(name)] = true
 			end
 		elseif class == "TextBox" then
 			note("text-box", object)

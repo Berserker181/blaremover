@@ -55,14 +55,18 @@ try {
 	let start = null;
 	for (let tries = 0; tries < 120 && !start && !problem; tries++) {
 		await new Promise((resolve) => setTimeout(resolve, 500));
-		start = await ask("/start", { protocol: 3 });
+		start = await ask("/start", { protocol: 4, oldest: 4, window: "exe-start" });
 	}
 	if (!start) fail(problem ?? "it doesn't answer after a minute");
 	else if (start.status !== 200) fail(`it answers ${start.status}: ${start.body}`);
 	else {
 		const { check } = JSON.parse(start.body);
-		await ask("/scripts", { check, scripts: [{ id: 1, name: "Spinner", path: "Workspace.Spinner", source: "while true do\n\tprint(1)\nend" }] });
-		const answer = await ask("/check", { check, numbers: [], items: [] });
+		await ask("/scripts", {
+			check, revision: 1,
+			scripts: [{ id: 2, name: "Spinner", class: "Script", parent: 1, text: 1, source: "while true do\n\tprint(1)\nend" }],
+			objects: [{ id: 1, name: "Workspace", class: "Workspace" }],
+		});
+		const answer = await ask("/check", { check, revision: 1, count: 1, numbers: [], items: [] });
 		const rules = JSON.parse(answer?.body ?? "{}").findings?.map((finding) => finding.rule);
 		if (rules?.join() !== "freezing-loop") fail(`it should find one freezing loop, but says ${answer?.body}`);
 		const installed = join(local, "Roblox/Plugins/ChatRuleChecker.rbxmx");

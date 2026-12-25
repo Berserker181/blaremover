@@ -144,7 +144,7 @@ do
 		studio.openAll()
 		local picked = {}
 		for _, object in studio.widget:GetDescendants() do
-			if object.ClassName == "TextButton" and object.Text == "StarterGui.Name" then
+			if object.ClassName == "TextButton" and (object.Text == "StarterGui.Name" or object.Text == "StarterGui.Name (number 2 with this name)") then
 				object.Activated.fire()
 				picked[studio.services.Selection:Get()[1]] = true
 			end
@@ -896,7 +896,7 @@ do
 			edit.setEditMode(false)
 			edit.wait(2)
 		end
-		local game = start({ running = true, files = edit.files, startsAt = edit.now() }, function(studio, s)
+		local game = start({ running = true, files = edit.files, process = edit.process, startsAt = edit.now() }, function(studio, s)
 			studio.new("SpawnLocation", "Spawn", s.Workspace, { Anchored = true })
 			if before then before(studio) end
 		end)
@@ -956,7 +956,7 @@ do
 		end)
 		check(edit)
 		play(edit, function(server)
-			local client = newStudio({ running = true, server = server, files = edit.files, startsAt = edit.now() })
+			local client = newStudio({ running = true, server = server, files = edit.files, process = edit.process, startsAt = edit.now() })
 			client.scriptFails("Players.Ann.PlayerScripts.Hud:1: at the start")
 			startPlugin(client)
 			client.wait(1)
@@ -1013,7 +1013,7 @@ do
 	test("regression", "news that nobody fetched from a much older playtest isn't shown", function()
 		local edit = start(nil, onlyScript("print(1)"))
 		check(edit)
-		local old = start({ running = true, files = edit.files, startsAt = edit.now() })
+		local old = start({ running = true, files = edit.files, process = edit.process, startsAt = edit.now() })
 		old.scriptFails("ServerScriptService.Main:1: long ago")
 		old.wait(2)
 		edit.wait(60)
@@ -2217,6 +2217,570 @@ do
 		local before = { #studio.widget:GetDescendants(), studio.connections }
 		for _ = 1, 30 do visit() end
 		equal({ #studio.widget:GetDescendants(), studio.connections }, before)
+		finish(studio)
+	end)
+
+	-- Which script, which text, which window ----------------------------------------------------------------------------------------------
+
+	-- Asks the program directly, without the plugin.
+	local function askProgram(path: string, body: any): (number, any)
+		local status, answer = coroutine.yield(path, Json.encode(body))
+		return status, Json.decode(answer)
+	end
+	local function snapshot(studio: any): any
+		local status, answer = askProgram("/snapshot", { check = studio.modules.session.check })
+		equal(status, 200)
+		return answer
+	end
+	-- Keeps the requests of this kind, as the plugin sends them.
+	local function keepRequests(studio: any, wanted: string): { any }
+		local kept: { any } = {}
+		studio.answer = function(path, status, body, asked)
+			if path == wanted then table.insert(kept, Json.decode(asked)) end
+			return status, body
+		end
+		return kept
+	end
+	-- What the program should know, straight from the game.
+	local function equalToGame(studio: any, what: string)
+		local session = studio.modules.session
+		local wanted: { any } = {}
+		local seen = {}
+		local function add(object: any): number
+			local id = assert(session.idOf[object], object.Name .. " has no number")
+			if not seen[id] then
+				seen[id] = true
+				local isRunning = object.ClassName == "Script" or object.ClassName == "LocalScript"
+				local tags = object:GetTags()
+				table.sort(tags)
+				local entry = {
+					id = id, name = object.Name, class = object.ClassName,
+					parent = if object.Parent ~= studio.game then add(object.Parent) else nil,
+					run = if isRunning then object.RunContext.Name else nil,
+					enabled = if isRunning then object.Enabled else nil,
+					value = if object.ClassName == "ObjectValue" and object.Value and object.Value:IsDescendantOf(studio.game) then add(object.Value) else nil,
+					tags = if #tags > 0 then tags else nil,
+					attributes = if next(object:GetAttributes()) then object:GetAttributes() else nil,
+				}
+				if object:IsA("LuaSourceContainer") then
+					entry.path = studio.modules.Paths.of(object);
+					(entry :: any).text = session.known[id].text
+				end
+				table.insert(wanted, entry)
+			end
+			return id
+		end
+		for _, object in studio.game:GetDescendants() do
+			if object:IsA("LuaSourceContainer") or object.ClassName == "RemoteEvent" or object.ClassName == "ObjectValue" then add(object) end
+		end
+		local known = snapshot(studio)
+		local got = table.move(known.objects, 1, #known.objects, #known.scripts + 1, known.scripts)
+		local function byId(a, b) return a.id < b.id end
+		table.sort(got, byId)
+		table.sort(wanted, byId)
+		equal(got, wanted, what)
+	end
+
+	-- Two scripts with the same name in the same folder, with the same problem.
+	local function twins(studio: any, s: any)
+		studio.new("SpawnLocation", "Spawn", s.Workspace, { Anchored = true })
+		local folder = studio.new("Folder", "Doors", s.ServerScriptService)
+		studio.first = studio.new("Script", "Main", folder, { Source = LOOP })
+		studio.second = studio.new("Script", "Main", folder, { Source = LOOP })
+	end
+	local FIRST, SECOND = "ServerScriptService.Doors.Main, line 1", "ServerScriptService.Doors.Main, line 1 (number 2 with this name)"
+
+	test("regression", "of two scripts with one name, ignoring one leaves the other, also after a restart", function()
+		for _, ignored in { FIRST, SECOND } do
+			local studio = start(nil, twins)
+			check(studio)
+			studio.find("2 problems")
+			studio.press("Ignore", ignored)
+			local function onlyOther(where: any)
+				where.find("1 problem")
+				local session = where.modules.session
+				local settings = 0
+				for _, finding in session.findings do
+					if finding.target == (if ignored == FIRST then where.second else where.first) then
+						equal(where.sees(where.modules.Report.placeText(finding)), true)
+						settings += 1
+					end
+				end
+				equal(settings, 1)
+			end
+			onlyOther(studio)
+			check(studio)
+			onlyOther(studio)
+			finish(studio)
+			local again = start({ files = studio.files }, twins)
+			check(again)
+			onlyOther(again)
+			finish(again)
+		end
+	end)
+	test("regression", "of two scripts with one name, the right one opens and is fixed", function()
+		local studio = start(nil, twins)
+		check(studio)
+		studio.press(SECOND)
+		equal(studio.services.StudioService.ActiveScript, studio.second)
+		studio.press("Fix it", SECOND)
+		studio.press("Apply this fix")
+		equal({ studio.first.Source, studio.second.Source ~= LOOP }, { LOOP, true })
+		studio.find(FIRST)
+		equal(studio.sees("number 2"), false)
+		-- The first one goes. What is left keeps its number, so nothing that was ignored comes to mean another script.
+		studio.press("Undo last fix")
+		studio.first:Destroy()
+		studio.wait(10)
+		studio.find(SECOND)
+		finish(studio)
+	end)
+	test("regression", "of two scripts with one name, a new problem in the second is shown at the second", function()
+		local studio = start(nil, function(studio, s)
+			twins(studio, s)
+			studio.first.Source, studio.second.Source = "print(1)", "print(1)"
+		end)
+		check(studio)
+		studio.type(studio.second, LOOP)
+		studio.wait(10)
+		studio.find("NEW: " .. SECOND)
+		equal(studio.modules.session.findings[1].target, studio.second)
+		finish(studio)
+	end)
+	test("edge case", "a problem that goes through two scripts with one name shows which is which", function()
+		local studio = start(nil, function(studio, s)
+			studio.new("SpawnLocation", "Spawn", s.Workspace, { Anchored = true })
+			local folder = studio.new("Folder", "Shop", s.ServerStorage)
+			studio.new("ModuleScript", "Bank", folder, { Source = "return {}" })
+			studio.new("Script", "Shop", s.ServerScriptService, { Source = "local Money = require(game.ServerStorage.Shop.Money)\nscript.Buy.OnServerEvent:Connect(function(player, amount)\n\tMoney.give(player, amount)\nend)" })
+			studio.new("ModuleScript", "Bank", folder, { Source = "return {}" })
+			studio.bank = studio.new("ModuleScript", "Money", folder, { Source = "local Bank = {}\nfunction Bank.give(player, n)\n\tplayer.leaderstats.Cash.Value += n\nend\nreturn Bank" })
+		end)
+		check(studio)
+		studio.find("then ServerStorage.Shop.Money, line 3")
+		studio.bank.Name = "Bank"
+		studio.script = studio.services.ServerScriptService:FindFirstChild("Shop")
+		studio.type(studio.script, string.gsub(studio.script.Source, "Shop.Money", "Shop.Bank"))
+		studio.wait(10)
+		-- Which of the three is meant can't be known. If the program follows the call into one, it says into which.
+		for _, finding in studio.modules.session.findings do
+			for _, step in finding.path or {} do
+				equal(step.where, studio.modules.Paths.of(step.target))
+				equal(step.twin, if step.target == studio.bank then 3 else 1)
+			end
+		end
+		finish(studio)
+	end)
+	test("persistence", "a script that is deleted and comes back with Undo is still the same one", function()
+		local studio = start(nil, twins)
+		check(studio)
+		local id = studio.modules.session.idOf[studio.second]
+		studio.press("Ignore", SECOND)
+		studio.services.ChangeHistoryService:SetWaypoint("before")
+		studio.second.Parent = nil
+		studio.services.ChangeHistoryService:SetWaypoint("deleted")
+		studio.wait(10)
+		studio.undo()
+		studio.wait(10)
+		equal(studio.modules.session.idOf[studio.second], id)
+		equal(studio.modules.session.known[id].target, studio.second)
+		studio.find("1 problem")
+		check(studio)
+		equal(studio.modules.session.idOf[studio.second], id, "after another check")
+		studio.find("1 problem")
+		finish(studio)
+	end)
+	test("memory", "things that left the game are forgotten in the end", function()
+		local studio = start(nil, onlyScript(LOOP))
+		check(studio)
+		for _ = 1, 8 do
+			local made = {}
+			for index = 1, 200 do made[index] = studio.new("Script", "Gone", studio.services.ServerStorage, { Source = "print(1)" }) end
+			studio.wait(6)
+			for _, one in made do one:Destroy() end
+			studio.wait(6)
+		end
+		local count = 0
+		for _ in studio.modules.session.idOf do count += 1 end
+		assert(count < 1100, `it still knows {count} things`)
+		equal(#snapshot(studio).scripts, 1)
+		finish(studio)
+	end)
+
+	test("performance", "a renamed folder is one small message, without the texts in it", function()
+		local folder
+		local studio = start(nil, function(studio, s)
+			studio.new("SpawnLocation", "Spawn", s.Workspace, { Anchored = true })
+			folder = studio.new("Folder", "Old", s.ServerScriptService)
+			for index = 1, 200 do studio.new("Script", "S" .. index, folder, { Source = LOOP }) end
+		end)
+		check(studio)
+		local sent = keepRequests(studio, "/scripts")
+		folder.Name = "New"
+		studio.wait(10)
+		studio.find("ServerScriptService.New.S1, line 1")
+		equal({ #sent, #sent[1].scripts, #sent[1].objects, sent[1].objects[1].name }, { 1, 0, 1, "New" })
+		-- A script with a new name keeps its text too, and a new text is the only one that is sent.
+		local one = folder:GetChildren()[7]
+		one.Name = "Seven"
+		studio.wait(10)
+		equal({ #sent, #sent[2].scripts, sent[2].scripts[1].name, sent[2].scripts[1].source == nil }, { 2, 1, "Seven", true })
+		studio.type(one, "print(1)")
+		studio.wait(10)
+		equal({ #sent, #sent[3].scripts, sent[3].scripts[1].source }, { 3, 1, "print(1)" })
+		finish(studio)
+	end)
+	test("integration", "the program knows the kind, the switch, the tags and what points where", function()
+		local studio = start(nil, function(studio, s)
+			local new = studio.new
+			new("SpawnLocation", "Spawn", s.Workspace, { Anchored = true })
+			local door = new("Model", "Door", s.Workspace)
+			door:AddTag("Lava")
+			door:AddTag("Door")
+			door:SetAttribute("Price", 5)
+			door:SetAttribute("Broken", 0 / 0 * 0 ~= 0)
+			studio.script = new("Script", "Main", door, { Source = "print(1)", Enabled = false, RunContext = studio.globals.Enum.RunContext.Client })
+			new("RemoteEvent", "Open", s.ReplicatedStorage)
+			-- They point to each other, and one to something that is not in the game any more.
+			local one, two = new("ObjectValue", "One", door), new("ObjectValue", "Two", s.ReplicatedStorage)
+			one.Value, two.Value = two, one
+			new("ObjectValue", "Lost", door).Value = new("Part", "Part")
+			new("ObjectValue", "Empty", door)
+		end)
+		check(studio)
+		equalToGame(studio, "after the check")
+		local script = snapshot(studio).scripts[1]
+		equal({ script.run, script.enabled, script.path }, { "Client", false, "Workspace.Door.Main" })
+		studio.script.Enabled = true
+		studio.script.Parent:SetAttribute("Price", 6)
+		studio.script.Parent:AddTag("Third")
+		studio.wait(10)
+		equalToGame(studio, "after a change")
+		-- What can't be sent or is too long is left out.
+		studio.script:SetAttribute("Endless", math.huge)
+		studio.script:SetAttribute("Long", string.rep("x", 201))
+		studio.wait(10)
+		equal(snapshot(studio).scripts[1].attributes, nil)
+		finish(studio)
+	end)
+	test("accuracy", "the same text is judged by where it runs, also after that changed", function()
+		local GIVE = "script.Buy.OnServerEvent:Connect(function(player, amount)\n\tplayer.leaderstats.Cash.Value += amount\nend)"
+		local studio = start(nil, onlyScript(GIVE))
+		check(studio)
+		local function rules(): string
+			local all = {}
+			for _, finding in studio.modules.session.findings do table.insert(all, finding.rule) end
+			return table.concat(all, " ")
+		end
+		equal(rules(), "client-amount")
+		studio.script.RunContext = studio.globals.Enum.RunContext.Client
+		studio.wait(10)
+		equal(rules(), "client-stats", "RunContext Client")
+		studio.script.RunContext = studio.globals.Enum.RunContext.Server
+		studio.script.Enabled = false
+		studio.wait(10)
+		equal(rules(), "client-amount", "RunContext Server")
+		studio.find("This script is switched off")
+		studio.script.Enabled = true
+		studio.wait(10)
+		equal(studio.sees("This script is switched off"), false)
+		finish(studio)
+	end)
+	test("randomized", "after random changes to the tree, the program knows the game as it is", function()
+		for seed = FIRST_SEED, FIRST_SEED + 5 do
+			local random = Random.new(seed)
+			local studio = start(nil, function(studio, s)
+				studio.new("SpawnLocation", "Spawn", s.Workspace, { Anchored = true })
+				studio.new("Script", "A", s.ServerScriptService, { Source = LOOP })
+			end)
+			check(studio)
+			local s, new = studio.services, studio.new
+			local CLASSES = { "Folder", "Script", "LocalScript", "ModuleScript", "RemoteEvent", "ObjectValue" }
+			local function pick(): any
+				local all = { s.ServerScriptService, s.ReplicatedStorage, s.Workspace }
+				for _, service in table.clone(all) do
+					for _, object in service:GetDescendants() do
+						if object.ClassName ~= "SpawnLocation" then table.insert(all, object) end
+					end
+				end
+				return all[random:NextInteger(1, #all)]
+			end
+			local lastName = 0
+			for round = 1, 60 do
+				local one, other, action = pick(), pick(), random:NextInteger(1, 10)
+				local isService = one.Parent == studio.game
+				if action <= 4 then
+					-- Few names, so that many are the same.
+					local class = CLASSES[random:NextInteger(1, #CLASSES)]
+					local made = new(class, string.sub("ABC", random:NextInteger(1, 3), -1), one)
+					if made:IsA("LuaSourceContainer") then studio.setSource(made, if random:NextInteger(1, 2) == 1 then LOOP else "print(1)") end
+				elseif action == 5 and not isService then
+					lastName = lastName % 3 + 1
+					one.Name = ({ "A", " ", "caf\u{e9}" })[lastName]
+				elseif action == 6 and not isService and other ~= one and not other:IsDescendantOf(one) then
+					one.Parent = other
+				elseif action == 7 and not isService then
+					one:Destroy()
+				elseif action == 8 then
+					one:AddTag("T" .. round)
+				elseif action == 9 and one.ClassName == "ObjectValue" then
+					one.Value = other
+				elseif action == 10 and one:IsA("LuaSourceContainer") then
+					studio.type(one, if random:NextInteger(1, 2) == 1 then LOOP else PETS)
+				end
+				if random:NextInteger(1, 25) == 1 then studio.restartProgram() end
+				if random:NextInteger(1, 4) == 1 then studio.wait(random:NextNumber() * 5) end
+				if round % 20 == 0 then
+					studio.wait(12)
+					equalToGame(studio, `seed {seed}, round {round}`)
+					-- Each problem names the script that it is in.
+					for _, finding in studio.modules.session.findings do
+						if finding.item then
+							equal(finding.where, studio.modules.Paths.of(finding.target))
+							equal(finding.target.Source, finding.item.source)
+						end
+					end
+				end
+			end
+			finish(studio)
+		end
+	end)
+
+	-- Answers that come late
+
+	test("concurrency", "a problem in a text that changed during the check never shows at the old line", function()
+		local studio = start(nil, onlyScript(LOOP))
+		local isTyped = false
+		-- The answer to this is about the text from before.
+		studio.onRequest = function(path)
+			if path == "/check" and not isTyped then
+				isTyped = true
+				studio.type(studio.script, "print(1)\nprint(2)\n" .. LOOP)
+			end
+		end
+		studio.press("Check my game", nil, 0.5)
+		assert(isTyped, "the check is over")
+		equal(#studio.modules.session.findings, 0)
+		equal(studio.modules.session:isBehind(), true)
+		studio.wait(10)
+		studio.find("ServerScriptService.Main, line 3")
+		equal(#studio.modules.session.findings, 1)
+		finish(studio)
+	end)
+	test("concurrency", "a problem that was there before isn't called new because its answer came late", function()
+		local studio = start(nil, onlyScript(LOOP))
+		check(studio)
+		local isTyped = false
+		studio.onRequest = function(path, body)
+			-- Not the look at the new script on its own.
+			if path == "/check" and Json.decode(body).count == 2 and not isTyped then
+				isTyped = true
+				studio.type(studio.script, "print(1)\n" .. LOOP)
+			end
+		end
+		studio.new("Script", "Other", studio.services.ServerScriptService, { Source = PETS })
+		studio.wait(15)
+		assert(isTyped)
+		studio.find("NEW: ServerScriptService.Other")
+		studio.find("ServerScriptService.Main, line 2")
+		equal(studio.sees("NEW: ServerScriptService.Main"), false)
+		finish(studio)
+	end)
+	test("concurrency", "a step in another script that changed during the check counts too", function()
+		local bank
+		local studio = start(nil, function(studio, s)
+			studio.new("SpawnLocation", "Spawn", s.Workspace, { Anchored = true })
+			studio.new("Script", "Shop", s.ServerScriptService, { Source = "local Bank = require(game.ServerStorage.Bank)\nscript.Buy.OnServerEvent:Connect(function(player, amount)\n\tBank.give(player, amount)\nend)" })
+			bank = studio.new("ModuleScript", "Bank", s.ServerStorage, { Source = "local Bank = {}\nfunction Bank.give(player, n)\n\tplayer.leaderstats.Cash.Value += n\nend\nreturn Bank" })
+		end)
+		studio.onRequest = function(path)
+			if path == "/check" then
+				studio.onRequest = nil
+				studio.type(bank, "-- mine\n" .. bank.Source)
+			end
+		end
+		studio.press("Check my game", nil, 0.5)
+		equal(#studio.modules.session.findings, 0)
+		studio.wait(10)
+		studio.find("then ServerStorage.Bank, line 4")
+		finish(studio)
+	end)
+	test("concurrency", "answers that arrive in the wrong order are not taken for new ones", function()
+		local studio = start(nil, onlyScript(LOOP))
+		local first: string? = nil
+		local isSwapped = false
+		studio.answer = function(path, status, body)
+			if path == "/check" and not first then
+				first = body
+			elseif path == "/check" and not isSwapped then
+				isSwapped = true
+				return status, first
+			end
+			return status, body
+		end
+		check(studio)
+		studio.type(studio.script, "print(1)\n" .. LOOP)
+		studio.wait(10)
+		assert(isSwapped)
+		studio.find("ServerScriptService.Main, line 2")
+		equal(studio.sees("ServerScriptService.Main, line 1"), false)
+		-- If it goes on like that, the list from before stays, with a message.
+		studio.answer = function(path, status, body) return status, if path == "/check" then first else body end
+		studio.type(studio.script, "print(1)\nprint(2)\n" .. LOOP)
+		studio.wait(10)
+		studio.find("lost track of each other")
+		studio.find("ServerScriptService.Main, line 2")
+		studio.answer = nil
+		studio.wait(20)
+		studio.find("ServerScriptService.Main, line 3")
+		finish(studio)
+	end)
+	test("failure recovery", "a change that was only half sent when the program went away is complete afterwards", function()
+		local studio = start(nil, many(5, LOOP))
+		check(studio)
+		local isCut = false
+		-- The new name arrives, but the plugin never hears that, and then the name is as before.
+		studio.answer = function(path, status, body, asked)
+			if path == "/scripts" and not isCut and string.find(asked, "Gone", 1, true) then
+				isCut = true
+				studio.scripts[1].Name = "S1"
+				return 500, '{"error":"cable"}'
+			end
+			return status, body
+		end
+		studio.scripts[1].Name = "Gone"
+		studio.scripts[2]:Destroy()
+		studio.wait(20)
+		assert(isCut)
+		equalToGame(studio, "afterwards")
+		studio.find("ServerScriptService.S1, line 1")
+		finish(studio)
+	end)
+
+	-- Several windows at once. They all share one checker program, as on a real computer.
+
+	test("concurrency", "two windows with the same names in them never mix their problems", function()
+		local files = {}
+		local loops = start({ files = files }, many(5, LOOP))
+		local pets = start({ files = files }, many(5, PETS))
+		local function areApart(what: string)
+			for studio, rule in { [loops] = "freezing-loop", [pets] = "unfiltered-text" } :: { [any]: string } do
+				assert(#studio.modules.session.findings > 0, what)
+				for _, finding in studio.modules.session.findings do
+					equal(finding.rule, rule, what)
+					assert(finding.target:IsDescendantOf(studio.game), what)
+				end
+			end
+		end
+		check(loops)
+		check(pets)
+		areApart("after a check in each")
+		for index = 1, 3 do
+			loops.type(loops.scripts[index], "print(1)\n" .. LOOP)
+			pets.type(pets.scripts[index], "print(1)\n" .. PETS)
+			loops.wait(1)
+			pets.wait(4)
+			loops.wait(4)
+			areApart("while typing in both")
+		end
+		loops.find("ServerScriptService.S1, line 2")
+		pets.find("ServerScriptService.S1, line 3")
+		pets.press("Fix all 5")
+		pets.press("Apply 5 fixes")
+		equal(#pets.modules.session.findings, 0)
+		equal(#loops.modules.session.findings, 5)
+		equalToGame(loops, "first window")
+		equalToGame(pets, "second window")
+		finish(loops)
+		finish(pets)
+	end)
+	test("concurrency", "a window that checks again and again leaves the other windows alone", function()
+		local quiet, busy = start(nil, onlyScript(LOOP)), start(nil, onlyScript(PETS))
+		check(quiet)
+		for _ = 1, 12 do check(busy) end
+		quiet.requests = {}
+		quiet.type(quiet.script, "print(1)\n" .. LOOP)
+		quiet.wait(10)
+		quiet.find("ServerScriptService.Main, line 2")
+		equal(quiet.requests, { "/scripts", "/check" }, "it had to start again")
+		finish(quiet)
+		finish(busy)
+	end)
+	-- Two windows and a playtest in each, at the same time. `between` runs while both play.
+	local function playBoth(first: any, second: any, between: (any, any) -> ())
+		local games = {}
+		for index, edit in { first, second } do
+			edit.setEditMode(false)
+			edit.wait(2)
+			games[index] = start({ running = true, files = edit.files, process = edit.process, startsAt = edit.now() }, function(studio, s)
+				studio.new("SpawnLocation", "Spawn", s.Workspace, { Anchored = true })
+			end)
+		end
+		between(games[1], games[2])
+		for _, game in games do
+			game.wait(3)
+			finish(game)
+			game.unloading.fire()
+		end
+		for _, edit in { first, second } do
+			edit.setEditMode(true)
+			edit.wait(10)
+		end
+	end
+	local function failBoth(first: any, second: any)
+		first.scriptFails("ServerScriptService.Main:1: error of the first")
+		second.scriptFails("ServerScriptService.Main:1: error of the second")
+	end
+	test("concurrency", "playtests in two windows at once each tell their own window", function()
+		local files = {}
+		local first, second = start({ files = files }, onlyScript("print(1)")), start({ files = files }, onlyScript("print(1)"))
+		check(first)
+		check(second)
+		playBoth(first, second, failBoth)
+		first.find("error of the first")
+		second.find("error of the second")
+		equal({ first.sees("error of the second"), second.sees("error of the first") }, { false, false })
+		finish(first)
+		finish(second)
+	end)
+	test("concurrency", "if a playtest could be from two windows, nobody gets its errors, and that is said", function()
+		-- Two processes of Studio never started within 6 ms of each other here, but it can't be ruled out.
+		local process = { start = 500, clock = -900 }
+		local first, second = start({ process = process }, onlyScript("print(1)")), start({ process = process }, onlyScript("print(1)"))
+		check(first)
+		check(second)
+		playBoth(first, second, failBoth)
+		first.find("could also be from another Studio window")
+		for _, studio in { first, second } do
+			equal(studio.sees("error of the"), false)
+			finish(studio)
+		end
+	end)
+	test("accuracy", "an error of a script that shares its name says so", function()
+		local edit = start(nil, twins)
+		check(edit)
+		play(edit, function(studio) studio.scriptFails("ServerScriptService.Doors.Main:1: oh no") end)
+		edit.find("oh no\n2 scripts have this name", FIRST)
+		finish(edit)
+	end)
+
+	-- Old and new versions
+
+	test("compatibility", "a program that is older than the plugin is named as the old one", function()
+		local studio = start(nil, onlyScript(LOOP))
+		-- What the program with protocol 3 answers.
+		studio.answer = function() return 400, '{"error":"The plugin and the checker program don\'t fit together. Download both again."}' end
+		check(studio)
+		studio.find("The checker program is older than this plugin. Open the newest ChatRuleChecker")
+		finish(studio)
+	end)
+	test("compatibility", "a plugin that is older than the program is told to restart Studio", function()
+		local status, answer = askProgram("/start", { protocol = 2 })
+		equal(status, 400)
+		local studio = start(nil, onlyScript(LOOP))
+		studio.answer = function() return status, Json.encode(answer) end
+		check(studio)
+		studio.find("This plugin is older than the checker program. Close Studio and open it again")
 		finish(studio)
 	end)
 end

@@ -225,7 +225,11 @@ impl Snapshot {
 /// The same words as in src/Paths.luau, because an ignored problem is kept by its place.
 fn shown(name: &str) -> &str {
     let is_blank = name.bytes().all(|byte| byte == b' ' || (b'\t'..=b'\r').contains(&byte));
-    if is_blank { "(blank name)" } else { name }
+    if is_blank {
+        "(blank name)"
+    } else {
+        name
+    }
 }
 
 fn size(thing: &Thing) -> usize {

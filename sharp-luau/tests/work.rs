@@ -42,8 +42,10 @@ end)
 #[test]
 fn a_check_does_exactly_this_much_work() {
     let game = game();
-    let scripts: Vec<Script> =
-        game.iter().map(|(name, source)| Script { name: Some(name), path: Some(name), source, ..Script::default() }).collect();
+    let scripts: Vec<Script> = game
+        .iter()
+        .map(|(name, source)| Script { name: Some(name), path: Some(name), source, ..Script::default() })
+        .collect();
     work::take();
     let found = check(&scripts, &[]);
     let whole = work::take();

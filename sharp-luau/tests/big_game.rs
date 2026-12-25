@@ -64,8 +64,10 @@ fn finds_five_buried_problems() {
         "Spinner",
         "local part = script.Parent\nwhile true do\n\tpart.CFrame *= CFrame.Angles(0, 1, 0)\nend".into(),
     );
-    let game: Vec<Script> =
-        scripts.iter().map(|(name, source)| Script { name: Some(name), path: Some(name), source, ..Script::default() }).collect();
+    let game: Vec<Script> = scripts
+        .iter()
+        .map(|(name, source)| Script { name: Some(name), path: Some(name), source, ..Script::default() })
+        .collect();
 
     let started = Instant::now();
     let found = check(&game, &[]);
@@ -103,8 +105,10 @@ fn shared_names_do_not_slow_it_down() {
         )
     };
     let scripts: Vec<(String, String)> = (0..3000).map(|n| (format!("Class{n}"), class(n))).collect();
-    let game: Vec<Script> =
-        scripts.iter().map(|(name, source)| Script { name: Some(name), path: Some(name), source, ..Script::default() }).collect();
+    let game: Vec<Script> = scripts
+        .iter()
+        .map(|(name, source)| Script { name: Some(name), path: Some(name), source, ..Script::default() })
+        .collect();
     let started = Instant::now();
     check(&game, &[]);
     assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());

@@ -45,7 +45,7 @@ studio.testing.ExecutePlayModeAsync = function()
 	local playing = {}
 	for _, side in STARTS_AFTER do
 		local isServer, delay = side[1] == "server", side[2]
-		local copy = newStudio({ name = "TestGame", running = true, server = if isServer then nil else playing[1], legacyChat = true, files = studio.files, startsAt = studio.now() })
+		local copy = newStudio({ name = "TestGame", running = true, server = if isServer then nil else playing[1], legacyChat = true, files = studio.files, process = studio.process, startsAt = studio.now() })
 		fill(copy)
 		copy.print = studio.print
 		copy.testing.EndTest = function(_, value) answer = value end

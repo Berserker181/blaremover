@@ -215,6 +215,65 @@ elseif marker then
 			waitFor("its end", function() return not has("freezing-loop", "ServerScriptService.Renamed") end)
 			return string.format("after %.1f s", took)
 		end)
+		-- What the program knows about the game.
+		local function known(): any
+			local HttpService = game:GetService("HttpService")
+			local answer = HttpService:RequestAsync({
+				Url = "http://localhost:34911/snapshot",
+				Method = "POST",
+				Headers = { ["Content-Type"] = "application/json", ["X-Sharp-Luau"] = "1" },
+				Body = HttpService:JSONEncode({ check = session.check }),
+			})
+			return HttpService:JSONDecode(answer.Body)
+		end
+		step("two scripts with one name stay two, also when the folder gets a new name", function()
+			local folder = Instance.new("Folder")
+			folder.Name = "Twins"
+			local first, second = newScript("Main", "print(1)", folder), newScript("Main", LOOP, folder)
+			folder.Parent = s.game
+			waitFor("the problem", function() return has("freezing-loop", "ServerScriptService.Twins.Main") end)
+			local id = session.idOf[second]
+			local finding = has("freezing-loop", "ServerScriptService.Twins.Main")
+			assert(finding.target == second and finding.script == id and finding.twin == 2, "it is at the wrong script")
+			waitForText("ServerScriptService.Twins.Main, line 1 (number 2 with this name)")
+			folder.Name = "Renamed"
+			waitFor("the new name", function() return has("freezing-loop", "ServerScriptService.Renamed.Main") end)
+			assert(session.idOf[second] == id and session.idOf[first] ~= id, "a number changed")
+			folder.Parent = nil
+			waitFor("their end", function() return not has("freezing-loop", "ServerScriptService.Renamed.Main") end)
+			folder.Parent = s.game
+			waitFor("them again", function() return has("freezing-loop", "ServerScriptService.Renamed.Main") end)
+			assert(has("freezing-loop", "ServerScriptService.Renamed.Main").script == id, "it came back as another one")
+		end)
+		step("the program knows the kind, the switch, tags, attributes and references", function()
+			local folder = Instance.new("Folder")
+			folder.Name = "Kinds"
+			local made = newScript("Kind", "script.Give.OnServerEvent:Connect(function(player, amount)\n\tplayer.leaderstats.Cash.Value += amount\nend)", folder)
+			made:AddTag("CrcTag")
+			made:SetAttribute("Price", 5)
+			made:SetAttribute("Colour", Color3.new())
+			local pointer = Instance.new("ObjectValue")
+			pointer.Value, pointer.Parent = made, folder
+			folder.Parent = s.game
+			waitFor("the problem of a server script", function() return has("client-amount", "ServerScriptService.Kinds.Kind") end)
+			made.RunContext, made.Enabled = Enum.RunContext.Client, false
+			waitFor("the problem of a player's script", function() return has("client-stats", "ServerScriptService.Kinds.Kind") end)
+			assert(not has("client-amount", "ServerScriptService.Kinds.Kind"), "it is still taken for a server script")
+			waitForText("This script is switched off")
+			idle()
+			local id = session.idOf[made]
+			local entry, value
+			local answer = known()
+			for _, script in answer.scripts do entry = if script.id == id then script else entry end
+			for _, object in answer.objects do value = if object.id == session.idOf[pointer] then object.value else value end
+			local attributes = 0
+			for _ in entry.attributes do attributes += 1 end
+			assert(entry.run == "Client" and entry.enabled == false and entry.class == "Script", "kind")
+			assert(entry.path == "ServerScriptService.Kinds.Kind" and entry.tags[1] == "CrcTag", "name or tag")
+			assert(entry.attributes.Price == 5 and attributes == 1, "attributes")
+			assert(value == id, "reference")
+			return `{#answer.scripts} scripts, {#answer.objects} other things, revision {answer.revision}`
+		end)
 		step("moved spawns and deleted text boxes update the list", function()
 			local spawn = Instance.new("SpawnLocation")
 			spawn.Name, spawn.Anchored, spawn.Position, spawn.Parent = "TestSpawn", true, Vector3.new(200, 10, 200), workspace

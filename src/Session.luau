@@ -10,36 +10,49 @@ local Paths = require("./Paths")
 local Program = require("./Program")
 local Report = require("./Report")
 local Scanner = require("./Scanner")
+local Tree = require("./Tree")
 
 local Session = {}
 Session.__index = Session
 
 local MOST_UNDO = 50
+-- What left the game keeps its number for a while, because Undo in Studio brings the same thing back.
+local MOST_GONE = 500
 
 type Change = { target: any, before: string, after: string }
 -- What was changed together. `name` is what Studio's own history calls the step.
 type Batch = { name: string, changes: { Change } }
-type Known = Scanner.Known
+-- One script, as the checker program knows it. It is never changed, only replaced. `text` is the number of this version
+-- of its source, and `twin` tells it apart from others with the same path: see twinOf.
+type Known = { target: any, source: string, path: string, text: number, twin: number }
 type Set = { [Instance]: boolean }
 export type Session = typeof(setmetatable({} :: {
 	-- What the last scan found. `update` keeps it the same as the game.
 	check: string, -- The program's name for this check. Empty before the first one.
-	known: { [number]: Known }, -- By the number that the program knows each script by.
-	idOf: { [Instance]: number },
-	lastId: number,
+	known: { [number]: Known }, -- Every script that can be read, by its number.
+	tree: { [number]: Tree.Entry }, -- These scripts and everything around them.
 	watched: { Instance },
 	isWatched: Set,
 	unreadable: Set,
 	things: Scanner.Things,
-	-- What the program and the list of findings don't know yet. This is kept until both do, so nothing gets lost
-	-- when the program is away.
+	-- What the program has. This only changes when it answered, so nothing gets lost when it is away.
+	sent: { [number]: { mark: string, text: number? } },
+	revision: number, -- How often something was sent.
+	count: number, -- How many scripts the program has.
+	-- What the list of findings doesn't know yet.
 	changed: Set,
-	unsent: { [number]: boolean },
-	unremoved: { [number]: boolean },
 	isStale: boolean,
+
+	-- Numbers for things in the game. They stay the same for as long as the window is open.
+	idOf: { [Instance]: number },
+	lastId: number,
+	lastText: number,
+	twins: { [string]: { last: number, of: { [number]: number } } },
+	gone: { Instance }, -- The last ones that left the game.
 
 	events: { Program.Item }, -- From the last playtest.
 	findings: { any },
+	late: { [string]: boolean }, -- Findings for a text that changed since, by key: whether they were new.
 	checked: boolean, -- Whether there was a check before, so that something can be new.
 	scripts: number,
 	unread: number,
@@ -52,52 +65,164 @@ export type Session = typeof(setmetatable({} :: {
 -- The part of a session that belongs to one scan.
 local function newScan(): any
 	return {
-		check = "", known = {}, idOf = {}, lastId = 0, watched = {}, isWatched = {}, unreadable = {}, things = { items = {}, objects = {}, numbers = {} },
-		changed = {}, unsent = {}, unremoved = {}, isStale = false,
+		check = "", known = {}, tree = {}, watched = {}, isWatched = {}, unreadable = {}, things = { items = {}, objects = {}, numbers = {} },
+		sent = {}, revision = 0, count = 0, changed = {}, isStale = false,
 	}
 end
 
 function Session.new(): Session
 	local self = newScan()
 	self.events, self.findings, self.checked, self.scripts, self.unread, self.done, self.undone = {}, {}, false, 0, 0, {}, {}
-	self.steps, self.lastStep = {}, 0
+	self.steps, self.lastStep, self.late = {}, 0, {}
+	self.idOf, self.lastId, self.lastText, self.twins, self.gone = {}, 0, 0, {}, {}
 	return setmetatable(self, Session) :: any
 end
 
 local function doNothing() end
 
+local function numberOf(self: Session, object: Instance): number
+	local id = self.idOf[object]
+	if not id then
+		self.lastId += 1
+		id = self.lastId
+		self.idOf[object] = id
+	end
+	return id
+end
+
+-- Things of one kind can have the same name in the same place. The first one gets 1, the next one 2. A number is
+-- never used again for another one, so that an ignored problem can't hide the same problem somewhere else.
+local function twinOf(self: Session, object: Instance, path: string): number
+	local key, id = `{object.ClassName}|{path}`, numberOf(self, object)
+	local twins = self.twins[key]
+	if not twins then
+		twins = { last = 0, of = {} }
+		self.twins[key] = twins
+	end
+	if not twins.of[id] then
+		twins.last += 1
+		twins.of[id] = twins.last
+	end
+	return twins.of[id]
+end
+
 local function watch(self: Session, object: Instance)
 	if not self.isWatched[object] then
 		self.isWatched[object] = true
 		table.insert(self.watched, object)
+		twinOf(self, object, Scanner.pathOf(object))
 	end
 end
 
--- Sends the program what it doesn't know yet. A script that is too large to send counts as one that can't be read.
-local function sendChanges(self: Session, sent: ((number, number) -> ())?)
-	local gone, scripts = {}, {}
-	for id in self.unremoved do
-		table.insert(gone, id)
+-- Notes that something isn't in the game any more.
+local function leave(self: Session, object: Instance)
+	table.insert(self.gone, object)
+	if #self.gone > MOST_GONE then
+		local oldest = table.remove(self.gone, 1) :: Instance
+		if not oldest:IsDescendantOf(game) then
+			self.idOf[oldest] = nil
+		end
 	end
-	for id in self.unsent do
-		local item = self.known[id]
-		table.insert(scripts, { id = id, name = Program.clean(item.target.Name), path = item.path, source = Program.clean(item.source) })
+end
+
+local function know(self: Session, target: any, source: string, path: string)
+	local id = numberOf(self, target)
+	local old = self.known[id]
+	if not old or old.source ~= source then
+		self.lastText += 1
+	end
+	local text = if old and old.source == source then old.text else self.lastText
+	self.known[id] = { target = target, source = source, path = path, text = text, twin = twinOf(self, target, path) }
+end
+
+-- Looks at the scripts and what is around them. Returns whether anything is different from the last look.
+local function lookAround(self: Session, step: () -> ()): boolean
+	local objects = {}
+	for _, object in self.watched do
+		if Scanner.isScript(object) or Tree.isTracked(object) then
+			table.insert(objects, object)
+		end
+	end
+	local old = self.tree
+	local tree, isDifferent = Tree.look(objects, old, function(object)
+		return numberOf(self, object)
+	end, step)
+	self.tree = tree
+	for id, entry in old do
+		if not tree[id] then
+			leave(self, entry.target)
+		end
+	end
+	return isDifferent
+end
+
+-- Takes over everything that a scan found.
+local function takeAll(self: Session, found: Scanner.Found, step: () -> ())
+	for _, object in found.watched do
+		watch(self, object)
+	end
+	for _, read in found.known do
+		know(self, read.target, read.source, Scanner.pathOf(read.target))
+	end
+	self.unreadable = found.unreadable
+	lookAround(self, step)
+end
+
+-- Sends the program what it doesn't know yet. A script that is too large to send counts as one that can't be read.
+local function sendChanges(self: Session, progress: ((number, number) -> ())?)
+	local scripts, objects, gone = {}, {}, {}
+	local new: { [number]: { mark: string, text: number? } } = {}
+	local count = 0
+	for id, entry in self.tree do
+		local item, before = self.known[id], self.sent[id]
+		count += if item then 1 else 0
+		local text = if item then item.text else nil
+		if before and before.mark == entry.mark and before.text == text then
+			continue
+		end
+		new[id] = { mark = entry.mark, text = text }
+		local message: any = table.clone(entry.thing)
+		message.text = text
+		if item and not (before and before.text == text) then
+			message.source = Paths.clean(item.source)
+		end
+		table.insert(if item then scripts else objects, message)
+	end
+	for id in self.sent do
+		if not self.tree[id] then
+			table.insert(gone, id)
+		end
+	end
+	if next(new) == nil and #gone == 0 then
+		return
 	end
 	table.sort(scripts, function(a, b)
 		return a.id < b.id
 	end)
-	if #gone > 0 then
-		Program.remove(self.check, gone)
-		table.clear(self.unremoved)
+	self.revision += 1
+	-- If this stops halfway, nobody knows what the program has of these.
+	for id in new do
+		self.sent[id] = { mark = "" }
 	end
-	local refused = Program.send(self.check, scripts, if sent then function(count)
-		sent(count, #scripts)
+	for _, id in gone do
+		self.sent[id] = { mark = "" }
+	end
+	local refused = Program.send(self.check, self.revision, scripts, objects, gone, if progress then function(done)
+		progress(done, #scripts)
 	end else nil)
-	table.clear(self.unsent)
-	for _, script in refused do
-		local target = self.known[script.id].target
-		self.known[script.id], self.idOf[target] = nil, nil
-		self.unreadable[target] = true
+	for id, state in new do
+		self.sent[id] = state
+	end
+	for _, id in gone do
+		self.sent[id] = nil
+	end
+	self.count = count
+	if #refused > 0 then
+		for _, script in refused do
+			self.unreadable[self.known[script.id].target] = true
+			self.known[script.id], self.sent[script.id] = nil, nil
+		end
+		sendChanges(self) -- They can still have other scripts inside.
 	end
 end
 
@@ -106,25 +231,56 @@ end
 local function recheck(self: Session, started: boolean?)
 	local items = table.clone(self.things.items)
 	table.move(self.events, 1, #self.events, #items + 1, items)
-	local answer = Program.check(self.check, self.things.numbers, items)
-	local before = {}
+	local answer = Program.check(self.check, self.revision, self.count, self.things.numbers, items)
+	local before = self.late
 	for _, finding in self.findings do
 		before[Report.key(finding)] = finding.new
 	end
+	-- The person can go on typing while the program works. What it says about an older text could be at another line
+	-- by now, or solved, so it is left out, and the next look asks again.
+	local isSame: { [Known]: boolean } = {}
+	local function isLate(place: any): boolean
+		local item = self.known[place.script]
+		if not place.text then
+			return false -- It isn't about a text.
+		elseif not item or item.text ~= place.text then
+			return true
+		end
+		if isSame[item] == nil then
+			isSame[item] = item.target:IsDescendantOf(game) and Scanner.read(item.target) == item.source
+			if not isSame[item] then
+				self.changed[item.target] = true
+			end
+		end
+		return not isSame[item]
+	end
+	local findings, late = {}, {}
 	for _, finding in answer.findings do
 		local item = self.known[finding.script]
+		local isOld = isLate(finding)
 		finding.item = item
 		finding.target = if item then item.target else self.things.objects[finding.object]
+		finding.twin = if item then item.twin elseif finding.target then twinOf(self, finding.target, finding.where) else nil
 		for _, step in finding.path or {} do
-			step.target = self.known[step.script].target
+			isOld = isLate(step) or isOld
+			local on = self.known[step.script]
+			if on then
+				step.target, step.twin = on.target, on.twin
+			end
 		end
 		-- A script with odd bytes was sent with question marks instead, so its fix would damage it.
-		finding.fixable = finding.edits ~= nil and item ~= nil and Program.clean(item.source) == item.source
-		local wasNew = before[Report.key(finding)]
+		finding.fixable = finding.edits ~= nil and item ~= nil and Paths.clean(item.source) == item.source
+		local key = Report.key(finding)
+		local wasNew = before[key]
 		finding.new = self.checked and (wasNew == nil or (wasNew and not started))
+		if not isOld then
+			table.insert(findings, finding)
+		elseif wasNew ~= nil then
+			late[key] = finding.new
+		end
 	end
-	self.checked, self.isStale = true, false
-	self.findings, self.scripts, self.unread = answer.findings, answer.scripts, 0
+	self.checked, self.isStale, self.late = true, false, late
+	self.findings, self.scripts, self.unread = findings, answer.scripts, 0
 	for _, item in self.things.items do
 		self.unread += if item.rule == "unread-script" then 1 else 0
 	end
@@ -140,17 +296,14 @@ function Session.scan(self: Session, step: (number) -> (), sent: (number, number
 			step(#found.known)
 		end)
 		local scan = newScan()
-		scan.check, scan.lastId, scan.unreadable = check, #found.known, found.unreadable
-		for id, item in found.known do
-			scan.known[id], scan.idOf[item.target], scan.unsent[id] = item, id, true
-		end
+		scan.check = check
 		for name, value in scan do
 			old[name] = (self :: any)[name];
 			(self :: any)[name] = value
 		end
-		for _, object in found.watched do
-			watch(self, object)
-		end
+		takeAll(self, found, function()
+			step(#found.known)
+		end)
 		sent(0, #found.known)
 		sendChanges(self, sent)
 		self.things = Scanner.check(self.watched, self.unreadable, Objects.world(), function()
@@ -160,6 +313,11 @@ function Session.scan(self: Session, step: (number) -> (), sent: (number, number
 	end)
 	if ok then
 		check = old.check
+		for id, entry in old.tree do
+			if not self.tree[id] then
+				leave(self, entry.target)
+			end
+		end
 	else
 		for name, value in old do
 			(self :: any)[name] = value
@@ -185,28 +343,22 @@ end
 
 -- Notes what became of one thing in the game.
 local function takeOver(self: Session, target: Instance)
-	local id = self.idOf[target]
+	local id = self.idOf[target] or 0
 	local isHere = target:IsDescendantOf(game)
 	local source = if isHere and Scanner.isScript(target) then Scanner.read(target) else nil
 	if isHere and Scanner.isWorthALook(target) then
 		watch(self, target)
 	end
 	self.unreadable[target] = if isHere and Scanner.isScript(target) and not source then true else nil
+	local old = self.known[id]
 	if source then
-		local old, path = self.known[id or 0], Scanner.pathOf(target)
-		if old and old.source == source and old.path == path then
-			return
+		local path = Scanner.pathOf(target)
+		if not old or old.source ~= source or old.path ~= path then
+			know(self, target, source, path)
+			self.isStale = true
 		end
-		if not id then
-			self.lastId += 1
-			id = self.lastId
-			self.idOf[target] = id
-		end
-		self.known[id], self.unsent[id] = { target = target, source = source, path = path }, true
-		self.isStale = true
-	elseif id then
-		self.known[id], self.idOf[target], self.unsent[id] = nil, nil, nil
-		self.unremoved[id] = true
+	elseif old then
+		self.known[id] = nil
 		self.isStale = true
 	end
 end
@@ -214,17 +366,13 @@ end
 -- The program was opened again and knows nothing, so it gets everything once more.
 local function startAgain(self: Session)
 	self.check = Program.start()
-	self.isStale = true
-	table.clear(self.unremoved)
-	for id in self.known do
-		self.unsent[id] = true
-	end
+	self.isStale, self.sent, self.revision = true, {}, 0
 end
 
 -- Runs something that needs the program, and once more if the program was restarted.
 local function withProgram(self: Session, work: () -> ())
 	local ok, problem = pcall(work)
-	if not ok and problem == Program.RESTARTED then
+	if not ok and Program.isLost(problem) then
 		startAgain(self)
 		work()
 	elseif not ok then
@@ -261,9 +409,13 @@ function Session.update(self: Session, changed: { [Instance]: boolean }, step: (
 			table.insert(watched, object)
 		else
 			self.isWatched[object], self.unreadable[object] = nil, nil
+			leave(self, object)
 		end
 	end
 	self.watched = watched
+	if lookAround(self, pause) then
+		self.isStale = true
+	end
 	local updated = false
 	withProgram(self, function()
 		if self.isStale then
@@ -283,15 +435,22 @@ end
 
 -- Adds what happened in a playtest to the list. Each playtest replaces the one before.
 function Session.setEvents(self: Session, events: { any })
-	local byPath: { [string]: number } = {}
+	-- The first script with each path, and how many there are.
+	local byPath: { [string]: { id: number, count: number } } = {}
 	for id, item in self.known do
-		byPath[item.path] = id
+		local same = byPath[item.path] or { id = id, count = 0 }
+		byPath[item.path] = { id = math.min(id, same.id), count = same.count + 1 }
 	end
 	self.events = {}
 	for _, event in events do
 		if type(event) == "table" and type(event.rule) == "string" and type(event.where) == "string" then
-			local where = Paths.original(event.where)
-			table.insert(self.events, { rule = event.rule, where = where, line = tonumber(event.line), note = event.note, script = byPath[where] })
+			local where, note = Paths.original(event.where), event.note
+			local found = byPath[where]
+			if found and found.count > 1 then
+				-- An error only has the name in it.
+				note = `{note or ""}\n{found.count} scripts have this name, so it can also be about another one of them.`
+			end
+			table.insert(self.events, { rule = event.rule, where = where, line = tonumber(event.line), note = note, script = if found then found.id else nil })
 		end
 	end
 	self.isStale = true
@@ -304,25 +463,19 @@ function Session.inspect(root: Instance): { any }
 	local objects = root:GetDescendants()
 	table.insert(objects, root)
 	Scanner.collect(objects, found, doNothing)
-	local things = Scanner.check(found.watched, found.unreadable, nil, doNothing)
-	local check = Program.start()
-	local ok, answer = pcall(function()
-		local scripts = {}
-		for id, item in found.known do
-			scripts[id] = { id = id, name = Program.clean(item.target.Name), path = item.path, source = Program.clean(item.source) }
-		end
-		Program.send(check, scripts)
-		return Program.check(check, things.numbers, things.items)
+	local one = Session.new()
+	takeAll(one, found, doNothing)
+	one.check = Program.start()
+	local ok, problem = pcall(function()
+		sendChanges(one)
+		one.things = Scanner.check(one.watched, one.unreadable, nil, doNothing)
+		recheck(one)
 	end)
-	pcall(Program.finish, check)
+	pcall(Program.finish, one.check)
 	if not ok then
-		error(answer, 0)
+		error(problem, 0)
 	end
-	for _, finding in answer.findings do
-		local item = found.known[finding.script]
-		finding.target = if item then item.target else things.objects[finding.object]
-	end
-	return answer.findings
+	return one.findings
 end
 
 -- Changes ----------------------------------------------------------------------
@@ -330,13 +483,13 @@ end
 -- Studio's history never keeps the text of a script, so its own Undo can't bring that back. But it tells the name of
 -- the step that it undoes, and then `follow` moves the text. For a step there has to be a change that Studio does keep:
 -- an attribute that is there for a moment. Nothing of it stays in the game.
-local MARK, MARK_SECONDS = "ChatRuleCheckerStep", 0.1
+local MARK_SECONDS = 0.1
 
 local function mark(name: string)
 	local place = game:GetService("ServerStorage")
-	place:SetAttribute(MARK, name)
+	place:SetAttribute(Tree.MARK, name)
 	pcall(task.wait, MARK_SECONDS)
-	place:SetAttribute(MARK, nil)
+	place:SetAttribute(Tree.MARK, nil)
 end
 
 -- Makes a change to the game one step for Studio's own Undo. `work` returns whether it did anything.
@@ -446,9 +599,9 @@ function Session.fix(self: Session, findings: { any }, step: ((number) -> ())?):
 		if #round == 0 then
 			return false
 		end
-		local answered, good = pcall(Program.tryFixes, self.check, ids)
+		local answered, good = pcall(Program.tryFixes, self.check, self.revision, ids)
 		if not answered then
-			if good ~= Program.RESTARTED or wasRestarted then
+			if not Program.isLost(good) or wasRestarted then
 				error(good, 0)
 			end
 			wasRestarted = true

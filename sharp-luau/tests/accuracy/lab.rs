@@ -49,8 +49,14 @@ const CLASSES: [&str; 3] = ["Script", "LocalScript", "ModuleScript"];
 
 /// Reads a game. Every mistake in the file gives an error, so that no label is lost quietly.
 pub fn parse(name: &str, text: &str) -> Result<Game, String> {
-    let mut game =
-        Game { name: name.into(), family: String::new(), scripts: vec![], classes: vec![], labels: vec![], uncovered: vec![] };
+    let mut game = Game {
+        name: name.into(),
+        family: String::new(),
+        scripts: vec![],
+        classes: vec![],
+        labels: vec![],
+        uncovered: vec![],
+    };
     let mut about = false;
     let mut line_in_script = 0;
     for (index, line) in text.lines().enumerate() {

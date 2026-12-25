@@ -3,13 +3,13 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const read = (name) => readFileSync(new URL(`src/${name}.luau`, import.meta.url), "utf8").replaceAll("\r\n", "\n");
 // Each file only uses the ones before it.
-const modules = ["Cleaner", "Paths", "Settings", "Program", "Fixes", "Report", "Objects", "Scanner", "Session", "Watcher", "Playtest", "Look", "Controls", "ProblemsPage", "SettingsPage", "HelpPage", "Window"];
+const modules = ["Cleaner", "Paths", "Settings", "Program", "Fixes", "Report", "Objects", "Tree", "Scanner", "Session", "Watcher", "Playtest", "Look", "Controls", "ProblemsPage", "SettingsPage", "HelpPage", "Window"];
 // Inside the plugin there is one script, so each file becomes a block, and "require" becomes its result.
 const types = new Set();
 for (const name of modules) {
 	for (const [, type] of read(name).matchAll(/^export type (\w+)/gm)) types.add(`${name}.${type}`);
 }
-const inline = (source) => source.replace(/^--!optimize 2\n/, "").replace(/require\("\.\/(\w+)"\)/g, "$1Module").replace(/^export type/gm, "type").replace(/\b(Program|Fixes|Report|Scanner|Session|Settings|Objects|Cleaner|Controls)\.([A-Z]\w+)\b(?!\s*[(.])/g, (all, module, name) => (types.has(`${module}.${name}`) ? "any" : all));
+const inline = (source) => source.replace(/^--!optimize 2\n/, "").replace(/require\("\.\/(\w+)"\)/g, "$1Module").replace(/^export type/gm, "type").replace(/\b(Program|Fixes|Report|Scanner|Tree|Session|Settings|Objects|Cleaner|Controls)\.([A-Z]\w+)\b(?!\s*[(.])/g, (all, module, name) => (types.has(`${module}.${name}`) ? "any" : all));
 
 let bundle = "--!optimize 2\n-- Chat Rule Checker. Free and open source (MIT OR Apache-2.0). It only changes a script when you press Apply.\n\n";
 for (const name of modules) {

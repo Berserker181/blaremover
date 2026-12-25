@@ -125,6 +125,19 @@ These replace anything above that says otherwise.
 - **`if local` and `while local`** are read like any other code.
 - **Left out on purpose:** templates for building things. The plugin reads a game and changes script text, nothing else. Undo steps aren't kept after Studio closes, because the scripts may have changed in the meantime.
 
+## Protocol 4 (2026-12-25)
+
+How the plugin and the program talk. `sharp-luau/src/server.rs` has every request, and `src/Tree.luau` what is said about a thing.
+
+- **Everything has a number.** Before, a script was its name and path, so two scripts called Main in one folder were one. Now each script and each folder around it has a number that stays the same while the window is open, also after a new name, a move, a delete with Undo, or another check. A finding names the number. The full name is only for people, and the program puts it together from the tree. So a renamed folder is one small message.
+- **Names that are there twice** get "(number 2 with this name)" on the list, and in the key of an ignored problem. The first one has no addition, so what was ignored before still is. The numbers follow the order in the game. After a restart of Studio they are counted again: if the first of two was deleted, the second one is then the first. A problem that was ignored in the second one comes back then.
+- **Every text has a version, and every change a revision.** The program refuses a message that is older than what it has, and a check for a state that it doesn't have (409). Then the plugin sends everything again. The plugin refuses an answer about another check or revision. A finding, or a step of it, in a script whose text changed in the meantime isn't shown: the next look asks again.
+- **What the program knows about a script:** class, RunContext, whether it is on, what it is in, tags, and attributes with plain values. Of other things: what is around scripts, remotes and bindables, and what an ObjectValue points to. The checks use the class, RunContext, switch and service. Tags, attributes and references are there for later checks.
+- **Versions.** The program knows protocol 3 and 4, because Studio only loads a new plugin when it starts again. The plugin only knows 4, because opening the program is what installs the plugin. If they have nothing in common, the message says which one is old and what to do.
+- **Windows stay apart.** Each window makes up a name for itself, and each check has a name that can't be guessed. A window can have four checks, and pushes out its own oldest one, not those of others. A game that isn't published has no number, and its name can be the same, so neither is used to tell games apart.
+- **A playtest finds its window** by when its process of Studio started, by two clocks ([testing.md](testing.md)). If that fits two windows, nobody gets the news, and the plugin says so. Tests with several players run in processes of their own, so their errors aren't shown.
+- **No password between plugin and program.** The program only listens on this computer, and refuses web pages (they can't send our header without asking, and send an origin). Another program of the same person could read a password out of the plugin's file, or the game itself, so it would only look safe.
+
 ## The panel (2026-12-25)
 
 - **Studio's colours, not ours.** Surfaces, lines and text are mixed from the theme's own background and text colours, and repainted when the theme changes. Text is moved towards black or white until it has a contrast of at least 4.5 to 1.
@@ -153,6 +166,7 @@ These replace anything above that says otherwise.
 
 - `src/Plugin.luau`: starts everything and connects the parts
 - `src/Session.luau`: the checked game: what the program knows, the findings, fixes, undo and redo
+- `src/Tree.luau`: what the program is told about each script and what is around it
 - `src/Scanner.luau`, `src/Objects.luau`: read the game: scripts, text boxes, spawns and tools
 - `src/Watcher.luau`: notices changes while the person works
 - `src/Playtest.luau`: the part that runs inside a playtest
@@ -165,7 +179,7 @@ These replace anything above that says otherwise.
 - `src/Controls.luau`: buttons, switches, cards, tips and questions, all in one style
 - `src/Look.luau`: colours from Studio's theme, text sizes and motion
 - `src/Paths.luau`, `src/Cleaner.luau`: names of places in the game, and cleaning up
-- `sharp-luau/src/server.rs`: answers the plugin
+- `sharp-luau/src/server.rs`: answers the plugin. `server/snapshot.rs` is what it knows about a game, and `server/playtests.rs` carries the news of playtests
 - `sharp-luau/src/studio.rs`: puts the plugin into Studio
 - `sharp-luau/src/bin/ChatRuleChecker.rs`: the download for Windows
 - `sharp-luau/src/game/`: the checks

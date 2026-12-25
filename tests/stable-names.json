@@ -98,6 +98,7 @@
 		"watch"
 	],
 	"fields for the plugin": [
+		"/check check",
 		"/check findings",
 		"/check findings.code",
 		"/check findings.edits",
@@ -115,17 +116,21 @@
 		"/check findings.path.code",
 		"/check findings.path.line",
 		"/check findings.path.script",
+		"/check findings.path.text",
 		"/check findings.path.where",
 		"/check findings.rule",
 		"/check findings.script",
+		"/check findings.text",
 		"/check findings.title",
 		"/check findings.todo",
 		"/check findings.where",
 		"/check findings.why",
+		"/check revision",
 		"/check scripts",
 		"/fix good",
 		"/scripts scripts",
-		"/start check"
+		"/start check",
+		"/start protocol"
 	],
 	"fields of check --json": [
 		"column",

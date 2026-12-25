@@ -23,11 +23,6 @@ local LONGEST_NOTE = 300
 local ROOM = 10
 local REMOTE = "ChatRuleCheckerPlaytest"
 
--- The same name in the playtest and in the window where the game is made.
-function Playtest.place(): string
-	return tostring(game.PlaceId)
-end
-
 -- Turns an error into something to show. Returns nil for errors that aren't from a script in the game.
 function Playtest.readError(message: string, trace: string, source: Instance?): any?
 	-- "ServerScriptService.Shop:12: attempt to index nil", where the first part can be a module.
@@ -153,7 +148,6 @@ local function openWay(cleaner: Cleaner.Cleaner, tell: (any) -> ())
 end
 
 function Playtest.watch(cleaner: Cleaner.Cleaner)
-	local place = Playtest.place()
 	local waiting: { any } = {}
 	local seen: { [string]: boolean } = {}
 	local count, running = 0, true
@@ -205,7 +199,7 @@ function Playtest.watch(cleaner: Cleaner.Cleaner)
 				waiting = {}
 				local isTold = pcall(function()
 					if isServer then
-						Program.report(place, events)
+						Program.report(events)
 					else
 						LocalizationService:WaitForChild(REMOTE, 10):FireServer(events)
 					end

@@ -87,6 +87,8 @@ Studio's. It refuses to run while another checker runs.
 | `tests/plugin-tests.luau` | The finished plugin in a stand-in for Studio (`tests/fake-studio.luau`), against the real checker: press this, expect that on screen |
 | `tests/studio-check.luau` | The finished plugin in the real Studio |
 | `tests/accuracy/` | The accuracy lab: labelled examples, games and public projects. Its README explains it |
+| `sharp-luau/tests/protocol.rs` | What the plugin and the program promise each other: versions, late messages, several windows, playtests |
+| `sharp-luau/tests/context.rs` | The same text in each kind of script and place |
 | `sharp-luau/tests/work.rs` | How much a check does: scripts read, functions followed, and steps. The numbers have to be exactly the same |
 | `sharp-luau/tests/names.rs` | The names that saved settings and other programs depend on, in `tests/stable-names.json` |
 | `tests/agreement/` | Cases for comparing our interpreter with official Luau |
@@ -146,6 +148,35 @@ Playtests:
 - The server's output doesn't have the errors of the player's scripts.
 - `LogService:GetLogHistory` has them: the error, then `Stack Begin`, a line for each place, and `Stack End`. It keeps
   the newest 512 lines, so in a game that prints more than that at once, the first errors can be lost.
+
+- A playtest runs in the same process as the window that started it. `now - elapsedTime()` (when the process started) was
+  the same for the window, the server and the player within 2 ms, and `os.clock() - elapsedTime()` within 3 ms. Two
+  windows that were opened together differed by 18 ms in the first and 733 ms in the second.
+- Nothing else tells which window a playtest belongs to: `PlaceId` and `GameId` are 0 in a game that isn't published,
+  `JobId` is empty, and `game.Name` is "Game" on the server. Settings of plugins are shared by all windows, and the last
+  writer wins.
+- A test with several players opens new processes, so it doesn't lead back to its window. `EditModeActive` doesn't change
+  either. The plugin shows nothing from such a test.
+- `Changed` on a script tells about `Enabled`, `RunContext` and `Name`. It also names `Source` when that is the same.
+
+### Which scripts run where
+
+Measured with one script of each kind in each place, in two windows. A script that is switched off never ran.
+
+| Kind | Runs on | Where |
+|---|---|---|
+| `Script`, RunContext Legacy | server | Workspace and ServerScriptService, also inside models and tools. Copies in a player's Backpack, PlayerGui and character run on the server too. Not in StarterPlayerScripts, ReplicatedStorage, ServerStorage, ReplicatedFirst or Lighting |
+| `Script`, RunContext Server | server | everywhere, also in ServerStorage. Twice in StarterGui, StarterPack and StarterCharacterScripts: the original and the copy |
+| `Script`, RunContext Client | player | everywhere except ServerScriptService and ServerStorage. Twice in those three and in StarterPlayerScripts |
+| `LocalScript` | player | ReplicatedFirst, and the copies in PlayerGui, Backpack, PlayerScripts and the character. Never in Workspace, a storage or a service for the server |
+
+What the checks assume from this (`sharp-luau/src/game/side.rs`):
+
+- The class and the RunContext decide between server and player, whatever the text says. A LocalScript in a place where it
+  never runs still counts as a player's script: something may move it.
+- A module can be used by both sides. Only one in ServerScriptService or ServerStorage counts as the server's.
+- If the kind isn't known, as with files on the command line, `LocalPlayer` in the text means a player's script.
+- A script that is switched off is checked like any other, and its problems say that it is off. Code can turn it on.
 
 Windows of plugins:
 

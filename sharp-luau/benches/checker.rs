@@ -57,7 +57,9 @@ fn game(size: usize) -> Game {
 }
 
 fn scripts(game: &Game) -> Vec<Script<'_>> {
-    game.iter().map(|(name, source)| Script { name: Some(name), path: Some(name), source, ..Script::default() }).collect()
+    game.iter()
+        .map(|(name, source)| Script { name: Some(name), path: Some(name), source, ..Script::default() })
+        .collect()
 }
 
 /// The middle one of a few times, in milliseconds, and the last result.
@@ -96,12 +98,16 @@ fn send(server: &Server, name: &Json, game: &[(String, String)], first: usize) {
         map([
             ("id", (first + index).into()),
             ("name", name.into()),
-            ("path", name.into()),
+            ("class", "ModuleScript".into()),
+            ("parent", 0.into()),
+            ("text", source.len().into()),
             ("source", source.as_str().into()),
         ])
     };
     let scripts = game.iter().enumerate().map(script).collect();
-    ask(server, "/scripts", &map([("check", name.clone()), ("scripts", Json::List(scripts))]));
+    let service = map([("id", 0.into()), ("name", "Game".into()), ("class", "ReplicatedStorage".into())]);
+    let body = [("check", name.clone()), ("scripts", Json::List(scripts)), ("objects", Json::List(vec![service]))];
+    ask(server, "/scripts", &map(body));
 }
 
 fn answer(server: &Server, name: &Json) -> usize {
@@ -111,7 +117,7 @@ fn answer(server: &Server, name: &Json) -> usize {
 }
 
 fn open(server: &Server, game: &Game) -> Json {
-    let name = ask(server, "/start", &map([("protocol", 3.into())])).get("check").expect("a name").clone();
+    let name = ask(server, "/start", &map([("protocol", 4.into())])).get("check").expect("a name").clone();
     for (index, part) in game.chunks(60).enumerate() {
         send(server, &name, part, index * 60 + 1);
     }
@@ -172,7 +178,9 @@ fn growth(n: usize, only: &str) {
         }
         _ => panic!("unknown: {only}"),
     };
-    let (ms, found) = measure(1, |_| check(&[Script { name: Some("A"), path: Some("A"), source: &source, ..Script::default() }], &[]).len());
+    let (ms, found) = measure(1, |_| {
+        check(&[Script { name: Some("A"), path: Some("A"), source: &source, ..Script::default() }], &[]).len()
+    });
     say(only, n, ms, found);
 }
 

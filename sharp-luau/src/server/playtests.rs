@@ -5,8 +5,6 @@
 //! What both can see is when their process started, by two clocks. That is what brings them together here.
 //! If the news could belong to more than one window, nobody gets it: no news is better than wrong news.
 
-use std::collections::BTreeMap;
-
 use super::{refuse, Answer, MISSING};
 use crate::json::{map, Json};
 
@@ -50,17 +48,19 @@ enum From {
 
 #[derive(Default)]
 pub struct Playtests {
-    windows: BTreeMap<String, Process>,
+    /// The one that was heard last is at the end.
+    windows: Vec<(String, Process)>,
     news: Vec<(From, Vec<Json>)>,
 }
 
 impl Playtests {
     /// Notes which process a window is in.
     pub fn meet(&mut self, window: &str, process: Process) {
-        if self.windows.len() >= MOST_WINDOWS && !self.windows.contains_key(window) {
-            self.windows.pop_first();
+        self.windows.retain(|(name, _)| name != window);
+        if self.windows.len() >= MOST_WINDOWS {
+            self.windows.remove(0);
         }
-        self.windows.insert(window.to_owned(), process);
+        self.windows.push((window.to_owned(), process));
     }
 
     fn from(body: &Json) -> Option<From> {
@@ -108,7 +108,7 @@ impl Playtests {
                 self.news.push((from, events));
                 continue;
             }
-            let fits_other = |(name, process): (&String, &Process)| {
+            let fits_other = |(name, process): &(String, Process)| {
                 Some(name.as_str()) != window && matches!(&from, From::Process(from) if from.is(*process))
             };
             if self.windows.iter().any(fits_other) {
