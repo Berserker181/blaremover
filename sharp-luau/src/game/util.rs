@@ -211,15 +211,20 @@ const LISTS: &[(Words, &[&str])] = &[
     (INSPECTS, &["check", "valid", "verify", "schema", "shape", "matches"]),
 ];
 
+/// Does something with the name in small letters. This is asked so often that most names don't get memory of their own.
+fn in_small<R>(name: &str, work: impl FnOnce(&str) -> R) -> R {
+    let mut room = [0; 48];
+    let Some(small) = room.get_mut(..name.len()) else { return work(&name.to_ascii_lowercase()) };
+    small.copy_from_slice(name.as_bytes());
+    small.make_ascii_lowercase();
+    work(std::str::from_utf8(small).expect("the same letters"))
+}
+
 pub fn words_of(name: &str) -> Words {
-    let lower = name.to_ascii_lowercase();
-    let mut found = 0;
-    for (bit, words) in LISTS {
-        if words.iter().any(|word| lower.contains(word)) {
-            found |= bit;
-        }
-    }
-    found
+    in_small(name, |lower| {
+        let is_in = |words: &[&str]| words.iter().any(|word| lower.contains(word));
+        LISTS.iter().filter(|(_, words)| is_in(words)).fold(0, |found, (bit, _)| found | bit)
+    })
 }
 
 pub fn has(name: &str, list: Words) -> bool {
@@ -227,8 +232,7 @@ pub fn has(name: &str, list: Words) -> bool {
 }
 
 pub fn has_any(name: &str, words: &[&str]) -> bool {
-    let lower = name.to_ascii_lowercase();
-    words.iter().any(|word| lower.contains(word))
+    in_small(name, |lower| words.iter().any(|word| lower.contains(word)))
 }
 
 pub fn is_money(name: &str) -> bool {

@@ -1,10 +1,76 @@
 //! What a script means, in a form that is small and can go to another thread: the syntax tree can't.
 //!
-//! It is made from the one tree that we have ([`crate::ast`]), once for each script. So far it says which variable each
-//! name in the text stands for. The checks of a game walk through words ([`crate::game`]), and this is what tells them
+//! It is made from the one tree that we have ([`crate::ast`]), once for each script. It says which variable each name in
+//! the text stands for, and what is known about its value. The checks of a game walk through words ([`crate::game`]), and this is what tells them
 //! two variables with the same name apart.
 
-use crate::ast::{Ast, LocalId};
+use std::cell::RefCell;
+
+use crate::ast::{Ast, BinOp, Call, Expr, ExprKind, Function, LocalId, Stat, StatKind};
+use crate::lint::roblox;
+
+/// Why a call, a module or a value can't be followed any further. There are no other reasons: what isn't followed has
+/// one of these, so nobody has to guess what "unknown" means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Why {
+    /// Whoever calls the function decides.
+    Parameter,
+    /// A global that neither Roblox nor this script made.
+    Global,
+    /// A method of an object, and nothing says what kind of object it is.
+    Method,
+    /// It can be one of several things.
+    Several,
+    /// No script of the game has the name.
+    NoModule,
+    /// Only running the code gives it.
+    Running,
+    /// Finding out would take too long.
+    Budget,
+}
+
+impl Why {
+    pub const ALL: [Self; 7] =
+        [Self::Parameter, Self::Global, Self::Method, Self::Several, Self::NoModule, Self::Running, Self::Budget];
+
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Parameter => "parameter",
+            Self::Global => "global",
+            Self::Method => "method",
+            Self::Several => "several candidates",
+            Self::NoModule => "module not found",
+            Self::Running => "code made while running",
+            Self::Budget => "budget used up",
+        }
+    }
+}
+
+/// Where a value comes from, as far as its own script says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Root {
+    /// The script writes it down: a function, a table, a number.
+    Known,
+    /// What another script gives to "require", or a part of it.
+    Module,
+    /// Luau or Roblox made it: a function such as "print", a text, or an object that is reached from "game".
+    BuiltIn,
+    Unclear(Why),
+}
+
+impl Default for Root {
+    fn default() -> Self {
+        Self::Unclear(Why::Global)
+    }
+}
+
+/// A call, with what its function is taken out of: the "a" of "a.b:c()", if that is all there is to know.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Called {
+    /// Where the last name in front of the arguments starts, in bytes, or the last sign if there is no name.
+    pub at: u32,
+    pub root: Root,
+}
 
 /// A place in the text where a local variable is declared, read or written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -18,6 +84,10 @@ pub struct Mention {
 pub struct Picture {
     /// From top to bottom.
     pub mentions: Vec<Mention>,
+    /// For each variable, by its number.
+    pub roots: Vec<Root>,
+    /// From top to bottom.
+    pub calls: Vec<Called>,
 }
 
 impl Picture {
@@ -33,11 +103,213 @@ impl Picture {
         }
         mentions.sort_unstable();
         mentions.dedup(); // "x += 1" reads and writes.
-        Self { mentions }
+        let mut origins = Origins { of: vec![Origin::Nothing; ast.locals.len()], calls: Vec::new() };
+        {
+            // Both visitors add to the same lists, one after the other.
+            let shared = RefCell::new(&mut origins);
+            ast.main
+                .body
+                .walk(&mut |stat| shared.borrow_mut().see_stat(stat), &mut |expr| shared.borrow_mut().see_expr(expr));
+        }
+        let Origins { of, calls } = origins;
+        let mut roots = Roots { of: &of, known: vec![None; of.len()], steps: 0 };
+        let mut calls: Vec<Called> =
+            calls.into_iter().map(|call| Called { at: call.name_at(), root: roots.of_function(call) }).collect();
+        calls.sort_unstable_by_key(|call| call.at);
+        let all = (0..of.len()).map(|id| roots.of_variable(id)).collect();
+        Self { mentions, roots: all, calls }
     }
 }
 
 /// No script has 4,000,000,000 variables, because it can't have that many letters.
 fn number(id: LocalId) -> u32 {
     id as u32
+}
+
+/// How a variable gets its value.
+#[derive(Clone, Copy)]
+enum Origin<'t> {
+    /// Nobody gave it one so far.
+    Nothing,
+    Parameter,
+    Known,
+    /// Something new each time, as in a loop.
+    Running,
+    Value(&'t Expr),
+    /// It is written in more than one place.
+    Several,
+}
+
+/// Collects how each variable gets its value, and the calls.
+struct Origins<'t> {
+    of: Vec<Origin<'t>>,
+    calls: Vec<&'t Call>,
+}
+
+impl<'t> Origins<'t> {
+    fn add(&mut self, id: LocalId, origin: Origin<'t>) {
+        self.of[id] = if matches!(self.of[id], Origin::Nothing) { origin } else { Origin::Several };
+    }
+
+    /// The value at a place of a list. The last call of the list can give more than one.
+    fn value(values: &'t [Expr], at: usize) -> Origin<'t> {
+        match (values.get(at), values.last()) {
+            (Some(value), _) => Origin::Value(value),
+            (None, Some(last)) if last.is_multi() => Origin::Value(last),
+            _ => Origin::Nothing,
+        }
+    }
+
+    fn see_function(&mut self, func: &Function) {
+        func.params.iter().for_each(|param| self.add(*param, Origin::Parameter));
+    }
+
+    fn see_stat(&mut self, stat: &'t Stat) {
+        match &stat.kind {
+            StatKind::Local { vars, values } => {
+                for (at, var) in vars.iter().enumerate() {
+                    self.add(*var, Self::value(values, at));
+                }
+            }
+            StatKind::LocalFunction { var, func } => {
+                self.add(*var, Origin::Known);
+                self.see_function(func);
+            }
+            StatKind::Function { target, func } => {
+                if let ExprKind::Local(id) = target.kind {
+                    self.add(id, Origin::Known);
+                }
+                self.see_function(func);
+            }
+            StatKind::Assign { targets, values } => {
+                for (at, target) in targets.iter().enumerate() {
+                    if let ExprKind::Local(id) = target.kind {
+                        self.add(id, Self::value(values, at));
+                    }
+                }
+            }
+            StatKind::Compound { target: Expr { kind: ExprKind::Local(id), .. }, .. } => self.add(*id, Origin::Running),
+            StatKind::NumericFor { var, .. } => self.add(*var, Origin::Running),
+            StatKind::GenericFor { vars, .. } => vars.iter().for_each(|var| self.add(*var, Origin::Running)),
+            _ => {}
+        }
+    }
+
+    fn see_expr(&mut self, expr: &'t Expr) {
+        match &expr.kind {
+            ExprKind::Call(call) => self.calls.push(call),
+            ExprKind::Function(func) => self.see_function(func),
+            ExprKind::Let(var, value) => self.add(*var, Origin::Value(value)),
+            _ => {}
+        }
+    }
+}
+
+/// How many steps are worth it to find out where one value comes from.
+const FAR: u32 = 100;
+
+/// Works out where values come from. Every answer for a variable is kept.
+struct Roots<'t> {
+    of: &'t [Origin<'t>],
+    known: Vec<Option<Root>>,
+    /// The steps from the value that somebody asked for.
+    steps: u32,
+}
+
+impl<'t> Roots<'t> {
+    fn of_variable(&mut self, id: LocalId) -> Root {
+        if let Some(root) = self.known[id] {
+            return root;
+        }
+        // Until there is an answer: "a = a.next" goes round in a circle.
+        self.known[id] = Some(Root::Unclear(Why::Running));
+        let root = match self.of[id] {
+            Origin::Nothing | Origin::Known => Root::Known,
+            Origin::Parameter => Root::Unclear(Why::Parameter),
+            Origin::Running => Root::Unclear(Why::Running),
+            Origin::Several => Root::Unclear(Why::Several),
+            Origin::Value(value) => self.of_value(value),
+        };
+        // From another place it may be near enough.
+        self.known[id] = (root != Root::Unclear(Why::Budget)).then_some(root);
+        root
+    }
+
+    fn step<R>(&mut self, work: impl FnOnce(&mut Self) -> R) -> Option<R> {
+        if self.steps == FAR {
+            return None;
+        }
+        self.steps += 1;
+        let result = work(self);
+        self.steps -= 1;
+        Some(result)
+    }
+
+    fn of_value(&mut self, value: &'t Expr) -> Root {
+        self.step(|roots| roots.of_near_value(value)).unwrap_or(Root::Unclear(Why::Budget))
+    }
+
+    fn of_near_value(&mut self, value: &'t Expr) -> Root {
+        match &value.kind {
+            ExprKind::Nil | ExprKind::Bool(_) | ExprKind::Number(_) | ExprKind::Function(_) | ExprKind::Table(_) => {
+                Root::Known
+            }
+            ExprKind::Str(_) | ExprKind::Interp(..) => Root::BuiltIn,
+            // The script itself gets "..." from nobody that we know, and a function from its caller.
+            ExprKind::Vararg => Root::Unclear(Why::Parameter),
+            ExprKind::Local(id) => self.of_variable(*id),
+            ExprKind::Global(name) => of_global(name),
+            ExprKind::Field(object, ..) | ExprKind::Index(object, _) => inside(self.of_value(object)),
+            ExprKind::Call(call) => self.of_result(call),
+            ExprKind::Group(inner) => self.of_value(inner),
+            ExprKind::Let(_, value) => self.of_value(value),
+            ExprKind::IfElse(_) | ExprKind::Binary(BinOp::And | BinOp::Or, ..) => Root::Unclear(Why::Several),
+            ExprKind::Unary(..) | ExprKind::Binary(..) | ExprKind::Error => Root::Unclear(Why::Running),
+        }
+    }
+
+    /// What a call hands back.
+    fn of_result(&mut self, call: &'t Call) -> Root {
+        if let (None, ExprKind::Global(name)) = (&call.method, &call.func.kind) {
+            return if &**name == "require" { Root::Module } else { Root::Unclear(Why::Running) };
+        }
+        if let (None, ExprKind::Field(object, ..)) = (&call.method, &call.func.kind) {
+            if matches!(&object.kind, ExprKind::Global(library) if LUAU.contains(&&**library)) {
+                return Root::Unclear(Why::Running);
+            }
+        }
+        match self.of_function(call) {
+            Root::BuiltIn => Root::BuiltIn,
+            Root::Known | Root::Module => Root::Unclear(Why::Running),
+            unclear @ Root::Unclear(_) => unclear,
+        }
+    }
+
+    /// The function that a call calls. "a.b()" and "a:b()" are followed from "a", because the function is one of its own.
+    fn of_function(&mut self, call: &'t Call) -> Root {
+        match (&call.method, &call.func.kind) {
+            (Some(_), _) => self.of_value(&call.func),
+            (None, ExprKind::Field(object, ..)) => self.of_value(object),
+            _ => self.of_value(&call.func),
+        }
+    }
+}
+
+/// The libraries whose functions give plain Luau values, not something that Roblox made.
+const LUAU: [&str; 7] = ["table", "math", "coroutine", "debug", "bit32", "buffer", "utf8"];
+
+fn of_global(name: &str) -> Root {
+    if roblox::api().globals.contains_key(name) {
+        Root::BuiltIn
+    } else {
+        Root::default()
+    }
+}
+
+/// A part of a value. Which one a table has at that moment is not followed.
+fn inside(root: Root) -> Root {
+    match root {
+        Root::Known => Root::Unclear(Why::Running),
+        other => other,
+    }
 }

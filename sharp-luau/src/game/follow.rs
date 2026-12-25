@@ -14,6 +14,7 @@ use super::util::{has_any, Set};
 use super::whole::{Ask, Head};
 use super::work;
 use crate::budget;
+use crate::picture::{Root, Why};
 
 /// The script that is being read, and the game around it if that is known already.
 #[derive(Clone, Copy)]
@@ -52,6 +53,23 @@ impl Deref for Found<'_> {
             Records::Many(ids) => ids,
             Records::All(ids) => ids,
         }
+    }
+}
+
+/// Where a call goes.
+pub enum Goal {
+    /// To a function of the game. `World::candidates` has the ones it can be.
+    Here,
+    /// To a function of Luau or Roblox.
+    BuiltIn,
+}
+
+/// Why a module with this name can't be used: there is none, or there are several.
+pub fn module_missing(game: Ask, name: &str) -> Option<Why> {
+    match game.modules(name) {
+        0 => Some(Why::NoModule),
+        1 => None,
+        _ => Some(Why::Several),
     }
 }
 
@@ -253,6 +271,31 @@ impl<'w, 'a> World<'w, 'a> {
         // A parameter called "give" is whatever somebody hands over, not the function that happens to have its name.
         let named = self.game.filter(|_| call.own != Own::Other).and_then(|game| game.named(call.name));
         Found { records: Records::Many(named.unwrap_or_default()), exact: false, each: false }
+    }
+
+    /// Where a call goes, or why nobody can say for sure.
+    pub fn follow(&self, call: &Call<'a>, file: FileId) -> Result<Goal, Why> {
+        let found = self.candidates(call, file);
+        if found.exact && !found.is_empty() {
+            return Ok(Goal::Here);
+        } else if call.any {
+            return Err(Why::Running);
+        }
+        // "local Pets = require(...)" makes Pets.add a function of the module, whatever its name here.
+        let game = self.game.filter(|_| call.root == Root::Module);
+        if let (Some(game), Some(module)) = (game, call.module) {
+            return Err(module_missing(game, module).unwrap_or(Why::Running));
+        }
+        match call.root {
+            Root::BuiltIn => Ok(Goal::BuiltIn),
+            Root::Unclear(why @ (Why::Parameter | Why::Global | Why::Budget)) => Err(why),
+            Root::Unclear(Why::Several) => Err(Why::Several),
+            _ if found.len() > 1 => Err(Why::Several),
+            _ if call.colon => Err(Why::Method),
+            Root::Unclear(why) => Err(why),
+            // It is put into the table while the game runs.
+            Root::Known | Root::Module => Err(Why::Running),
+        }
     }
 
     // Facts about functions --------------------------------------------------------------------

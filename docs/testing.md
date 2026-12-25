@@ -101,6 +101,7 @@ Studio's. It refuses to run while another checker runs.
 | `sharp-luau/tests/incremental.rs`, `stopping.rs` | After a change, the same findings as a complete check, with only the needed work, and how quickly a check stops |
 | `sharp-luau/tests/sequences.rs` | Random work, checked in part and completely. `sequences/world.rs` is the game and what can happen to it, `play.rs` the windows and what is compared, `shrink.rs` makes a sequence shorter, `links.json` has a small game for each kind of fact, and `found/` what went wrong before |
 | `sharp-luau/src/game/session/each_kind.rs` | For each kind of fact: change only that, and see exactly which scripts and steps are done again |
+| `sharp-luau/tests/reasons.rs` | Why a call, a module or a value can't be followed: each reason of the list has cases, and no call of any test script is left without an answer |
 | `sharp-luau/tests/same_names.rs` | Games with different variables that share a name, checked by word (as before) and by meaning, with what each of the two finds |
 | `sharp-luau/tests/tree.rs` | The syntax tree: where each variable is written and read, what each kind of code does, and in which order. `support/tree.rs` checks that a tree holds together, for every script of the tests and for every damaged one of `robustness.rs` |
 | `sharp-luau/tests/work.rs` | How much a check does: scripts read, functions followed, and steps. The numbers have to be exactly the same |
@@ -266,14 +267,15 @@ The numbers are good to compare two versions on one computer. Times differ by so
 notices any change. `sharp-luau/benches/checker.rs` measures the checker, `tests/benchmark.luau` the plugin in
 the stand-in, and the self-test prints times from the real Studio.
 
-Three more ways to look closer:
+Four more ways to look closer:
 
     sharp-luau serve --timings
     cargo run --release --example findings -- --timings < LIST > findings.jsonl
+    cargo run --release --example findings -- --reasons < LIST > findings.jsonl
     cargo bench --bench checker -- lost-lines LIST nevermore --timings
 
 The first prints a table after each check that Studio asks for. `LIST` has the scripts of real projects, as described in
-`sharp-luau/examples/findings.rs`. `lost-lines` loses one line of a real project after the other.
+`sharp-luau/examples/findings.rs`. `--reasons` counts what can't be followed, and why. `lost-lines` loses one line of a real project after the other.
 `sharp-luau/tests/memory.rs` counts all memory, and fails if the table misses more than a tenth of it.
 
 **Measure the program for Windows too.** Something that is quick on Linux can be slow there: a value that belongs to a

@@ -1,25 +1,8 @@
 //! Checks that a syntax tree holds together: every place is inside the text, every use has a declaration that it can
 //! see, and the lists of uses say the same as the tree.
 
-use std::path::Path;
-
 use sharp_luau::ast::{Ast, Block, Function, FunctionId, LocalId, Part, Place, StatKind, Use, MAIN};
 use sharp_luau::parser::parse;
-
-/// Gives every script in a folder and in the folders inside, except those that nobody may look at.
-#[allow(dead_code)] // Not every test that checks trees also looks for scripts.
-pub fn each_script(folder: &Path, visit: &mut dyn FnMut(&Path, &[u8])) {
-    for entry in std::fs::read_dir(folder).expect("a folder") {
-        let path = entry.expect("an entry").path();
-        if path.is_dir() {
-            if path.file_name().is_some_and(|name| name != "holdout") {
-                each_script(&path, visit);
-            }
-        } else if path.extension().is_some_and(|extension| extension == "luau") {
-            visit(&path, &std::fs::read(&path).expect("a script"));
-        }
-    }
-}
 
 pub fn holds_together(source: &[u8]) -> Result<(), String> {
     let parsed = parse(source);

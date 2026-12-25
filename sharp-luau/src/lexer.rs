@@ -1,5 +1,6 @@
 //! Turns source text into tokens. Problems are collected, never fatal.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::budget::Steps;
@@ -52,7 +53,7 @@ pub struct Lexed {
 }
 
 pub fn lex(source: &[u8]) -> Lexed {
-    let mut lexer = Lexer { src: source, pos: 0, errors: Vec::new(), braces: Vec::new() };
+    let mut lexer = Lexer { src: source, names: HashMap::new(), pos: 0, errors: Vec::new(), braces: Vec::new() };
     if source.starts_with(b"\xef\xbb\xbf") {
         lexer.pos = 3;
     }
@@ -75,13 +76,15 @@ pub fn lex(source: &[u8]) -> Lexed {
 
 struct Lexer<'a> {
     src: &'a [u8],
+    /// Each name is only stored once. Most of the memory that a script asks for was for names.
+    names: HashMap<&'a str, Rc<str>>,
     pos: usize,
     errors: Vec<Diagnostic>,
     /// Open braces. `true` marks one that belongs to an interpolated string.
     braces: Vec<bool>,
 }
 
-impl Lexer<'_> {
+impl<'a> Lexer<'a> {
     fn peek(&self, ahead: usize) -> u8 {
         self.src.get(self.pos + ahead).copied().unwrap_or(0)
     }
@@ -170,7 +173,7 @@ impl Lexer<'_> {
             let name = self.name();
             return match KEYWORDS.iter().find(|k| **k == name) {
                 Some(keyword) => Tok::Sym(keyword),
-                None => Tok::Name(name.into()),
+                None => Tok::Name(self.names.entry(name).or_insert_with(|| name.into()).clone()),
             };
         }
         if c.is_ascii_digit() || (c == b'.' && self.peek(1).is_ascii_digit()) {
@@ -225,12 +228,12 @@ impl Lexer<'_> {
         Tok::Error
     }
 
-    fn name(&mut self) -> String {
+    fn name(&mut self) -> &'a str {
         let start = self.pos;
         while self.peek(0).is_ascii_alphanumeric() || self.peek(0) == b'_' {
             self.pos += 1;
         }
-        self.src[start..self.pos].iter().map(|b| char::from(*b)).collect()
+        std::str::from_utf8(&self.src[start..self.pos]).expect("only letters, digits and _")
     }
 
     fn number(&mut self) -> Tok {

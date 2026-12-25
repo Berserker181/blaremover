@@ -29,10 +29,11 @@ use super::whole::{
     changed, has_same_functions, has_same_names, kinds, number_cell, text_cell, Asker, Cell, Game, Old, CHECK, FOLLOWS,
 };
 use super::{
-    check_fix, check_one, may_stay, mistakes, on_all_cores, parse, read, tree, Finding, Mistake, Read, Reading, Script,
-    STACK,
+    check_fix, check_one, may_stay, mistakes, on_all_cores, parse, picture, read, tree, Finding, Mistake, Read,
+    Reading, Script, STACK,
 };
 use crate::budget::{within, Budget, Over};
+use crate::picture::Picture;
 
 #[cfg(test)]
 mod each_kind;
@@ -339,18 +340,29 @@ impl<'a> Index<'a> {
                 None
             }
         });
-        let mut kept = 0;
-        let work = scripts
-            .map(|(item, script, is_new)| (&*item.path, script, is_new, may_stay(&mut kept, script.source)))
-            .collect();
-        let learned = on_all_cores(work, |(path, script, is_new, stays): (&str, Script<'a>, bool, bool)| {
+        // As in a complete check, no tree is left when the rest starts.
+        let work = scripts.clone().map(|(item, script, is_new)| (&*item.path, script, is_new)).collect();
+        let known = on_all_cores(work, |(path, script, is_new): (&str, Script<'a>, bool)| {
             let _timer = timings::script(Some(path));
             within(budget, || {
                 let tree = tree(script.source);
-                let (parsed, file) = read(&script, &tree, Reading::ByMeaning);
-                let learned = learn(&parsed, file.clone());
                 // Counted apart: a script that takes too long for this can still tell others what it does.
                 let mistakes = if is_new { within(budget, || mistakes(script.source, &tree)).ok() } else { None };
+                (mistakes, picture(&tree, Reading::ByMeaning))
+            })
+        });
+        let mut kept = 0;
+        let work = scripts
+            .zip(known)
+            .map(|((item, script, _), known)| (&*item.path, script, known, may_stay(&mut kept, script.source)))
+            .collect();
+        type Work<'w, 'a> = (&'w str, Script<'a>, Result<(Option<Vec<Mistake>>, Picture), Over>, bool);
+        let learned = on_all_cores(work, |(path, script, known, stays): Work<'_, 'a>| {
+            let _timer = timings::script(Some(path));
+            let (mistakes, picture) = known?;
+            within(budget, || {
+                let (parsed, file) = read(&script, &picture);
+                let learned = learn(&parsed, file.clone());
                 (stays.then_some((parsed, file)), mistakes, learned)
             })
         });
@@ -410,7 +422,7 @@ impl<'a> Index<'a> {
                 Err(over) => {
                     (is_unread, gave_up) = (true, (over == Over::Steps).then_some(steps));
                     let nothing = Script { source: "", ..script };
-                    let (parsed, file) = parse(&nothing, &tree(""), Reading::ByMeaning);
+                    let (parsed, file) = parse(&nothing, &Picture::default());
                     (None, None, learn(&parsed, file))
                 }
             };
@@ -572,7 +584,7 @@ impl<'a> Index<'a> {
                 let is_needed = given.is_none() || entry.mistakes.is_none();
                 let tree = if is_needed { Some(tree(entry.source)) } else { None };
                 let made = tree.as_ref().filter(|_| entry.mistakes.is_none()).map(|tree| mistakes(entry.source, tree));
-                let again = || read(&entry.text(), tree.as_ref().expect("it is needed"), Reading::ByMeaning);
+                let again = || read(&entry.text(), &picture(tree.as_ref().expect("it is needed"), Reading::ByMeaning));
                 let read = given.unwrap_or_else(again);
                 let known = entry.mistakes.as_ref().or(made.as_ref()).map_or(&[][..], Vec::as_slice);
                 (check_one(&scripts, at, read, known, game, &asker), made)

@@ -1,6 +1,8 @@
 //! The shared picture of one script: what the syntax tree says about variables, and about what each piece of code does.
 //! Everything that wants to know what a statement reads, writes or calls asks `Stat::parts` and `Expr::parts`.
 
+#[path = "support/scripts.rs"]
+mod scripts;
 #[path = "support/tree.rs"]
 mod support;
 
@@ -141,7 +143,7 @@ fn every_kind_of_code_says_what_it_does_in_order() {
 fn every_tree_holds_together() {
     let mut count = 0;
     for folder in ["tests", "../tests", "../src"] {
-        support::each_script(folder.as_ref(), &mut |path, source| {
+        scripts::each_script(folder.as_ref(), &mut |path, source| {
             count += 1;
             if let Err(wrong) = support::holds_together(source) {
                 panic!("{}: {wrong}", path.display());

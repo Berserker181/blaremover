@@ -15,6 +15,7 @@ mod known;
 mod learn;
 mod links;
 mod parse;
+pub mod reasons;
 pub mod rules;
 pub mod session;
 mod shape;
@@ -187,17 +188,26 @@ fn tree(source: &str) -> parser::Parsed {
     parser::parse(source.as_bytes())
 }
 
-fn parse<'a>(script: &Script<'a>, tree: &parser::Parsed, reading: Reading) -> Read<'a> {
+/// What the tree means. The tree itself takes far more room, so it goes before the script is read for the checks: with
+/// both there, the program for Windows took a third longer.
+fn picture(tree: &parser::Parsed, reading: Reading) -> Picture {
     let _timer = timings::part(Part::Read);
-    let is_known = tree.errors.is_empty() && reading == Reading::ByMeaning;
-    let picture = if is_known { Picture::new(&tree.ast) } else { Picture::default() };
-    let (parsed, file) = Parsed::new(script.source, script.name, &picture);
+    if tree.errors.is_empty() && reading == Reading::ByMeaning {
+        Picture::new(&tree.ast)
+    } else {
+        Picture::default()
+    }
+}
+
+fn parse<'a>(script: &Script<'a>, picture: &Picture) -> Read<'a> {
+    let _timer = timings::part(Part::Read);
+    let (parsed, file) = Parsed::new(script.source, script.name, picture);
     (parsed, File { side: script.runs.side, ..file })
 }
 
-fn read<'a>(script: &Script<'a>, tree: &parser::Parsed, reading: Reading) -> Read<'a> {
+fn read<'a>(script: &Script<'a>, picture: &Picture) -> Read<'a> {
     work::count(|work| work.scripts += 1);
-    parse(script, tree, reading)
+    parse(script, picture)
 }
 
 /// What was read takes about 20 times as much room as the text. The check needs it again after everything is learned,
@@ -218,18 +228,24 @@ fn learn<'a>(
     keeps: bool,
     reading: Reading,
 ) -> (Vec<Option<Read<'a>>>, Vec<Vec<Mistake>>, Game<'a>) {
-    let mut kept = 0;
-    let work = scripts.iter().map(|script| (script, keeps && may_stay(&mut kept, script.source))).collect();
-    let all = on_all_cores(work, |(script, stays)| {
+    // Every tree is gone before the rest starts: next to what stays, they made the program for Windows a third slower.
+    let known = on_all_cores(scripts.iter().collect(), |script| {
         let _timer = timings::script(script.path);
         let tree = tree(script.source);
-        let (parsed, file) = read(script, &tree, reading);
-        let learned = Arc::new(learn::learn(&parsed, file.clone()));
         let mistakes = if keeps { mistakes(script.source, &tree) } else { Vec::new() };
-        ((stays.then_some((parsed, file)), mistakes), learned)
+        (mistakes, picture(&tree, reading))
+    });
+    let (mistakes, pictures): (Vec<_>, Vec<_>) = known.into_iter().unzip();
+    let mut kept = 0;
+    let stays = |script: &Script| keeps && may_stay(&mut kept, script.source);
+    let work = scripts.iter().zip(scripts.iter().map(stays)).zip(pictures).collect();
+    let all = on_all_cores(work, |((script, stays), picture)| {
+        let _timer = timings::script(script.path);
+        let (parsed, file) = read(script, &picture);
+        let learned = Arc::new(learn::learn(&parsed, file.clone()));
+        (stays.then_some((parsed, file)), learned)
     });
     let (reads, learned): (Vec<_>, Vec<Arc<Learned>>) = all.into_iter().unzip();
-    let (reads, mistakes) = reads.into_iter().unzip();
     let numbers: Set<String> = numbers.iter().map(|name| (*name).to_owned()).collect();
     (reads, mistakes, Game::new(learned, (0..scripts.len()).collect(), numbers.into(), Old::Nothing))
 }
@@ -331,7 +347,7 @@ fn check_all(scripts: &[Script], numbers: &[&str], reading: Reading) -> Vec<Find
     let checked = on_all_cores(reads.into_iter().enumerate().collect(), |(index, read)| {
         let script = &scripts[index];
         let _timer = timings::script(script.path);
-        let read = read.unwrap_or_else(|| self::read(script, &tree(script.source), reading));
+        let read = read.unwrap_or_else(|| self::read(script, &picture(&tree(script.source), reading)));
         check_one(scripts, index, read, &mistakes[index], &game, &Asker::new(&CHECK))
     });
     checked.into_iter().flatten().collect()
@@ -365,7 +381,7 @@ fn check_fix(script: &Script, index: usize, finding: &Finding, game: &Game) -> b
     let Some(fixed) = apply(script.source, finding) else { return false };
     let count = |source: &str| {
         let tree = tree(source);
-        let (parsed, file) = parse(&Script { source, ..*script }, &tree, Reading::ByMeaning);
+        let (parsed, file) = parse(&Script { source, ..*script }, &picture(&tree, Reading::ByMeaning));
         let asker = Asker::new(&CHECK);
         let problems = checker::check(&parsed, File { script: index, ..file }, Some(game.ask(&asker)));
         let errors = lint::errors_in(source.as_bytes(), &tree);

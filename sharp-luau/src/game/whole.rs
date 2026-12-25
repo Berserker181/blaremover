@@ -675,6 +675,11 @@ impl<'w, 'a> Ask<'w, 'a> {
         self.asker.note(GIVES, name);
         self.unique(name).map(|file| &self.game.scripts[file as usize].links.module)
     }
+    /// How many modules have this name.
+    pub fn modules(self, name: &str) -> usize {
+        self.asker.note(GIVES, name);
+        self.game.modules.get(name).map_or(0, Vec::len)
+    }
     fn unique(self, name: &str) -> Option<FileId> {
         match self.game.modules.get(name)?[..] {
             [file] => Some(file),

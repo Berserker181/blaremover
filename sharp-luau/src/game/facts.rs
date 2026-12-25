@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use super::side::Side;
 use super::util::{Map, Ordered, Set};
+use crate::picture::Root;
 
 /// A position in a script's tokens. The first token is 1, and code may look a
 /// few places before it.
@@ -126,6 +127,8 @@ pub struct Call<'a> {
     pub receiver: Option<&'a str>,
     pub colon: bool,
     pub own: Own,
+    /// What the script itself says about where the function comes from.
+    pub root: Root,
     /// What check is probably missing, when only the name is known.
     pub guess: Option<Need>,
     pub money: bool,

@@ -7,7 +7,7 @@ use super::facts::{self, At, Call, File, Key, Listener, Need, Own, Record};
 use super::token::{tokenize, Kind, Token};
 use super::util::{self, has_any, is_money, is_player_name, starts_can, starts_has, Map, Set, Words};
 use crate::budget::Steps;
-use crate::picture::Picture;
+use crate::picture::{Picture, Root};
 
 /// The first and last token of a value.
 #[derive(Clone, Copy, Debug)]
@@ -157,6 +157,8 @@ pub struct Parsed<'a> {
     owned: Map<&'a str, Vec<usize>>,
     /// For each token, which name it is if it is a local variable. Nothing for a script with a mistake.
     variables: Vec<u32>,
+    /// For each token that is called or a variable, where it comes from.
+    roots: Vec<Root>,
     function_named: Names<'a, usize>,
     /// For each function that shares its name with others, which of them it is.
     which: Map<usize, u32>,
@@ -575,6 +577,14 @@ impl<'a> Parsed<'a> {
         }
     }
 
+    /// The token that a place in the text belongs to.
+    pub fn index_of(&self, at: u32) -> Option<At> {
+        let at = at as usize;
+        let found = self.tokens.partition_point(|token| token.end() <= at);
+        self.tokens.get(found).filter(|token| token.start() <= at)?;
+        At::try_from(found + 1).ok()
+    }
+
     /// The module that a range stands for, if it is just a name for one.
     pub fn alias_of(&self, range: Range) -> Option<&'a str> {
         self.aliases.get(self.name(range.first)).filter(|_| range.first == range.last).copied()
@@ -618,6 +628,7 @@ impl<'a> Parsed<'a> {
             functions: Vec::new(),
             function_at: vec![0; size],
             variables: Vec::new(),
+            roots: Vec::new(),
             function_named: Names::default(),
             which: Map::default(),
             returns_from: Map::default(),
@@ -639,6 +650,7 @@ impl<'a> Parsed<'a> {
             calls: RefCell::new(vec![None; size]),
         };
         parsed.variables = variables_of(&parsed.tokens, picture);
+        parsed.roots = parsed.roots_of(picture);
         let mut file = File { module, ..File::default() };
         parsed.find_functions();
         parsed.find_names(&mut file);
@@ -1029,18 +1041,25 @@ impl<'a> Parsed<'a> {
         }
     }
 
-    fn find_require(&mut self, index: At, file: &mut File<'a>) {
+    /// The name of the module that "require(...)" at `index` loads, and where its argument ends.
+    pub fn required_at(&self, index: At) -> (Option<&'a str>, At) {
         let last = self.end_of(index + 1) - 1;
-        if last == index + 2 && self.loop_names.contains(self.name(last)) {
-            self.loads_in_loop = true;
-            return;
-        }
         let name = match self.text(last) {
             Some(path) => after_slash(path),
             None => self.name_ending(last),
         };
         let is_itself = last == index + 2 && self.code(last) == "script";
-        let Some(name) = (if is_itself { self.module } else { name }) else { return };
+        (if is_itself { self.module } else { name }, last)
+    }
+
+    fn find_require(&mut self, index: At, file: &mut File<'a>) {
+        let (name, last) = self.required_at(index);
+        if last == index + 2 && self.loop_names.contains(self.name(last)) {
+            self.loads_in_loop = true;
+            return;
+        }
+        let Some(name) = name else { return };
+        let is_itself = last == index + 2 && self.code(last) == "script";
         file.requires.insert(name);
         // A module that loads another one with its own name, as the links of packages do, isn't a circle.
         if !self.in_function(index) && (is_itself || Some(name) != self.module) {
@@ -1147,6 +1166,26 @@ impl<'a> Parsed<'a> {
         self.is_name(at).then(|| self.name(at))
     }
 
+    /// For each token that is called or a variable, where it comes from.
+    fn roots_of(&self, picture: &Picture) -> Vec<Root> {
+        let known = |variable: &u32| variable.checked_sub(1).map_or(Root::default(), |id| picture.roots[id as usize]);
+        let mut roots: Vec<Root> = self.variables.iter().map(known).collect();
+        if roots.is_empty() && !picture.calls.is_empty() {
+            roots.resize(self.tokens.len() + 1, Root::default());
+        }
+        let mut calls = picture.calls.iter().peekable();
+        for (token, root) in self.tokens.iter().zip(roots.iter_mut().skip(1)) {
+            while calls.next_if(|call| (call.at as usize) < token.start()).is_some() {}
+            if let Some(call) = calls.next_if(|call| (call.at as usize) < token.end()) {
+                *root = call.root;
+            }
+        }
+        roots
+    }
+    pub fn root_at(&self, index: At) -> Root {
+        usize::try_from(index).ok().and_then(|at| self.roots.get(at)).copied().unwrap_or_default()
+    }
+
     /// Which function of this script the name at `index` stands for.
     fn own(&self, index: At) -> Own {
         let Some(last) = self.function_named(self.code(index)).filter(|_| self.name(index).variable > 0) else {
@@ -1187,7 +1226,16 @@ impl<'a> Parsed<'a> {
             None => self.aliases.get(self.name(index)).copied(),
         };
         let colon = self.code(index - 1) == ":";
-        let mut call = Call { name, module, receiver, colon, own: self.own(index), line, ..Call::default() };
+        let mut call = Call {
+            name,
+            module,
+            receiver,
+            colon,
+            own: self.own(index),
+            root: self.root_at(index),
+            line,
+            ..Call::default()
+        };
         call.money = self.has(index, util::MONEY) || is_money(name) || module.is_some_and(is_money);
         if self.code(index + 1) == "(" {
             let close = self.end_of(index + 1);

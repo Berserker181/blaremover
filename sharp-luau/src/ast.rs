@@ -189,6 +189,23 @@ pub struct Call {
     pub args: Vec<Expr>,
 }
 
+impl Call {
+    /// Whether a name or a path stands in front of the arguments, and not "a[1]" or another call.
+    pub fn has_name(&self) -> bool {
+        self.method.is_some()
+            || matches!(self.func.kind, ExprKind::Local(_) | ExprKind::Global(_) | ExprKind::Field(..))
+    }
+
+    /// Where the last name in front of the arguments starts, or else the last sign there.
+    pub fn name_at(&self) -> u32 {
+        match (&self.method, &self.func.kind) {
+            (Some((_, span)), _) | (None, ExprKind::Field(_, _, span)) => span.start,
+            (None, ExprKind::Local(_) | ExprKind::Global(_)) => self.func.span.start,
+            _ => self.func.span.end.saturating_sub(1),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum TableItem {
     Positional(Expr),
@@ -413,16 +430,17 @@ impl Expr {
 
 impl Block {
     /// Visits every statement, including those of nested functions.
-    pub fn each_stat(&self, visit: &mut dyn FnMut(&Stat)) {
+    pub fn each_stat<'t>(&'t self, visit: &mut dyn FnMut(&'t Stat)) {
         self.walk(&mut |stat| visit(stat), &mut |_| {});
     }
 
     /// Visits every expression, including those of nested functions.
-    pub fn each_expr(&self, visit: &mut dyn FnMut(&Expr)) {
+    pub fn each_expr<'t>(&'t self, visit: &mut dyn FnMut(&'t Expr)) {
         self.walk(&mut |_| {}, visit);
     }
 
-    fn walk(&self, on_stat: &mut dyn FnMut(&Stat), on_expr: &mut dyn FnMut(&Expr)) {
+    /// Visits every statement and every expression, each one before what is inside it.
+    pub fn walk<'t>(&'t self, on_stat: &mut dyn FnMut(&'t Stat), on_expr: &mut dyn FnMut(&'t Expr)) {
         for stat in &self.stats {
             on_stat(stat);
             stat.parts(&mut |part| part.walk(on_stat, on_expr));
@@ -430,8 +448,8 @@ impl Block {
     }
 }
 
-impl Part<'_> {
-    fn walk(self, on_stat: &mut dyn FnMut(&Stat), on_expr: &mut dyn FnMut(&Expr)) {
+impl<'t> Part<'t> {
+    fn walk(self, on_stat: &mut dyn FnMut(&'t Stat), on_expr: &mut dyn FnMut(&'t Expr)) {
         match self {
             Part::Expr(expr) | Part::Maybe(expr) => {
                 on_expr(expr);

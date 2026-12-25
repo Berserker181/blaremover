@@ -40,6 +40,7 @@ impl Hash for Call<'_> {
             receiver,
             colon,
             own,
+            root,
             guess,
             money,
             key,
@@ -51,7 +52,7 @@ impl Hash for Call<'_> {
             argument,
             certain,
         } = self;
-        (name, module, receiver, colon, own, guess, money, key).hash(state);
+        (name, module, receiver, colon, own, root, guess, money, key).hash(state);
         (shift, any, options, strings, argument, certain).hash(state);
     }
 }

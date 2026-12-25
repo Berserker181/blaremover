@@ -168,6 +168,32 @@ edit matters to other scripts. With 10,000 scripts it is 14 ms and 140 ms. Readi
 - **A check that nobody needs any more stops within milliseconds.** Every loop over a script counts its steps, because the check only looks at the budget then. A new loop that doesn't call `Parsed::code` needs a `budget::Steps` of its own. The longest stretch without a look is 9 ms, in a script of 6,000 handlers; it was 85 ms.
 - **To see where the time goes:** `sharp-luau serve --timings`. Rules that are checked in one go share a line. The times are of all cores together, and a thread that waits for another one counts too. Measuring costs nothing when it is off.
 
+## What the code means (2026-12-25)
+
+The checker had two ways to read a script. The lint uses the syntax tree (`parser.rs`, `ast.rs`), which knows every variable. The checks of a game walk through words, which also works in a damaged script, but took everything with the same name for the same thing. Now they share what the tree knows.
+
+- **One tree, no second form.** `ast.rs` has a list for each variable: where it is declared, written and read, in which function, and whether a function inside uses it. `Stat::parts` and `Expr::parts` are the only list of what each kind of code reads, writes, declares and calls, in the order in which it happens. Whoever needs that asks there, and never makes a list of its own.
+- **A picture instead of the tree** (`picture.rs`). For each name in the text it says which variable it stands for, and for each variable and call where it comes from. It is small and can go to another thread. Each script is parsed once, for its mistakes and for the picture. All trees are gone before the rest of the check starts: next to what stays, they made the program for Windows a quarter slower.
+- **A layer between the old checks and the new facts** (`Name` and `Names` in `game/parse.rs`). A check asks for a name at a place, and not for a word. If the name is a local variable, only facts about that variable count. For everything else the word decides, as before. A script with a mistake has no picture, so there the word decides too.
+- **Functions with the same name** are told apart by their number among those with that name (`Own` in `game/facts.rs`), and not by their place in the script, because that changes when somebody adds a function above.
+- **The old way is still there for tests.** `check_by_words` gives what the checker said before. `tests/same_names.rs` runs both on 19 small games and has every difference between them. On 35 public projects with 5,379 scripts the old way gives the same 874 findings as before, and the new way gives those and 2 more. Both are data store calls without a `pcall`, in a script where another variable had the name.
+- **Nothing is just "unknown".** `World::follow` says where a call goes, or one of seven reasons (`Why` in `picture.rs`): parameter, global, method, several candidates, module not found, code made while running, budget used up. No check uses the reasons yet. `cargo run --release --example findings -- --reasons < LIST` counts them.
+
+What the reasons say about those 35 projects, and so where more work pays off:
+
+| | Calls | Modules | Values of variables |
+|---|---|---|---|
+| All | 294,977 | 9,046 | 179,614 |
+| Followed | 83,986 | 6,303 | 27,909 |
+| Made by luau or roblox | 95,583 | 0 | 13,794 |
+| Parameter | 18,000 | 26 | 61,275 |
+| Global | 6,509 | 0 | 494 |
+| Method | 8,818 | 0 | 0 |
+| Several candidates | 13,384 | 660 | 13,377 |
+| Module not found | 10,037 | 2,007 | 0 |
+| Code made while running | 58,660 | 50 | 62,765 |
+| Budget used up | 0 | 0 | 0 |
+
 ## The panel (2026-12-25)
 
 - **Studio's colours, not ours.** Surfaces, lines and text are mixed from the theme's own background and text colours, and repainted when the theme changes. Text is moved towards black or white until it has a contrast of at least 4.5 to 1.
@@ -215,6 +241,7 @@ edit matters to other scripts. With 10,000 scripts it is 14 ms and 140 ms. Readi
 - `sharp-luau/src/bin/ChatRuleChecker.rs`: the download for Windows
 - `sharp-luau/src/game/`: the checks
   - `token.rs`, `parse.rs`: read one script, also when it's damaged
+  - `../picture.rs`: which variable each name stands for, and where its value comes from. `reasons.rs` counts what can't be followed
   - `trace.rs`: follows player input inside a script
   - `learn.rs`, `facts.rs`: what each function does, as the other scripts need to know it
   - `follow.rs`, `known.rs`: connect those facts between scripts, and follow a value to where it does harm

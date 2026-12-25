@@ -98,3 +98,5 @@ react-lua	failing-line	*	right		nothing sets this name
 traitor	failing-line	*	wrong	check not seen	only runs when it is not nil
 vesteria	failing-line	note~always nil	wrong	check not seen	only runs when it is not nil
 vesteria	failing-line	*	right		nothing sets this name
+nostalgia-zone	unprotected-save	Server.Resources.PlayerDataStore:545	right		no pcall around it, and an error here ends the save
+nostalgia-zone	unprotected-save	Server.Resources.PlayerDataStore:648	right		no pcall around it or around who calls it

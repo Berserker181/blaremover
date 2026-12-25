@@ -114,7 +114,7 @@ macro_rules! weigh {
 }
 pub(super) use {weigh, weighs_nothing};
 
-weigh!(Call<'_> { key, options, strings } name, module, receiver, colon, own, guess, money, shift, line, any, argument, certain);
+weigh!(Call<'_> { key, options, strings } name, module, receiver, colon, own, root, guess, money, shift, line, any, argument, certain);
 weigh!(Checks<'_> { open } bits);
 weigh!(End<'_> { through, fields } harm, param, need, line, keyed, maybe);
 weigh!(Pass<'_> { call, checks, through, fields, cleaned } argument, param, harm, line, certain);

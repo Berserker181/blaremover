@@ -4,6 +4,7 @@ The version is in the plugin under **Help > Copy details for help**. Everything 
 
 ## 2.2.0-dev (not released yet)
 
+- **Two variables with the same name** are no longer mixed up. A parameter called `shop` isn't the module of that name, and of two functions called `give` the right one is followed. That finds problems that were missed, and ends some false alarms.
 - **Much quicker after an edit.** The program remembers what it learned, and checks only the scripts that a change can matter to.
 - **Large games are checked quicker, with less memory.** Scripts with thousands of event handlers no longer take many times as long, and a game of 10,000 scripts takes 40% less memory.
 - **Fixed:** whoever went on typing during the very first check of a large game could get an error instead of findings.

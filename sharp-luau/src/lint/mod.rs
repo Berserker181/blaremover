@@ -6,7 +6,7 @@
 
 mod calls;
 mod infer;
-mod roblox;
+pub(crate) mod roblox;
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;

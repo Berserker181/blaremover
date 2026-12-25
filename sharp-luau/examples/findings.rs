@@ -1,11 +1,14 @@
 //! Checks whole projects from a folder, for `tests/accuracy/projects.mjs`.
 //! With `--timings` it says on standard error where the time went.
 //! With `--by-words` two variables with the same name are one to see what the difference is.
+//! With `--reasons` it says on standard error how many calls, modules and values could be followed, and why not more.
 //! Reads lines of "project TAB full name of the script TAB file", and prints each finding as a line of JSON.
 
 use std::collections::BTreeMap;
 use std::io::{BufWriter, Read, Write};
+use std::sync::Arc;
 
+use sharp_luau::game::reasons::{reasons, Reasons};
 use sharp_luau::game::{check, check_by_words, timings, Place, Script};
 use sharp_luau::json::Json;
 
@@ -15,6 +18,7 @@ fn main() {
         timings::turn_on();
     }
     let by_words = std::env::args().any(|arg| arg == "--by-words");
+    let counts = std::env::args().any(|arg| arg == "--reasons");
     let mut list = String::new();
     std::io::stdin().read_to_string(&mut list).expect("a list");
     let mut projects: BTreeMap<&str, Vec<(&str, String)>> = BTreeMap::new();
@@ -25,6 +29,7 @@ fn main() {
         projects.entry(project).or_default().push((name, String::from_utf8_lossy(&source).into_owned()));
     }
     let mut out = BufWriter::new(std::io::stdout().lock());
+    let mut all_reasons = Reasons::default();
     for (project, files) in &projects {
         let scripts: Vec<Script> = files
             .iter()
@@ -38,6 +43,11 @@ fn main() {
         let found = if by_words { check_by_words(&scripts, &[]) } else { check(&scripts, &[]) };
         if measures {
             eprintln!("{project}, {} scripts\n{}", scripts.len(), timings::take());
+        }
+        if counts {
+            let of_project = reasons(&scripts, &Arc::default());
+            eprintln!("{project}, {} scripts\n{of_project}\n", scripts.len());
+            all_reasons.join(&of_project);
         }
         for finding in found {
             let text = |text: &str| Json::from(text);
@@ -58,5 +68,8 @@ fn main() {
             let line = Json::Map(fields.map(|(name, value)| (name.to_owned(), value)).into());
             writeln!(out, "{line}").expect("output");
         }
+    }
+    if counts {
+        eprintln!("all projects\n{all_reasons}");
     }
 }
