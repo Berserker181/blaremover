@@ -33,6 +33,7 @@ use std::num::NonZero;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::budget::Steps;
 pub use checker::Edit;
 use checker::Problem;
 use facts::{File, OWN};
@@ -246,14 +247,19 @@ fn check_one<'a>(
     let problems = checker::check(&parsed, file, Some(game.ask(asker)));
     let _timer = timings::part(Part::Tell);
     let mut lines = Lines::default();
-    let mut found: Vec<Finding> =
-        problems.into_iter().map(|problem| finding(scripts, &mut lines, index, problem)).collect();
+    let steps = Steps::default();
+    let mut tell = |problem| {
+        steps.tick();
+        finding(scripts, &mut lines, index, problem)
+    };
+    let mut found: Vec<Finding> = problems.into_iter().map(&mut tell).collect();
     // What stops the script, unless there is already something about that line.
+    let mut lines_told: Set<u32> = found.iter().map(|other| other.place.line).collect();
     for mistake in mistakes {
-        if found.iter().any(|other| other.place.line == mistake.line) {
+        if !lines_told.insert(mistake.line) {
             continue;
         }
-        let here = finding(scripts, &mut lines, index, Problem::new(mistake.rule, mistake.line));
+        let here = tell(Problem::new(mistake.rule, mistake.line));
         let message = &mistake.message;
         let note = here.note.map_or_else(|| message.clone(), |off| format!("{message}. {off}"));
         found.push(Finding { note: Some(note), ..here });

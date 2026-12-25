@@ -777,6 +777,7 @@ impl<'a> Linter<'a> {
         let is_test = first.contains_key("it") || first.contains_key("describe");
         let mut unknown = Unknown::default();
         for global in &uses {
+            self.steps.tick();
             let name = &*global.name;
             let builtin = self.api.globals.get(name);
             if let Some(deprecated) = builtin {

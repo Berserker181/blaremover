@@ -18,12 +18,16 @@ fn a_newer_change_stops_a_long_check_quickly() {
     let long: String = (0..6000).map(handler).collect();
     let module = "local M = {}\nfunction M.add(a, b)\n\treturn a + b\nend\nreturn M";
     let mut items: Vec<Item> = (1..2000).map(|number| item(number, if number == 1 { &long } else { module })).collect();
-    let started = Instant::now();
-    Session::default().check(items.clone(), Vec::new(), Arc::default()).expect("nobody stopped it");
-    let whole = started.elapsed();
+    // The quickest of some, because the first one often takes longer.
+    let whole = (0..3).map(|_| {
+        let started = Instant::now();
+        Session::default().check(items.clone(), Vec::new(), Arc::default()).expect("nobody stopped it");
+        started.elapsed()
+    });
+    let whole = whole.min().expect("three of them");
     let mut session = Session::default();
     // In the middle of reading, of learning, and of the checks, however quick this computer is.
-    for percent in [1, 10, 25, 40, 55, 70] {
+    for percent in [1, 10, 20, 30, 40, 50, 60] {
         let wait = whole * percent / 100;
         let budget = Arc::new(Budget::default());
         let stop = budget.clone();
