@@ -109,3 +109,15 @@ fn shared_names_do_not_slow_it_down() {
     check(&game, &[]);
     assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
 }
+
+/// Each line uses the value twice, as code that mixes numbers or texts does. What is known about it must not double.
+#[test]
+fn a_value_that_is_used_twice_in_each_line_does_not_double() {
+    let lines = "\tvalue = mix(value) .. value .. mix(value)\n".repeat(200);
+    let source =
+        format!("script.Say.OnServerEvent:Connect(function(player, value)\n{lines}\tworkspace.Sign.Text = value\nend)");
+    let started = Instant::now();
+    let found = check(&[Script { name: Some("Mix"), path: Some("Mix"), source: &source }], &[]);
+    assert!(found.iter().any(|finding| finding.rule.name == "unfiltered-text"), "it still follows the value");
+    assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
+}

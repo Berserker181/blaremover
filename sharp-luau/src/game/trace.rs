@@ -731,6 +731,11 @@ impl<'a> Tracer<'_, 'a> {
             add(&mut stored, key);
         }
         result.stored = stored;
+        // "a = mix(a) .. a" would double them each time.
+        for calls in [&mut result.through, &mut result.after] {
+            let mut seen = Set::default();
+            calls.retain(|call| seen.insert(Arc::as_ptr(call)));
+        }
         (any && (result.text != Text::No || result.amount)).then(|| Rc::new(result))
     }
 

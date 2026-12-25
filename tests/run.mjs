@@ -55,14 +55,15 @@ function stop({ pid }) {
 
 /**
  * Runs a program. Its output goes to a file, and also to the screen if it fails.
- * `whenLate` is what it means that the time wasn't enough. `look(output, step)` can add counts to the step, and returns a text if something is wrong despite a good status.
+ * `memoryGB` ends it, on Linux, before it takes the computer down. `whenLate` is what it means that the time wasn't enough. `look(output, step)` can add counts to the step, and returns a text if something is wrong despite a good status.
  */
-function step(name, command, args, { cwd = rust, env = {}, look, timeout = 30 * MINUTE, whenLate = "FAILED" } = {}) {
+function step(name, command, args, { cwd = rust, env = {}, look, timeout = 30 * MINUTE, whenLate = "FAILED", memoryGB } = {}) {
 	const log = join(results, "logs", `${suite}-${name.replace(/[^\w]+/g, "-")}.txt`);
 	const file = openSync(log, "w");
 	const started = Date.now();
 	return new Promise((resolve) => {
-		const child = spawn(command, args, { cwd, env: { ...process.env, ...env }, stdio: ["ignore", file, file], detached: platform() !== "win32" });
+		const [program, all] = memoryGB && platform() === "linux" ? ["sh", ["-c", `ulimit -v ${memoryGB * 2 ** 20}; exec "$0" "$@"`, command, ...args]] : [command, args];
+		const child = spawn(program, all, { cwd, env: { ...process.env, ...env }, stdio: ["ignore", file, file], detached: platform() !== "win32" });
 		let late = false;
 		const timer = setTimeout(() => ((late = true), stop(child)), timeout);
 		const end = (code, signal, error) => {
@@ -216,6 +217,7 @@ function damaged(name, rounds, seed, more = {}) {
 	return cargoTest(name, ["--test", "robustness", "--", "--nocapture"], {
 		// Several times what a slow computer needs. A script that never ends would keep it busy until then.
 		timeout: 5 * MINUTE + rounds * 10,
+		memoryGB: 8,
 		...more,
 		env: { ROUNDS: `${rounds}`, SEED: `${seed}`, FAILURES: failures, ...more.env },
 		look(output, result) {
