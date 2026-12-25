@@ -5,10 +5,11 @@
 //! worked out here: a folder with a new name is one small message, and not every script in it once more.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use super::{refuse, Refusal, MISSING};
+use crate::game::session::Item;
 use crate::game::side::Runs;
-use crate::game::Script;
 use crate::json::{map, Json};
 
 /// What Studio says about a thing, apart from what only scripts have.
@@ -29,7 +30,8 @@ struct Thing {
 /// What only a script has.
 #[derive(Default)]
 struct Text {
-    source: String,
+    /// Shared with the session that checks it.
+    source: Arc<str>,
     /// Goes up with each change of the text. A finding names it, so that nobody shows it for a newer text.
     version: usize,
     context: Option<String>,
@@ -39,29 +41,22 @@ struct Text {
 }
 
 /// What a check needs to know about each script, in the order of their numbers.
-pub struct Scripts<'a> {
-    pub ids: Vec<usize>,
-    pub versions: Vec<usize>,
-    pub paths: Vec<String>,
-    names: Vec<&'a str>,
-    sources: Vec<&'a str>,
-    runs: Vec<Runs>,
+pub struct Scripts {
+    pub items: Vec<Item>,
+    /// The version of the text of each.
+    versions: Vec<usize>,
 }
 
-impl Scripts<'_> {
-    pub fn list(&self) -> Vec<Script<'_>> {
-        let script = |index: usize| Script {
-            name: Some(self.names[index]),
-            path: Some(&self.paths[index]),
-            source: self.sources[index],
-            runs: self.runs[index],
-        };
-        (0..self.ids.len()).map(script).collect()
+impl Scripts {
+    /// The full name of a script, and the version of its text.
+    pub fn about(&self, number: usize) -> (&str, usize) {
+        let at = self.items.binary_search_by_key(&number, |item| item.number).expect("only scripts of this check");
+        (&self.items[at].path, self.versions[at])
     }
 }
 
 /// A change that the program and the plugin would understand differently. The plugin then sends everything again.
-fn out_of_step<T>() -> Result<T, Refusal> {
+pub fn out_of_step<T>() -> Result<T, Refusal> {
     refuse(409, "The plugin and the checker program lost track of each other. Check your game again.")
 }
 
@@ -147,30 +142,32 @@ impl Snapshot {
         Some(old)
     }
 
-    /// The scripts, ready for a check. `body` says which state of the game it is about.
-    pub fn read(&self, body: &Json) -> Result<Scripts<'_>, Refusal> {
+    /// Refuses what is about another state of the game.
+    pub fn is_about(&self, body: &Json) -> Result<(), Refusal> {
         let is_same = number_or(body, "revision", self.revision)? == self.revision
             && number_or(body, "count", self.scripts)? == self.scripts;
-        if !is_same {
-            return out_of_step();
+        if is_same {
+            Ok(())
+        } else {
+            out_of_step()
         }
-        let mut all = Scripts {
-            ids: Vec::with_capacity(self.scripts),
-            versions: Vec::with_capacity(self.scripts),
-            paths: Vec::with_capacity(self.scripts),
-            names: Vec::with_capacity(self.scripts),
-            sources: Vec::with_capacity(self.scripts),
-            runs: Vec::with_capacity(self.scripts),
-        };
+    }
+
+    /// The scripts, ready for a check. `body` says which state of the game it is about.
+    pub fn read(&self, body: &Json) -> Result<Scripts, Refusal> {
+        self.is_about(body)?;
+        let mut all = Scripts { items: Vec::with_capacity(self.scripts), versions: Vec::with_capacity(self.scripts) };
         for (id, thing) in &self.things {
             let Some(text) = &thing.script else { continue };
             let Some((path, service)) = self.place(thing, text) else { return out_of_step() };
-            all.runs.push(Runs::new(&thing.class, text.context.as_deref(), text.enabled, Some(service)));
-            all.ids.push(*id);
+            all.items.push(Item {
+                number: *id,
+                name: thing.name.as_str().into(),
+                path: path.into(),
+                source: text.source.clone(),
+                runs: Runs::new(&thing.class, text.context.as_deref(), text.enabled, Some(service)),
+            });
             all.versions.push(text.version);
-            all.paths.push(path);
-            all.names.push(&thing.name);
-            all.sources.push(&text.source);
         }
         Ok(all)
     }
@@ -269,7 +266,7 @@ fn read(entry: &Json, is_script: bool) -> Option<(usize, Thing)> {
             return None; // Protocol 3 always has both.
         }
         Some(Text {
-            source: source.unwrap_or_default(),
+            source: source.unwrap_or_default().into(),
             version: maybe(entry, "text", Json::index)?.unwrap_or(0),
             context: maybe(entry, "run", text)?,
             enabled: maybe(entry, "enabled", |value| match value {

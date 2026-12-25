@@ -281,7 +281,7 @@ local function recheck(self: Session, started: boolean?)
 	end
 	self.checked, self.isStale, self.late = true, false, late
 	self.findings, self.scripts, self.unread = findings, answer.scripts, 0
-	for _, item in self.things.items do
+	for _, item in findings do
 		self.unread += if item.rule == "unread-script" then 1 else 0
 	end
 end
