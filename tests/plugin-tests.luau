@@ -2705,6 +2705,20 @@ do
 		finish(studio)
 	end)
 
+	test("failure recovery", "a slow answer that says no doesn't put off the next look", function()
+		local studio = start(nil, onlyScript(LOOP))
+		check(studio)
+		studio.latency = 2
+		studio.answer = function() return 500, '{"error":"not now"}' end
+		studio.type(studio.script, "print(1)\n" .. LOOP)
+		studio.wait(6)
+		studio.find("not now")
+		studio.answer, studio.latency = nil, 0.01
+		studio.wait(8)
+		studio.find("ServerScriptService.Main, line 2")
+		finish(studio)
+	end)
+
 	-- Several windows at once. They all share one checker program, as on a real computer.
 
 	test("concurrency", "two windows with the same names in them never mix their problems", function()
