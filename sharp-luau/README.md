@@ -10,7 +10,8 @@ Install [Rust](https://rustup.rs) 1.91 or newer, then in this folder:
 
     cargo build --release
 
-The program is `target/release/sharp-luau` (`sharp-luau.exe` on Windows).
+The program is `target/release/sharp-luau` (`sharp-luau.exe` on Windows). `ChatRuleChecker` next to it
+is what Windows users download: only the part for the Studio plugin, without a window.
 
     sharp-luau                      # checks games for the Studio plugin
     sharp-luau check src            # every .luau and .lua file in a folder
@@ -18,7 +19,7 @@ The program is `target/release/sharp-luau` (`sharp-luau.exe` on Windows).
     sharp-luau run script.luau
     sharp-luau rules                # what `check` looks for
 
-Without a command it waits for the plugin, on `localhost:34910`. Only programs on
+Without a command it puts the plugin into Roblox Studio and then waits for it, on `localhost:34910`. Only programs on
 the same computer can reach it, and it refuses requests from web pages.
 `src/server.rs` describes the requests.
 
@@ -89,6 +90,7 @@ Luau's own test scripts are not included. To run them too:
 - `src/lint/`: the error finder
 - `src/game/`: the checks for whole games
 - `src/server.rs`, `src/json.rs`: the connection to the Studio plugin
+- `src/studio.rs`: puts the plugin into Studio
 - `src/compile.rs`, `src/code.rs`: from the tree to instructions
 - `src/vm.rs`: runs the instructions; calls, errors and coroutines
 - `src/heap.rs`, `src/table.rs`, `src/value.rs`: values and the garbage collector

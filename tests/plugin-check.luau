@@ -104,7 +104,7 @@ find("Fix it").Activated.fire()
 find("Apply this fix").Activated.fire()
 find("The checker program isn't running")
 find("Check my game").Activated.fire()
-find("Start sharp-luau on this computer")
+find("Open ChatRuleChecker, the program you downloaded")
 missing("Player text is shown without a filter")
 programRuns = true
 find("Check my game").Activated.fire()

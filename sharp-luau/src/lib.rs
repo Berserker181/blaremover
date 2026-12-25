@@ -26,6 +26,7 @@ mod number;
 pub mod parser;
 pub mod server;
 pub mod stdlib;
+pub mod studio;
 pub mod table;
 pub mod value;
 pub mod vm;

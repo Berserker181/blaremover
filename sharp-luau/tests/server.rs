@@ -4,7 +4,7 @@ use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 
 use sharp_luau::json::{map, Json};
-use sharp_luau::server::{listen, Server};
+use sharp_luau::server::{listen, take_over, Server};
 
 /// Starts a server on any free port, for as long as the tests run.
 fn start() -> SocketAddr {
@@ -189,4 +189,20 @@ fn survives_code_that_nests_deeply() {
         assert!(rules(&piece.repeat(50_000)).starts_with("unread-script@1"), "{piece}");
     }
     assert_eq!(rules(&("x = 1 ".to_owned() + &"do ".repeat(90) + &"end ".repeat(90))), "");
+}
+
+#[test]
+fn makes_room_for_a_newer_version() {
+    let listeners = listen(0).expect("a free port");
+    let port = listeners[0].local_addr().expect("an address").port();
+    let old = std::thread::spawn(move || Server::default().run(&listeners, |_| ()));
+    let new = take_over(port).expect("the old one stops");
+    old.join().expect("it ended");
+    assert_eq!(new[0].local_addr().expect("an address").port(), port);
+}
+
+#[test]
+fn starts_when_nothing_else_runs() {
+    let port = listen(0).expect("a free port")[0].local_addr().expect("an address").port();
+    assert!(take_over(port).is_ok());
 }

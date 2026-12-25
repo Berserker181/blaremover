@@ -10,6 +10,8 @@
 //! 4. `/fix` with `{check, finding}`, counted from 1, answers `{source}`: the text of the fixed script, or
 //!    nothing if the fix doesn't work. The plugin is what changes the game, after asking.
 //!
+//! `/stop` with `{}` ends the program. A newer version sends it, to take over from an older one.
+//!
 //! Every request is a POST with JSON. If something is wrong the answer is `{error}`, in words for people.
 
 use std::collections::hash_map::RandomState;
@@ -17,7 +19,7 @@ use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -80,6 +82,7 @@ pub struct Server {
     /// The last used one is at the end.
     checks: Mutex<Vec<Check>>,
     connections: AtomicUsize,
+    stopped: AtomicBool,
 }
 
 /// Starts to listen, only to programs on this computer.
@@ -94,8 +97,35 @@ pub fn listen(port: u16) -> std::io::Result<Vec<TcpListener>> {
     Ok(std::iter::once(first).chain(second).collect())
 }
 
+/// Asks the program that already runs to stop, if there is one, and then starts to listen.
+///
+/// # Errors
+/// If the port stays in use, by another program or by a version that doesn't know how to stop.
+pub fn take_over(port: u16) -> std::io::Result<Vec<TcpListener>> {
+    let ask = || -> std::io::Result<()> {
+        let mut stream = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), Duration::from_secs(1))?;
+        stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+        write!(
+            stream,
+            "POST /stop HTTP/1.1\r\nHost: localhost:{port}\r\n{HEADER}: 1\r\nContent-Length: 2\r\n\r\n{{}}"
+        )?;
+        std::io::copy(&mut stream, &mut std::io::sink())?;
+        Ok(())
+    };
+    // Usually nothing runs yet, and then there is nobody to answer.
+    let _ = ask();
+    let mut tries = 0;
+    loop {
+        match listen(port) {
+            Err(error) if error.kind() == ErrorKind::AddrInUse && tries < 30 => tries += 1,
+            result => return result,
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 impl Server {
-    /// Answers requests for ever. `tell` gets a line for people after each check.
+    /// Answers requests until one asks to stop. `tell` gets a line for people after each check.
     pub fn run(&self, listeners: &[TcpListener], tell: impl Fn(&str) + Sync) {
         std::thread::scope(|scope| {
             for listener in listeners {
@@ -108,6 +138,9 @@ impl Server {
         let port = listener.local_addr().map_or(PORT, |address| address.port());
         std::thread::scope(|scope| {
             for stream in listener.incoming() {
+                if self.stopped.load(Ordering::Relaxed) {
+                    break;
+                }
                 let Ok(stream) = stream else {
                     // For example too many open files, which passes.
                     std::thread::sleep(Duration::from_millis(50));
@@ -122,6 +155,11 @@ impl Server {
                     let _open = Open(&self.connections);
                     // If the plugin has gone away there is nobody to tell.
                     let _ = self.connection(&stream, port, tell);
+                    if self.stopped.load(Ordering::Relaxed) {
+                        // They wait for a connection before they look whether they should stop.
+                        let _ = TcpStream::connect((Ipv4Addr::LOCALHOST, port));
+                        let _ = TcpStream::connect((Ipv6Addr::LOCALHOST, port));
+                    }
                 };
                 let thread = std::thread::Builder::new().stack_size(game::STACK);
                 if thread.spawn_scoped(scope, serve).is_err() {
@@ -164,6 +202,10 @@ impl Server {
     /// Answers one request.
     pub fn answer(&self, path: &str, body: &str, tell: impl Fn(&str)) -> Answer {
         let body = Json::parse(body).or_else(|why| refuse(400, format!("The request isn't JSON: {why}")))?;
+        if path == "/stop" {
+            self.stopped.store(true, Ordering::Relaxed);
+            return Ok(map([]));
+        }
         // One at a time: a check already uses the whole computer.
         let mut checks = self.checks.lock().unwrap_or_else(PoisonError::into_inner);
         if path == "/start" {

@@ -8,18 +8,18 @@ It has two parts: a small plugin with the button and the list of problems, and *
 
 ## Install
 
-First the program:
-
-1. On Windows, download [`sharp-luau.exe`](dist/sharp-luau.exe). On a Mac, or to build it yourself, install [Rust](https://rustup.rs) and run `cargo build --release` in the `sharp-luau` folder. The program is then in `target/release`.
-2. Start it with a double click. Windows may warn that it doesn't know who made it, because it isn't signed.
-3. Keep its window open while you use the plugin.
-
-Then the plugin:
-
-1. Download [`ChatRuleChecker.rbxmx`](dist/ChatRuleChecker.rbxmx) (open the link, then click the download button).
-2. In Roblox Studio, open the **Plugins** tab and click **Plugins Folder**.
-3. Put the file in that folder and restart Studio.
+1. On Windows, download [`ChatRuleChecker.exe`](dist/ChatRuleChecker.exe) (open the link, then click the download button). On a Mac, see below.
+2. Open it. It puts the plugin into Roblox Studio by itself, tells you so, and then runs in the background without a window. Windows may warn that it doesn't know who made the program, because it isn't signed.
+3. If Studio was open, close it and open it again.
 4. Open your game, click **Check chat rules** in the Plugins tab, then **Check my game**. If Studio asks whether the plugin may connect to `localhost`, allow it. That is your own computer: it's how the plugin reaches the program.
+
+After you restart your computer, open the program again before you check a game. When you open a newer version, it takes over from the old one and updates the plugin. To stop it, open it again and click **Cancel**.
+
+**On a Mac, or to build it yourself:** install [Rust](https://rustup.rs), run `cargo build --release` in the `sharp-luau` folder, and start `target/release/sharp-luau`. Keep its window open while you use the plugin.
+
+**If the plugin doesn't appear:** download [`ChatRuleChecker.rbxmx`](dist/ChatRuleChecker.rbxmx), click **Plugins Folder** in Studio's Plugins tab, put the file in that folder, and restart Studio.
+
+**To remove it:** delete `ChatRuleChecker.rbxmx` from that folder. Then stop the program and delete it.
 
 ## What the labels mean
 

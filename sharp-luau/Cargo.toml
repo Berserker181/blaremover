@@ -6,6 +6,10 @@ rust-version = "1.91"
 description = "Checks Roblox games: a memory-safe Luau error finder, interpreter and server for a Studio plugin"
 license = "MIT OR Apache-2.0"
 publish = false
+default-run = "sharp-luau"
+
+[target.'cfg(windows)'.dependencies]
+win-msgbox = "0.2.2"
 
 [lints.rust]
 unsafe_code = "forbid"

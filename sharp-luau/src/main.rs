@@ -10,6 +10,7 @@ use sharp_luau::json::{map, Json};
 use sharp_luau::lint;
 use sharp_luau::server::{self, Server};
 use sharp_luau::stdlib::enable_require;
+use sharp_luau::studio;
 use sharp_luau::vm::{Limits, LuaError, Vm};
 
 const USAGE: &str = "\
@@ -20,10 +21,12 @@ Usage:
   sharp-luau check [--json] [--strict] [--errors] PATH...
   sharp-luau run [--steps N] [--memory MEGABYTES] FILE [ARGUMENT...]
   sharp-luau rules
-  sharp-luau [serve]
+  sharp-luau serve
+  sharp-luau
 
-serve   Checks games for the Studio plugin, until it is closed. This is also what
-        it does without a command, so it can be started with a double click.
+serve   Checks games for the Studio plugin, until it is closed.
+        Without a command it does the same, but first puts the plugin into Roblox
+        Studio. So a double click is all it takes.
 check   Looks for mistakes without running anything. PATH is a script, a folder
         (searched for .luau and .lua files), or - for standard input.
           --json     print one JSON object per problem and line
@@ -53,7 +56,10 @@ fn main() -> ExitCode {
                 "-V" | "--version" => print(concat!("sharp-luau ", env!("CARGO_PKG_VERSION"), "\n")),
                 _ => Err(format!("unknown command '{command}'\n\n{USAGE}")),
             },
-            None => serve(),
+            None => {
+                print(&format!("{}\n\n", studio::install_and_tell()))?;
+                serve()
+            }
         }
     });
     match run.map(std::thread::JoinHandle::join) {
@@ -106,7 +112,7 @@ fn serve() -> Outcome {
             return Err(reason);
         }
     };
-    print("Ready. In Roblox Studio, press \"Check my game\".\nKeep this window open while you use the plugin.\n")?;
+    print("Ready. In Roblox Studio, open the Plugins tab and press \"Check chat rules\".\nKeep this window open while you use the plugin.\n")?;
     Server::default().run(&listeners, |line| {
         let _ = print(&format!("{line}\n"));
     });

@@ -11,7 +11,7 @@ local PROTOCOL = 1
 -- Studio refuses requests over 1 MB. Quotes and line ends take twice the space once they're packed.
 local LARGEST_REQUEST, USUAL_BATCH = 1_000_000, 400_000
 
-Program.NOT_RUNNING = "The checker program isn't running. Start sharp-luau on this computer, then press Check my game again. If Studio asks whether this plugin may use localhost, allow it: that is your own computer."
+Program.NOT_RUNNING = "The checker program isn't running. Open ChatRuleChecker, the program you downloaded, then press Check my game again. If Studio asks whether this plugin may use localhost, allow it: that is your own computer."
 
 export type Script = { id: number, name: string, path: string, source: string }
 export type Item = { rule: string, where: string }

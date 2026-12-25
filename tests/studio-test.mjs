@@ -1,6 +1,6 @@
 // Makes a test game and a self-testing copy of the plugin, to try it in the real Roblox Studio.
 // Usage: node build.mjs && node tests/studio-test.mjs <output folder> [scripts.json]
-// Then start sharp-luau, copy SelfTest.rbxmx into Studio's Plugins folder, open TestGame.rbxlx, and read the lines
+// Then start the program, copy SelfTest.rbxmx into Studio's Plugins folder, open TestGame.rbxlx, and read the lines
 // starting with "CRC" in Studio's Output window. Remove SelfTest.rbxmx when you're done.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
