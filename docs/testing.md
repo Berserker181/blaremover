@@ -59,11 +59,6 @@ It writes down in `dist/ChatRuleChecker.json` what the program was built from. `
 code any more. `node tests/exe-start.mjs` starts the program on Windows and uses it, with a made-up folder instead of
 Studio's. It refuses to run while another checker runs.
 
-### On GitHub
-
-`.github/workflows/test.yml` runs `ci` on Linux and `full` on Windows and Mac for each change, and `night.yml` runs
-`overnight` and `bench`. GitHub can't run the real Studio.
-
 ## Where the tests are
 
 | File | What it tests |
