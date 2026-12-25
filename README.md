@@ -10,16 +10,16 @@ It has two parts: a small plugin with the button and the list of problems, and *
 
 First the program:
 
-1. Install [Rust](https://rustup.rs). There is no ready-made download of the program yet.
-2. Download this repository, open its `sharp-luau` folder in a terminal, and run `cargo build --release`.
-3. Start `target/release/sharp-luau` (`sharp-luau.exe` on Windows), for example with a double click. Keep its window open while you use the plugin.
+1. On Windows, download [`sharp-luau.exe`](dist/sharp-luau.exe). On a Mac, or to build it yourself, install [Rust](https://rustup.rs) and run `cargo build --release` in the `sharp-luau` folder. The program is then in `target/release`.
+2. Start it with a double click. Windows may warn that it doesn't know who made it, because it isn't signed.
+3. Keep its window open while you use the plugin.
 
 Then the plugin:
 
 1. Download [`ChatRuleChecker.rbxmx`](dist/ChatRuleChecker.rbxmx) (open the link, then click the download button).
 2. In Roblox Studio, open the **Plugins** tab and click **Plugins Folder**.
 3. Put the file in that folder and restart Studio.
-4. Open your game, click **Check chat rules** in the Plugins tab, then **Check my game**. The first time, Studio asks if the plugin may connect to `127.0.0.1`. That is your own computer: it's how the plugin reaches the program.
+4. Open your game, click **Check chat rules** in the Plugins tab, then **Check my game**. If Studio asks whether the plugin may connect to `localhost`, allow it. That is your own computer: it's how the plugin reaches the program.
 
 ## What the labels mean
 

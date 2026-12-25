@@ -5,12 +5,13 @@ local HttpService = game:GetService("HttpService")
 
 local Program = {}
 
-local ADDRESS = "http://127.0.0.1:34910"
+-- Studio refuses the address written as numbers.
+local ADDRESS = "http://localhost:34910"
 local PROTOCOL = 1
 -- Studio refuses requests over 1 MB. Quotes and line ends take twice the space once they're packed.
 local LARGEST_REQUEST, USUAL_BATCH = 1_000_000, 400_000
 
-Program.NOT_RUNNING = "The checker program isn't running. Start sharp-luau on this computer, then press Check my game again. If Studio asks whether this plugin may use 127.0.0.1, allow it: that is your own computer."
+Program.NOT_RUNNING = "The checker program isn't running. Start sharp-luau on this computer, then press Check my game again. If Studio asks whether this plugin may use localhost, allow it: that is your own computer."
 
 export type Script = { id: number, name: string, path: string, source: string }
 export type Item = { rule: string, where: string }

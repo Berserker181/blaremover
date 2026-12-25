@@ -8,9 +8,10 @@ use sharp_luau::server::{listen, Server};
 
 /// Starts a server on any free port, for as long as the tests run.
 fn start() -> SocketAddr {
-    let listener = listen(0).expect("a free port");
-    let address = listener.local_addr().expect("an address");
-    std::thread::spawn(move || Server::default().run(&listener, |_| ()));
+    let listeners = listen(0).expect("a free port");
+    assert!(listeners.iter().all(|listener| listener.local_addr().expect("an address").ip().is_loopback()));
+    let address = listeners[0].local_addr().expect("an address");
+    std::thread::spawn(move || Server::default().run(&listeners, |_| ()));
     address
 }
 

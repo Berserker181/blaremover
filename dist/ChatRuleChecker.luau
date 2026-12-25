@@ -9,12 +9,13 @@ local HttpService = game:GetService("HttpService")
 
 local Program = {}
 
-local ADDRESS = "http://127.0.0.1:34910"
+-- Studio refuses the address written as numbers.
+local ADDRESS = "http://localhost:34910"
 local PROTOCOL = 1
 -- Studio refuses requests over 1 MB. Quotes and line ends take twice the space once they're packed.
 local LARGEST_REQUEST, USUAL_BATCH = 1_000_000, 400_000
 
-Program.NOT_RUNNING = "The checker program isn't running. Start sharp-luau on this computer, then press Check my game again. If Studio asks whether this plugin may use 127.0.0.1, allow it: that is your own computer."
+Program.NOT_RUNNING = "The checker program isn't running. Start sharp-luau on this computer, then press Check my game again. If Studio asks whether this plugin may use localhost, allow it: that is your own computer."
 
 type Script = { id: number, name: string, path: string, source: string }
 type Item = { rule: string, where: string }
@@ -323,13 +324,14 @@ local function useTheme(object: any, property: string, color: Enum.StudioStyleGu
 	table.insert(themed, { object = object, property = property, color = color })
 end
 
-local function newText(className: string, text: string, size: number, parent: Instance, order: number): any
+local function newText(className: string, text: string, size: number, parent: Instance, order: number, font: Enum.Font?): any
 	local label = Instance.new(className) :: any
 	label.BackgroundTransparency = 1
 	label.BorderSizePixel = 0
 	label.Size = UDim2.fromScale(1, 0)
 	label.AutomaticSize = Enum.AutomaticSize.Y
-	label.Font = Enum.Font.SourceSans
+	-- Before it's on screen, because Studio measures the text only once.
+	label.Font = font or Enum.Font.SourceSans
 	label.TextSize = size
 	label.TextWrapped = true
 	label.TextXAlignment = Enum.TextXAlignment.Left
@@ -578,7 +580,7 @@ local function addHelp(place, parent: Instance, order: number)
 		newText("TextLabel", finding.note, 16, area, -101)
 	end
 	if finding.code then
-		newText("TextLabel", finding.code, 14, area, -100).Font = Enum.Font.Code
+		newText("TextLabel", finding.code, 14, area, -100, Enum.Font.Code)
 	end
 	-- Every script the problem passes through on its way, each one a click away.
 	for index, step in finding.path or {} do
@@ -586,7 +588,7 @@ local function addHelp(place, parent: Instance, order: number)
 			newLink("    " .. Report.stepText(step), area, index * 2 - 100, function()
 				openPlace({ target = step.target, line = step.line })
 			end)
-			newText("TextLabel", "    " .. step.code, 14, area, index * 2 - 99).Font = Enum.Font.Code
+			newText("TextLabel", "    " .. step.code, 14, area, index * 2 - 99, Enum.Font.Code)
 		end
 	end
 	newLink("    Ignore", area, 6, function()
@@ -678,14 +680,13 @@ function showResults()
 		addList(card, 4)
 		addPadding(card, 10)
 
-		local tag = newText("TextLabel", `{group.label} ({#group.places})`, 16, card, 1)
-		tag.Font = Enum.Font.SourceSansBold
+		local tag = newText("TextLabel", `{group.label} ({#group.places})`, 16, card, 1, Enum.Font.SourceSansBold)
 		tag.TextColor3 = Color3.new(1, 1, 1)
 		table.remove(themed) -- The tag keeps white text in every theme.
 		tag.BackgroundTransparency = 0
 		tag.BackgroundColor3 = LABEL_COLORS[group.label]
 		addPadding(tag, 4)
-		newText("TextLabel", group.title, 19, card, 2).Font = Enum.Font.SourceSansBold
+		newText("TextLabel", group.title, 19, card, 2, Enum.Font.SourceSansBold)
 		newText("TextLabel", group.why, 16, card, 3)
 		newText("TextLabel", "What to do: " .. group.todo, 16, card, 4)
 		local meet = group.meet

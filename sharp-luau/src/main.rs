@@ -89,8 +89,8 @@ fn rules() -> Outcome {
 // ------------------------------------------------------------------ serving
 
 fn serve() -> Outcome {
-    let listener = match server::listen(server::PORT) {
-        Ok(listener) => listener,
+    let listeners = match server::listen(server::PORT) {
+        Ok(listeners) => listeners,
         Err(error) => {
             let reason = if error.kind() == std::io::ErrorKind::AddrInUse {
                 "It is already running, probably in another window. You can close this one.".into()
@@ -107,7 +107,7 @@ fn serve() -> Outcome {
         }
     };
     print("Ready. In Roblox Studio, press \"Check my game\".\nKeep this window open while you use the plugin.\n")?;
-    Server::default().run(&listener, |line| {
+    Server::default().run(&listeners, |line| {
         let _ = print(&format!("{line}\n"));
     });
     Ok(true)

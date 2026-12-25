@@ -97,7 +97,7 @@ services.HttpService = {
 		assert(request.Method == "POST" and #request.Body <= 1024 * 1024, "Studio would refuse this request")
 		requests += 1
 		if not programRuns then error("HttpError: ConnectFail") end
-		local status, body = coroutine.yield(string.match(request.Url, "^http://127%.0%.0%.1:%d+(/.*)$"), request.Body)
+		local status, body = coroutine.yield(string.match(request.Url, "^http://localhost:%d+(/.*)$"), request.Body)
 		return { Success = status == 200, StatusCode = status, Body = body }
 	end,
 }

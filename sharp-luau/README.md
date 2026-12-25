@@ -18,7 +18,7 @@ The program is `target/release/sharp-luau` (`sharp-luau.exe` on Windows).
     sharp-luau run script.luau
     sharp-luau rules                # what `check` looks for
 
-Without a command it waits for the plugin, on `127.0.0.1:34910`. Only programs on
+Without a command it waits for the plugin, on `localhost:34910`. Only programs on
 the same computer can reach it, and it refuses requests from web pages.
 `src/server.rs` describes the requests.
 

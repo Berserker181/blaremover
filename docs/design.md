@@ -103,7 +103,7 @@ These replace anything above that says otherwise.
 ## Version 4 changes (2026-12-25)
 
 - **The checking moved to a Rust program.** The owner wanted the whole tool in Rust, because it is quicker. Studio only runs Luau, and a plugin can't start programs, so there are two parts: a thin plugin, and `sharp-luau` running next to Studio. The owner chose this over a plugin on its own, knowing that it is an extra install.
-- **They talk over HTTP on this computer.** `sharp-luau/src/server.rs` describes the requests. The program only listens on 127.0.0.1, and refuses everything that a web page could send.
+- **They talk over HTTP on this computer.** `sharp-luau/src/server.rs` describes the requests. The program only listens on this computer (127.0.0.1 and ::1), and refuses everything that a web page could send.
 - **Nothing is learned again in pieces.** After a fix the plugin sends the one changed script and the whole game is checked again.
 - **The checks are the same.** The Rust version was compared with the Luau version on the tests and on about 4,000 open source scripts: the same findings, words, paths and fixes.
 - **Broken scripts are new.** The error finder reads every script too, and its errors (not its warnings) are shown.

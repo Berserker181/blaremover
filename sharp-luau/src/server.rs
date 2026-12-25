@@ -16,7 +16,7 @@ use std::collections::hash_map::RandomState;
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -83,13 +83,28 @@ pub struct Server {
 }
 
 /// Starts to listen, only to programs on this computer.
-pub fn listen(port: u16) -> std::io::Result<TcpListener> {
-    TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+///
+/// Studio only accepts the name "localhost", and Windows tries that as an IPv6 address first. Without an
+/// answer there, every request could lose time.
+pub fn listen(port: u16) -> std::io::Result<Vec<TcpListener>> {
+    let first = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+    let port = first.local_addr()?.port();
+    // Some computers have no IPv6.
+    let second = TcpListener::bind((IpAddr::V6(Ipv6Addr::LOCALHOST), port));
+    Ok(std::iter::once(first).chain(second).collect())
 }
 
 impl Server {
     /// Answers requests for ever. `tell` gets a line for people after each check.
-    pub fn run(&self, listener: &TcpListener, tell: impl Fn(&str) + Sync) {
+    pub fn run(&self, listeners: &[TcpListener], tell: impl Fn(&str) + Sync) {
+        std::thread::scope(|scope| {
+            for listener in listeners {
+                scope.spawn(|| self.accept(listener, &tell));
+            }
+        });
+    }
+
+    fn accept(&self, listener: &TcpListener, tell: &(impl Fn(&str) + Sync)) {
         let port = listener.local_addr().map_or(PORT, |address| address.port());
         std::thread::scope(|scope| {
             for stream in listener.incoming() {
@@ -102,7 +117,6 @@ impl Server {
                     self.connections.fetch_sub(1, Ordering::Relaxed);
                     continue;
                 }
-                let tell = &tell;
                 let serve = move || {
                     // Also counts down if the check fails in a way that nobody thought of.
                     let _open = Open(&self.connections);
