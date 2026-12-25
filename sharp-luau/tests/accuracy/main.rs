@@ -6,6 +6,8 @@
 //! An example has the rules that should speak up in `want`. Where the checks don't do that yet, `now` has what they
 //! say instead. A difference from `now` fails, also a good one, so that the file always tells the truth.
 
+mod lab;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use sharp_luau::game::{check, rules, Script};
@@ -25,7 +27,7 @@ fn texts(value: &Json) -> BTreeSet<&str> {
 /// Prints lines that start with `ACCURACY`, with tabs between the fields. tests/run.mjs reads them.
 #[test]
 fn labelled_examples() {
-    let file = Json::parse(include_str!("../../tests/accuracy/examples.json")).expect("JSON");
+    let file = Json::parse(include_str!("../../../tests/accuracy/examples.json")).expect("JSON");
     let mut scores: BTreeMap<&str, Score> = BTreeMap::new();
     let mut wrong = Vec::new();
     let (mut as_wanted, mut gaps, mut uncovered) = (0, 0, 0);
@@ -82,4 +84,26 @@ fn labelled_examples() {
     }
     println!("ACCURACY\ttotal\t{}\t{as_wanted}\t{gaps}\t{uncovered}", cases.len());
     assert!(wrong.is_empty(), "change `now` in tests/accuracy/examples.json if this is right:\n{}", wrong.join("\n"));
+}
+
+#[test]
+fn shares_have_an_interval() {
+    let percent = |(low, high): (f64, f64)| ((low * 100.0).round(), (high * 100.0).round());
+    assert_eq!(percent(lab::interval(5, 5)), (57.0, 100.0));
+    assert_eq!(percent(lab::interval(0, 0)), (0.0, 100.0));
+    assert_eq!(percent(lab::interval(30, 30)), (89.0, 100.0));
+}
+
+#[test]
+fn tmp_dump() {
+    let set = std::env::var("SET").unwrap();
+    let mut all = lab::Scores::new();
+    for game in lab::games(&set) {
+        let (scores, differences) = lab::judge(&game, &lab::find(&game));
+        for (rule, score) in scores { all.entry(rule).or_default().add(&score); }
+        if set != "holdout" { for d in differences { println!("{} {} {} {}", if d.missed {"MISS "} else {"FALSE"}, d.game, d.place, d.rule); } }
+    }
+    let mut sum = lab::Score::default();
+    for (rule, s) in &all { sum.add(s); println!("{rule:20} right {} false {} missed {} alone {} unclear {}/{}", s.right, s.false_alarms, s.missed, s.left_alone, s.unclear_shown, s.unclear); }
+    println!("TOTAL right {} false {} missed {} (probable {}) alone {} unclear {}/{}", sum.right, sum.false_alarms, sum.missed, sum.missed_probable, sum.left_alone, sum.unclear_shown, sum.unclear);
 }

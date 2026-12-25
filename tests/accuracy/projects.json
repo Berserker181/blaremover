@@ -1,0 +1,352 @@
+[
+	{
+		"name": "minershaven",
+		"repo": "berezaa/minershaven",
+		"commit": "d5c8b41ca8ed9f1bd91176ec397e8dff9a259130",
+		"licence": "Apache-2.0",
+		"set": "open",
+		"about": "game: a tycoon",
+		"scripts": 143,
+		"sha256": "44248059eea4f41ba96066d7068391d34ca90e511be974a1d855bd2132d9ff66"
+	},
+	{
+		"name": "vesteria",
+		"repo": "berezaa/vesteria",
+		"commit": "d99de18cff82fc326fc6778571709a1ead3407d8",
+		"licence": "Apache-2.0",
+		"set": "open",
+		"about": "game: an online role-playing game",
+		"scripts": 419,
+		"sha256": "dbbc55098e1199e1e7574083f852096b274e38f75598f011de893612cc2c719f"
+	},
+	{
+		"name": "paint-or-hide",
+		"repo": "0xS4cha/paint-or-hide",
+		"commit": "316cbf80e84fa2f8960d2f53dddb6eae3f5def33",
+		"licence": "MIT",
+		"set": "open",
+		"about": "game: hide and seek",
+		"scripts": 428,
+		"sha256": "f785ac4b3efbdd44aad0a3efe6a51de2e1291d45aadbd246073686b29b19bc69"
+	},
+	{
+		"name": "traitor",
+		"repo": "Skekdog/Traitor",
+		"commit": "af1798d8adf577623cd0dd06b52e8d8dd035a6c0",
+		"licence": "MPL-2.0",
+		"set": "open",
+		"about": "game: rounds with roles",
+		"scripts": 450,
+		"sha256": "6594659bbc4a3fbd934803beef11dc6ad4f08bb092801570e89892b6b7aa7679"
+	},
+	{
+		"name": "power-punch",
+		"repo": "LILRINO71/power-punch-simulator",
+		"commit": "1265a5c53627d15c9572f386fb679c7048ee0cec",
+		"licence": "MIT",
+		"set": "open",
+		"about": "game: a clicker",
+		"scripts": 16,
+		"sha256": "ae5fa233dd828ef60e8e93dc71e94ac5bf755f451106ce740626d3ff0729e013"
+	},
+	{
+		"name": "game-studio-tycoon",
+		"repo": "erlbro-debug/game-studio-tycoon",
+		"commit": "c02fbb616b61eb4a6526d6685e1a552912120cd2",
+		"licence": "MIT",
+		"set": "open",
+		"about": "game: a tycoon",
+		"scripts": 13,
+		"sha256": "c083ace2272a51e5513209f059454872d9160d1673682e8d8beb34034b370b7d"
+	},
+	{
+		"name": "slime-defense",
+		"repo": "dig1t/slime-defense",
+		"commit": "6ae0e8dedfe8c79dd04c72832c9abca1a8c9ffc6",
+		"licence": "Apache-2.0",
+		"set": "open",
+		"about": "game: tower defence",
+		"scripts": 16,
+		"sha256": "b1e7e0e15a94b587cebbee119c8b683e9a86bf2287a03af0a0616e4dbbc3af3b"
+	},
+	{
+		"name": "war-tycoon",
+		"repo": "ManBoyx/roblox-war-tycoon",
+		"commit": "b15619d8ac92b492696ebad8317f705a772d23fc",
+		"licence": "MIT",
+		"set": "open",
+		"about": "game: a tycoon",
+		"scripts": 11,
+		"sha256": "6f234d5e0c399969161a348069756766b37a9e16c7f4545b082f35707c72b8b2"
+	},
+	{
+		"name": "rdc-project",
+		"repo": "LPGhatguy/rdc-project",
+		"commit": "ab5c049fea7ca0dc4d98cedfa1fe1930f1130942",
+		"licence": "CC0-1.0",
+		"set": "open",
+		"about": "game: a demo with Roact and Rodux",
+		"scripts": 36,
+		"sha256": "0cfe1ecda11463b3d8ea1164e57e11cdf4adce13790b75f47bc270901c1e1610"
+	},
+	{
+		"name": "game-boilerplate",
+		"repo": "frrazer/roblox-game-boilerplate",
+		"commit": "74ba12bd816eedeaa10f4c5a7928b91ca466e6c9",
+		"licence": "Unlicense",
+		"set": "open",
+		"about": "game: a template",
+		"scripts": 36,
+		"sha256": "3d93aee05c693def37ee48cb26d01789584e02fa5713a81403c25b5725ac71a2"
+	},
+	{
+		"name": "obby-tutorial",
+		"repo": "rumantic/roblox-obby-tutorial",
+		"commit": "2986f2918e84a51603901493505b48493ca36e3c",
+		"licence": "MIT",
+		"set": "open",
+		"about": "game: an obby",
+		"scripts": 4,
+		"sha256": "3c3e9b0d55c3eddddc5301733da8a176a5d0b98b9cf6dbd8a923b4e9d0dd700d"
+	},
+	{
+		"name": "rented",
+		"repo": "ReRand/RENTED_old_rbx",
+		"commit": "ea8315ce844d4952c43e022f2c5aa7ad0991e26a",
+		"licence": "Apache-2.0",
+		"set": "open",
+		"about": "game: horror",
+		"scripts": 13,
+		"sha256": "75c7c28a28b8ba1248f846dc81c3f55cc9fa629549765453c10d3eda281256cd"
+	},
+	{
+		"name": "nevermore",
+		"repo": "Quenty/NevermoreEngine",
+		"commit": "0a4956cb18d9bc6146f850bdf396c35a90d11c55",
+		"licence": "MIT",
+		"set": "open",
+		"about": "library: many modules",
+		"scripts": 1833,
+		"sha256": "26918b2248e4c3d00f4142cd70a44bb16e32bfb0ddf6630ac9eea0e0a54b558d"
+	},
+	{
+		"name": "fusion",
+		"repo": "dphfox/Fusion",
+		"commit": "2790f7b6272bdf7cd0bbfee259a2f9d79ea20810",
+		"licence": "MIT",
+		"set": "open",
+		"about": "library: interface",
+		"scripts": 114,
+		"sha256": "86c66b741524475cace1d6af1163e3e8a36057a8c118030f0d4f6e00c5fc3197"
+	},
+	{
+		"name": "matter",
+		"repo": "matter-ecs/matter",
+		"commit": "f31981ba5dbc481f637c08e9fa3765419d566501",
+		"licence": "MIT",
+		"set": "open",
+		"about": "library: entities and components",
+		"scripts": 68,
+		"sha256": "9e8262202175a71d978a2e2f03a0031132f0db6c9055e286460d537293371879"
+	},
+	{
+		"name": "roact",
+		"repo": "Roblox/roact",
+		"commit": "1676d95c4886d51ee2b21bfcd55c6e50ece799e5",
+		"licence": "Apache-2.0",
+		"set": "open",
+		"about": "library: interface",
+		"scripts": 94,
+		"sha256": "801345eb98ec8d4d34fd7bf4fe5b10d361b17ae749afabe3ff009034bcf29d4e"
+	},
+	{
+		"name": "rbxutil",
+		"repo": "Sleitnick/RbxUtil",
+		"commit": "5437776752daaeb2f6e43b23c03be2ee5af71a56",
+		"licence": "MIT",
+		"set": "open",
+		"about": "library: helpers",
+		"scripts": 71,
+		"sha256": "7fa2b8af2f29b0c2dd6010dc07d799d4ce7c19009728defd4880731f4b69ed31"
+	},
+	{
+		"name": "knit",
+		"repo": "Sleitnick/Knit",
+		"commit": "bb1ecf3dea69ca89147b9abe802a8c14399cb5e5",
+		"licence": "MIT",
+		"set": "open",
+		"about": "library: framework",
+		"scripts": 6,
+		"sha256": "41f33913b3b2a3f1bd6c7f8d6fa27d07b2f7f12ba5c6f6271fba77f73cc6d771"
+	},
+	{
+		"name": "aero",
+		"repo": "Sleitnick/AeroGameFramework",
+		"commit": "3b83b84f3fd8ed4684876594b0e232884f988de7",
+		"licence": "MIT",
+		"set": "open",
+		"about": "library: framework",
+		"scripts": 34,
+		"sha256": "f4b3421b319d9f67fa869c69c81b07b01cc3028817bf6075e3047344ad928600"
+	},
+	{
+		"name": "profilestore",
+		"repo": "MadStudioRoblox/ProfileStore",
+		"commit": "45c9847cbcf1fc260369c50eb335aba7c35aecdd",
+		"licence": "Apache-2.0",
+		"set": "open",
+		"about": "library: saving",
+		"scripts": 2,
+		"sha256": "ce0c16e8455424bdc34f9cc403e8135fc50a3b1c61e6b500fdb3f844254cffec"
+	},
+	{
+		"name": "promise",
+		"repo": "Roblox/roblox-lua-promise",
+		"commit": "819ad17db44c8bf14e97947feb57da699af936bd",
+		"licence": "MIT",
+		"set": "open",
+		"about": "library: promises",
+		"scripts": 4,
+		"sha256": "19b6af9c811a33080719b703a0d418955b7b0ca6f7c57318e25154cf58a2fe44"
+	},
+	{
+		"name": "adonis",
+		"repo": "Epix-Incorporated/Adonis",
+		"commit": "a19a75724eb0046015fc95260c5cbd9869f4e6e5",
+		"licence": "MIT",
+		"set": "open",
+		"about": "library: an admin tool",
+		"scripts": 473,
+		"sha256": "c63fb9d2fc9cada8884ff6f0879620ea07950ffd38701615661b9b33e9bd9039"
+	},
+	{
+		"name": "cmdr",
+		"repo": "evaera/Cmdr",
+		"commit": "ba4f0ffed0c3a0c90932f8e541cd362160bffd81",
+		"licence": "MIT",
+		"set": "open",
+		"about": "library: commands",
+		"scripts": 86,
+		"sha256": "cbc35d0f5de15105f99acc7233ff8eaaf82cd2406e8a6e532cde132e7aaa86bd"
+	},
+	{
+		"name": "react-lua",
+		"repo": "jsdotlua/react-lua",
+		"commit": "df4b4072e3aa78fc64850f8ca8b696084f305d75",
+		"licence": "MIT",
+		"set": "open",
+		"about": "library: interface",
+		"scripts": 335,
+		"sha256": "03ccca0fbf02af36fc8e826abaebb3255a262f2644bead49583507672935222c"
+	},
+	{
+		"name": "bytenet",
+		"repo": "ffrostfall/ByteNet",
+		"commit": "fbdb156b6dafdd9ba58741ded20610215de3a39e",
+		"licence": "MIT",
+		"set": "open",
+		"about": "library: networking",
+		"scripts": 30,
+		"sha256": "e2a48648e1d137419dd91e8d2d9959cdcdc35a6680de9eedcf5fbaa091d0110e"
+	},
+	{
+		"name": "red",
+		"repo": "red-blox/Red",
+		"commit": "9ceac4c3f08cf3efba74ddd4f2c527a71f3003a0",
+		"licence": "MIT",
+		"set": "open",
+		"about": "library: networking",
+		"scripts": 20,
+		"sha256": "30533b06a9a38c55a4cdc3e85d3a889435001d0527fb20da6f0e2c44883422f1"
+	},
+	{
+		"name": "charm",
+		"repo": "littensy/charm",
+		"commit": "af4eb5262d640cf89c56217ab7feb403e939cbd2",
+		"licence": "MIT",
+		"set": "open",
+		"about": "library: state",
+		"scripts": 58,
+		"sha256": "9474ea78fae0c4ade5c8589ecc2bf7dfd6573ee315c7c6b89b3ddf7b4a4bd104"
+	},
+	{
+		"name": "vide",
+		"repo": "centau/vide",
+		"commit": "62d6750b2eb59a9e96c9b2be70fe9059656b123a",
+		"licence": "MIT",
+		"set": "open",
+		"about": "library: interface",
+		"scripts": 35,
+		"sha256": "2a16548b00de6f253ec3dba76f92aeb3b194e02fa735e9b7461b538faea74aab"
+	},
+	{
+		"name": "nostalgia-zone",
+		"repo": "MaximumADHD/Super-Nostalgia-Zone",
+		"commit": "bd97c5742d20bd6194b1fa38bc559056c6bbd14c",
+		"licence": "MPL-2.0",
+		"set": "reserved",
+		"about": "game: old maps",
+		"scripts": 100,
+		"sha256": "88d56178606702950a9f84b85c2870170bb30f8c128382d660bd9f4d4e7174ba"
+	},
+	{
+		"name": "simple-game",
+		"repo": "thegamerbay/simple-roblox-game",
+		"commit": "4956ffbc3051bf72586d83ba4c1d4b4fd2897836",
+		"licence": "MIT",
+		"set": "reserved",
+		"about": "game: a template with services",
+		"scripts": 21,
+		"sha256": "ac688486bd236244708551ad64a2a089d736b9266a7d1940284c0879756e6c70"
+	},
+	{
+		"name": "slime-factory",
+		"repo": "DLinacre/slime-factory-tycoon",
+		"commit": "67dae480587a2960554e822cdb547716736f4a9b",
+		"licence": "MIT",
+		"set": "reserved",
+		"about": "game: a tycoon",
+		"scripts": 25,
+		"sha256": "ccc6ea38582eff0fa1779afffc5f8dbde16371f13002ec1efdcece0da0aa40cf"
+	},
+	{
+		"name": "maze-world",
+		"repo": "MayGo/maze-world",
+		"commit": "2dba386aaa66c3351087ae5848bc5f6bf7a832b8",
+		"licence": "MIT",
+		"set": "reserved",
+		"about": "game: mazes",
+		"scripts": 185,
+		"sha256": "9ea95a5856ab1b8a004dc0251a6bdd3f65c29bb0531bfc670490b859e74ff976"
+	},
+	{
+		"name": "imperium",
+		"repo": "Skekdog/Imperium",
+		"commit": "ff2ba4e0e30b92ffbdd9a9acaae23b23ea0c20bf",
+		"licence": "MPL-2.0",
+		"set": "reserved",
+		"about": "game: a board game",
+		"scripts": 103,
+		"sha256": "30e84bbe07b6326142b8c82c741861c5ee9bd9c2edc066acf13a4712e2cf4215"
+	},
+	{
+		"name": "metaboard",
+		"repo": "metauni/metaboard",
+		"commit": "35dc776255569a177983a3f757b18655253cc19c",
+		"licence": "MPL-2.0",
+		"set": "reserved",
+		"about": "game part: drawing boards",
+		"scripts": 89,
+		"sha256": "c2d1db8a9efc18720807ddc2c4d0e8506c78be2565598f0f1a01ec218deb86e3"
+	},
+	{
+		"name": "calama-tycoon",
+		"repo": "traderxael/calama-tycoon",
+		"commit": "429f1e3d128a94fd450cd99b00c998a173a26aab",
+		"licence": "MIT",
+		"set": "reserved",
+		"about": "game: a tycoon",
+		"scripts": 8,
+		"sha256": "2b014242a1d30bfda8c4becd25d21fd98b5decc661013c583902710c283a6ab0"
+	}
+]

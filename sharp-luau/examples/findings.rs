@@ -1,0 +1,46 @@
+//! Checks whole projects from a folder, for `tests/accuracy/projects.mjs`.
+//! Reads lines of "project TAB full name of the script TAB file", and prints each finding as a line of JSON.
+
+use std::collections::BTreeMap;
+use std::io::{BufWriter, Read, Write};
+
+use sharp_luau::game::{check, Place, Script};
+use sharp_luau::json::Json;
+
+fn main() {
+    let mut list = String::new();
+    std::io::stdin().read_to_string(&mut list).expect("a list");
+    let mut projects: BTreeMap<&str, Vec<(&str, String)>> = BTreeMap::new();
+    for line in list.lines() {
+        let parts: Vec<&str> = line.split('\t').collect();
+        let [project, name, file] = parts[..] else { panic!("not a line of the list: {line:?}") };
+        let source = std::fs::read(file).unwrap_or_else(|error| panic!("{file}: {error}"));
+        projects.entry(project).or_default().push((name, String::from_utf8_lossy(&source).into_owned()));
+    }
+    let mut out = BufWriter::new(std::io::stdout().lock());
+    for (project, files) in &projects {
+        let scripts: Vec<Script> = files
+            .iter()
+            .map(|(name, source)| Script { name: name.rsplit('.').next(), path: Some(name), source })
+            .collect();
+        for finding in check(&scripts, &[]) {
+            let text = |text: &str| Json::from(text);
+            let name = |place: &Place| files[place.script].0;
+            let step = |place: &Place| text(&format!("{}:{} {}", name(place), place.line, place.code));
+            let fields = [
+                ("project", text(project)),
+                ("rule", text(finding.rule.name)),
+                ("script", text(name(&finding.place))),
+                ("line", Json::Number(finding.place.line.into())),
+                ("code", text(&finding.place.code)),
+                ("note", text(finding.note.as_deref().unwrap_or(""))),
+                ("why", text(&finding.why)),
+                ("todo", text(&finding.todo)),
+                ("route", Json::List(finding.path.iter().map(step).collect())),
+                ("edits", Json::List(finding.edits.iter().map(|edit| text(&edit.text)).collect())),
+            ];
+            let line = Json::Map(fields.map(|(name, value)| (name.to_owned(), value)).into());
+            writeln!(out, "{line}").expect("output");
+        }
+    }
+}

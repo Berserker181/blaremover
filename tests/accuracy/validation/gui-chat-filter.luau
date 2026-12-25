@@ -43,7 +43,7 @@ end)
 --@@ ServerScriptService.Billboard (Script)
 local TextService = game:GetService("TextService")
 local remote = game.ReplicatedStorage.HouseRemotes.Billboard
-local COOLDOWN = 5
+local COOLDOWN = 5 --! short-limit #bb: confirmed
 local ready = {}
 remote.OnServerEvent:Connect(function(player, text)
 	if ready[player] then --! short-limit #bb: confirmed

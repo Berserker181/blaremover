@@ -8,7 +8,7 @@ script.Parent.MouseButton1Down:Connect(function()
 	game.ReplicatedStorage.AddClicks:FireServer(clicks)
 end)
 script.Parent.Parent.Rebirth.MouseButton1Down:Connect(function()
-	game.ReplicatedStorage.Rebirth:FireServer(game.Players.LocalPlayer) --! player-sent-twice: confirmed
+	game.ReplicatedStorage.Rebirth:FireServer(game.Players.LocalPlayer) --! player-sent-twice: unclear | sent twice, but the server reads nothing else
 end)
 script.Parent.Parent.Settings.MouseButton1Down:Connect(function()
 	game.ReplicatedStorage.OpenSettngs:FireServer() --! unheard-remote: confirmed
