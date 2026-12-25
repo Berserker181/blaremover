@@ -78,6 +78,7 @@ function Session.scan(self: Session, step: (Scanner.Found) -> (), sent: (number,
 			scripts[id] = toSend(id, item)
 			idOf[item.target] = id
 		end
+		sent(0, #scripts)
 		for _, refused in Program.send(check, scripts, function(count)
 			sent(count, #scripts)
 		end) do
@@ -223,14 +224,6 @@ local function replaceSource(target: any, expected: string, text: string): boole
 	return ok and matched and Scanner.read(target) == text
 end
 
-local function changedTargets(batch: { Change }): { [Instance]: boolean }
-	local targets = {}
-	for _, change in batch do
-		targets[change.target] = true
-	end
-	return targets
-end
-
 local function remember(self: Session, batch: { Change })
 	table.insert(self.done, batch)
 	if #self.done > MOST_UNDO then
@@ -261,7 +254,8 @@ end
 
 -- Fixes these problems, and checks the game again after each one, because a fix can move or solve the others.
 -- `step` runs before each fix and may stop with an error. What was fixed until then stays, and can be undone.
-function Session.fix(self: Session, findings: { any }, step: ((number) -> ())?): number
+-- Returns how many were fixed, and what went wrong.
+function Session.fix(self: Session, findings: { any }, step: ((number) -> ())?): (number, any)
 	local wanted: { [string]: number } = {}
 	for _, finding in findings do
 		local key = Report.key(finding)
@@ -298,10 +292,7 @@ function Session.fix(self: Session, findings: { any }, step: ((number) -> ())?):
 	if #batch > 0 then
 		remember(self, batch)
 	end
-	if not ok then
-		error(problem, 0)
-	end
-	return #batch
+	return #batch, if ok then nil else problem
 end
 
 -- Moves one batch of changes back (or forward again). Scripts that were edited since keep their edits.
@@ -318,7 +309,8 @@ local function move(self: Session, from: { { Change } }, to: { { Change } }, bac
 			if not back then
 				expected, text = change.before, change.after
 			end
-			if replaceSource(change.target, expected, text) then
+			-- Studio's own Undo may have been faster.
+			if Scanner.read(change.target) == text or replaceSource(change.target, expected, text) then
 				table.insert(moved, if back then 1 else #moved + 1, change)
 			end
 		end
@@ -326,7 +318,11 @@ local function move(self: Session, from: { { Change } }, to: { { Change } }, bac
 	end)
 	if #moved > 0 then
 		table.insert(to, moved)
-		self:update(changedTargets(moved))
+		local targets = {}
+		for _, change in moved do
+			targets[change.target] = true
+		end
+		self:update(targets)
 	end
 	return #moved, #batch
 end
@@ -338,6 +334,19 @@ end
 
 function Session.redo(self: Session): (number, number)
 	return move(self, self.undone, self.done, false)
+end
+
+-- Every script that a fix changed.
+function Session.fixed(self: Session): { [Instance]: boolean }
+	local targets = {}
+	for _, list in { self.done, self.undone } do
+		for _, batch in list do
+			for _, change in batch do
+				targets[change.target] = true
+			end
+		end
+	end
+	return targets
 end
 
 -- Takes something out of the game, in a way that Studio's own Undo brings back.

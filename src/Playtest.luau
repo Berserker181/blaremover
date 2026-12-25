@@ -110,7 +110,7 @@ function Playtest.watch(cleaner: Cleaner.Cleaner)
 		end
 	end
 
-	cleaner:connect(ScriptContext.Error, function(message, trace, source)
+	cleaner:listen(ScriptContext.Error, function(message, trace, source)
 		local event = Playtest.readError(message, trace, source)
 		if event then
 			tell(event)
@@ -119,14 +119,14 @@ function Playtest.watch(cleaner: Cleaner.Cleaner)
 	-- The game's own copy of the players is on the server. Looking at them twice would tell everything twice.
 	if RunService:IsServer() then
 		local function watchPlayer(player: any)
-			cleaner:connect(player.CharacterAdded, function(character)
+			cleaner:listen(player.CharacterAdded, function(character)
 				watchCharacter(player, character, tell)
 			end)
 			if player.Character then
 				task.spawn(watchCharacter, player, player.Character, tell)
 			end
 		end
-		cleaner:connect(Players.PlayerAdded, watchPlayer)
+		cleaner:listen(Players.PlayerAdded, watchPlayer)
 		for _, player in Players:GetPlayers() do
 			watchPlayer(player)
 		end

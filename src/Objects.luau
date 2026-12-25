@@ -12,10 +12,13 @@ local VIRUS_NAMES = { "vaccine", "anti-lag", "anti lag", "antilag", "infected", 
 local ROOM, ROOM_ABOVE = Vector3.new(2, 4.5, 2), 3
 -- Bounding boxes of these are their real shape. A mesh or union can be hollow, like a house around a spawn.
 local SOLID = { Part = true, WedgePart = true, CornerWedgePart = true, SpawnLocation = true, Seat = true, VehicleSeat = true, TrussPart = true }
+local adminNames: { [string]: boolean } = {}
+
 -- What the checks need to know about the rest of the game. Asked once for a whole check.
 export type World = { bottom: number, teamColors: { [any]: boolean } }
 
 function Objects.world(): World
+	table.clear(adminNames) -- Names that are gone must not stay in memory for ever.
 	local teamColors = {}
 	for _, team in game:GetService("Teams"):GetChildren() do
 		if team:IsA("Team") then
@@ -25,7 +28,6 @@ function Objects.world(): World
 	return { bottom = (Workspace :: any).FallenPartsDestroyHeight, teamColors = teamColors }
 end
 
-local adminNames: { [string]: boolean } = {}
 function Objects.isAdminTool(name: string): boolean
 	-- Most things in a game share a few names, so each name is only looked at once.
 	local known = adminNames[name]

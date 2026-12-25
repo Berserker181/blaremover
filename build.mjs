@@ -2,11 +2,17 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const read = (name) => readFileSync(new URL(`src/${name}.luau`, import.meta.url), "utf8").replaceAll("\r\n", "\n");
+// Each file only uses the ones before it.
+const modules = ["Cleaner", "Paths", "Settings", "Program", "Report", "Objects", "Scanner", "Session", "Watcher", "Playtest", "Window"];
 // Inside the plugin there is one script, so each file becomes a block, and "require" becomes its result.
-const inline = (source) => source.replace(/^--!optimize 2\n/, "").replace(/require\("\.\/(\w+)"\)/g, "$1Module").replace(/^export type/gm, "type").replace(/\bProgram\.(Script|Item)\b/g, "any");
+const types = new Set();
+for (const name of modules) {
+	for (const [, type] of read(name).matchAll(/^export type (\w+)/gm)) types.add(`${name}.${type}`);
+}
+const inline = (source) => source.replace(/^--!optimize 2\n/, "").replace(/require\("\.\/(\w+)"\)/g, "$1Module").replace(/^export type/gm, "type").replace(/\b(Program|Report|Scanner|Session|Settings|Objects|Cleaner)\.([A-Z]\w+)\b(?!\s*[(.])/g, (all, module, name) => (types.has(`${module}.${name}`) ? "any" : all));
 
 let bundle = "--!optimize 2\n-- Chat Rule Checker. Free and open source (MIT OR Apache-2.0). It only changes a script when you press Apply.\n\n";
-for (const name of ["Program", "Report"]) {
+for (const name of modules) {
 	bundle += `local ${name}Module = (function()\n${inline(read(name)).trimEnd()}\nend)()\n\n`;
 }
 bundle += inline(read("Plugin"));

@@ -59,14 +59,14 @@ function Watcher.start(cleaner: Cleaner.Cleaner, onChange: ({ [Instance]: boolea
 			return game:GetService(name)
 		end)
 		if ok then
-			cleaner:connect(service.DescendantAdded, function(object)
+			cleaner:listen(service.DescendantAdded, function(object)
 				added[object] = true
 				if Scanner.isScript(object) then
 					changed[object] = true
 				end
 				soon()
 			end)
-			cleaner:connect(service.DescendantRemoving, function(object)
+			cleaner:listen(service.DescendantRemoving, function(object)
 				added[object] = nil
 				if Scanner.isScript(object) then
 					changed[object] = true
@@ -75,7 +75,7 @@ function Watcher.start(cleaner: Cleaner.Cleaner, onChange: ({ [Instance]: boolea
 			end)
 		end
 	end
-	cleaner:connect(ScriptEditorService.TextDocumentDidChange, function(document)
+	cleaner:listen(ScriptEditorService.TextDocumentDidChange, function(document)
 		local target = if document:IsCommandBar() then nil else document:GetScript()
 		if target then
 			changed[target] = true

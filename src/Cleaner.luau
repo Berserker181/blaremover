@@ -13,7 +13,7 @@ function Cleaner.add(self: Cleaner, work: () -> ())
 	table.insert(self.work, work)
 end
 
-function Cleaner.connect(self: Cleaner, signal: any, handler: (...any) -> ())
+function Cleaner.listen(self: Cleaner, signal: any, handler: (...any) -> ())
 	local connection = signal:Connect(handler)
 	self:add(function()
 		connection:Disconnect()

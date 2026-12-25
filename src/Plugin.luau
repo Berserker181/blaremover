@@ -1,39 +1,30 @@
--- The Studio window. It sends the scripts to the checker program on this computer, and shows the answer. The only thing here that changes the game is replaceSource, which runs when the
--- person presses "Apply this fix" or "Undo last fix".
+-- Starts everything, and connects the window with the checked game.
 
-local ScriptEditorService = game:GetService("ScriptEditorService")
-local TextChatService = game:GetService("TextChatService")
-local TextService = game:GetService("TextService")
+local ChangeHistoryService = game:GetService("ChangeHistoryService")
 local RunService = game:GetService("RunService")
+local ScriptEditorService = game:GetService("ScriptEditorService")
+local Selection = game:GetService("Selection")
 
+local Cleaner = require("./Cleaner")
+local Paths = require("./Paths")
+local Playtest = require("./Playtest")
 local Program = require("./Program")
 local Report = require("./Report")
+local Scanner = require("./Scanner")
+local Session = require("./Session")
+local Settings = require("./Settings")
+local Watcher = require("./Watcher")
+local Window = require("./Window")
 
-local PLACES_TO_SCAN = {
-	"Workspace", "ReplicatedFirst", "ReplicatedStorage", "ServerScriptService", "ServerStorage",
-	"StarterGui", "StarterPack", "StarterPlayer", "Chat", "TextChatService", "Lighting", "SoundService", "Teams",
-	-- Nobody normally puts scripts in these, which makes them good places to hide one.
-	"MaterialService", "JointsService", "LocalizationService", "TestService", "InsertService", "Players",
-}
--- Things that are noticed by their name.
-local ADMIN_TOOLS = { "adonis", "kohl's admin", "kohls admin", "hd admin", "hdadmin" }
-local VIRUS_NAMES = { "vaccine", "anti-lag", "anti lag", "antilag", "infected", "infection", "virus", "4d being", "spread", "wildfire" }
 local SECONDS_PER_STEP = 0.03
-local PLACES_SHOWN = 20
-local LABEL_COLORS = {
-	["Fix this"] = Color3.fromRGB(190, 50, 45),
-	["Hackable"] = Color3.fromRGB(150, 45, 130),
-	["Hidden code"] = Color3.fromRGB(95, 60, 160),
-	["Bug"] = Color3.fromRGB(165, 75, 20),
-	["Check this"] = Color3.fromRGB(140, 90, 0),
-	["February 2027"] = Color3.fromRGB(20, 110, 120),
-	["May 2027"] = Color3.fromRGB(46, 111, 204),
-}
+-- What makes a model that was just added worth a warning.
+local MODEL_LABELS = { ["Hidden code"] = true, ["Hackable"] = true }
+local MOST_MODELS = 5
 
 -- A plugin that isn't from the store can only show pictures that come with Studio.
 local ICON = "rbxasset://textures/ui/LegacyRbxGui/popup_greenCheckCircle.png"
 local toolbar = plugin:CreateToolbar("Chat Rule Checker")
-local openButton = toolbar:CreateButton("ChatRuleCheckerOpen", "Find chat rule problems, hackable code, hidden code and serious bugs", ICON, "Check game")
+local openButton = toolbar:CreateButton("ChatRuleCheckerOpen", "Find bugs, hackable code, hidden code and chat rule problems", ICON, "Check game")
 openButton.ClickableWhenViewportHidden = true
 
 local widget = plugin:CreateDockWidgetPluginGuiAsync(
@@ -42,194 +33,95 @@ local widget = plugin:CreateDockWidgetPluginGuiAsync(
 )
 widget.Title = "Chat Rule Checker"
 
--- Window ----------------------------------------------------------------------
+local cleaner = Cleaner.new()
+plugin.Unloading:Connect(function()
+	cleaner:clean()
+end)
 
-local themed: { { object: any, property: string, color: Enum.StudioStyleGuideColor } } = {}
-local function useTheme(object: any, property: string, color: Enum.StudioStyleGuideColor)
-	object[property] = settings().Studio.Theme:GetColor(color)
-	table.insert(themed, { object = object, property = property, color = color })
-end
+-- Games that were never published all have the number 0, so they are told apart by name.
+local settingsStore = Settings.new(plugin, if game.GameId ~= 0 then tostring(game.GameId) else "0_" .. Settings.code(game.Name))
+local session = Session.new()
+local window
 
-local function newText(className: string, text: string, size: number, parent: Instance, order: number, font: Enum.Font?): any
-	local label = Instance.new(className) :: any
-	label.BackgroundTransparency = 1
-	label.BorderSizePixel = 0
-	label.Size = UDim2.fromScale(1, 0)
-	label.AutomaticSize = Enum.AutomaticSize.Y
-	label.Font = font or Enum.Font.SourceSans
-	label.TextSize = size
-	label.TextWrapped = true
-	label.TextXAlignment = Enum.TextXAlignment.Left
-	label.TextYAlignment = Enum.TextYAlignment.Top
-	label.LayoutOrder = order
-	label.Text = text
-	label.Parent = parent
-	useTheme(label, "TextColor3", Enum.StudioStyleGuideColor.MainText)
-	return label
-end
+-- One thing at a time ----------------------------------------------------------
 
-local function addList(parent: Instance, gap: number)
-	local layout = Instance.new("UIListLayout")
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.Padding = UDim.new(0, gap)
-	layout.Parent = parent
-end
+local busy, cancelled = false, false
 
-local function addPadding(parent: Instance, amount: number)
-	local padding = Instance.new("UIPadding")
-	padding.PaddingTop = UDim.new(0, amount)
-	padding.PaddingBottom = UDim.new(0, amount)
-	padding.PaddingLeft = UDim.new(0, amount)
-	padding.PaddingRight = UDim.new(0, amount)
-	padding.Parent = parent
-end
-
-local page = Instance.new("ScrollingFrame")
-page.Size = UDim2.fromScale(1, 1)
-page.BorderSizePixel = 0
-page.ScrollBarThickness = 8
-page.CanvasSize = UDim2.new()
-page.AutomaticCanvasSize = Enum.AutomaticSize.Y
-page.ScrollingDirection = Enum.ScrollingDirection.Y
-page.Parent = widget
-useTheme(page, "BackgroundColor3", Enum.StudioStyleGuideColor.MainBackground)
-addList(page, 10)
-addPadding(page, 12)
-
-local function newButton(text: string, order: number, main: boolean): any
-	local button = newText("TextButton", text, 18, page, order)
-	button.BackgroundTransparency = 0
-	button.AutoButtonColor = true
-	button.TextXAlignment = Enum.TextXAlignment.Center
-	addPadding(button, 8)
-	useTheme(button, "BackgroundColor3", if main then Enum.StudioStyleGuideColor.DialogMainButton else Enum.StudioStyleGuideColor.Button)
-	useTheme(button, "TextColor3", if main then Enum.StudioStyleGuideColor.DialogMainButtonText else Enum.StudioStyleGuideColor.ButtonText)
-	return button
-end
-
-local checkButton = newButton("Check my game", 1, true)
-local status = newText("TextLabel", "Finds places that may break Roblox's chat rules, hackable code, hidden code and serious bugs. It never changes anything without asking you.", 17, page, 2)
-local undoButton = newButton("Undo last fix", 3, false)
-undoButton.Visible = false
-local results = Instance.new("Frame")
-results.BackgroundTransparency = 1
-results.Size = UDim2.fromScale(1, 0)
-results.AutomaticSize = Enum.AutomaticSize.Y
-results.LayoutOrder = 4
-results.Parent = page
-addList(results, 10)
-
--- Results ---------------------------------------------------------------------
-
-type Change = { target: any, before: string, after: string }
-local changes: { Change } = {}
--- One script, as the checker program knows it. Its number is its place in `known`.
-type Known = { target: any, source: string, path: string }
-local current = {
-	check = "", -- The program's name for this check.
-	known = {} :: { Known },
-	numbers = {} :: { string },
-	items = {} :: { Program.Item }, -- Things other than lines of code that a person should look at.
-	targets = {} :: { [string]: Instance }, -- Where those things are.
-	findings = {} :: { any },
-	scripts = 0,
-	unread = 0,
-}
-local busy = false
-local showResults
-
--- Findings the person said to ignore, kept for each game in Studio's own settings, not in the game.
-local IGNORED = "ChatRuleChecker_Ignored_" .. tostring(game.GameId)
-local ignored: { [string]: boolean } = {}
-
--- Studio shows the script's path, but a blank name would be invisible, so spell it out.
-local function pathOf(object: Instance): string
-	local names, at = {}, object :: Instance?
-	while at and at ~= game do
-		table.insert(names, 1, if string.find(at.Name, "%S") then at.Name else "(blank name)")
-		at = at.Parent
-	end
-	return table.concat(names, ".")
-end
-
--- Replaces a script's text, but only if it is still exactly what we expect.
-local function replaceSource(target: any, expected: string, text: string): boolean
-	local matched = false
-	local ok = pcall(function()
-		ScriptEditorService:UpdateSourceAsync(target, function(old)
-			matched = old == expected
-			return if matched then text else nil
-		end)
-	end)
-	return ok and matched
-end
-
-local function toSend(id: number): Program.Script
-	local item = current.known[id]
-	return { id = id, name = Program.clean(item.target.Name), path = item.path, source = Program.clean(item.source) }
-end
-
--- Asks the program to check everything that was sent, and keeps the answer.
-local function check()
-	local answer = Program.check(current.check, current.numbers, current.items)
-	for _, finding in answer.findings do
-		local item = current.known[finding.script]
-		finding.target = if item then item.target else current.targets[finding.where]
-		for _, step in finding.path or {} do
-			step.target = current.known[step.script].target
-		end
-	end
-	current.findings, current.scripts = answer.findings, answer.scripts
-end
-
--- Runs something that takes a while, one thing at a time. An error ends up on screen.
-local function run(work: () -> ())
+-- Runs something that takes a while. An error ends up on screen. Returns false if something else is running.
+local function run(work: () -> ()): boolean
 	if busy then
-		return
-	end
-	busy = true
-	local ok, problem = pcall(work)
-	if not ok then
-		status.Text = tostring(problem)
-	end
-	busy = false
-end
-
--- Changes one script in the game, then checks the whole game again with the new text.
-local function change(target: any, before: string, after: string): boolean
-	if not replaceSource(target, before, after) then
 		return false
 	end
-	for id, item in current.known do
-		if item.target == target then
-			item.source = after
-			Program.send(current.check, { toSend(id) })
-			check()
-		end
+	busy, cancelled = true, false
+	local ok, problem = pcall(work)
+	busy = false
+	window.setBusy(false)
+	if not ok then
+		window.say(tostring(problem))
 	end
 	return true
 end
 
-undoButton.Activated:Connect(function()
+local function stopIfCancelled()
+	if cancelled then
+		error("Stopped.", 0)
+	end
+end
+
+local function show(first: string?)
+	local shown, ignored = {}, 0
+	for _, finding in session.findings do
+		if settingsStore:isIgnored(Report.key(finding)) then
+			ignored += 1
+		else
+			table.insert(shown, finding)
+		end
+	end
+	window.show({ findings = session.findings, shown = shown, ignored = ignored, undo = #session.done, redo = #session.undone, checked = not session:isEmpty() })
+	window.say((if first then first .. " " else "") .. Report.summary(shown, session.scripts, session.unread))
+end
+
+-- Checking ---------------------------------------------------------------------
+
+local function scan()
+	Window.loadFonts()
+	settingsStore:load()
+	window.setBusy(true, 0)
+	window.say("Checking...")
+	local started = os.clock()
+	local ok, problem = pcall(session.scan, session, function(found)
+		-- Big games take a while, so let Studio breathe between small pieces of work.
+		if os.clock() - started > SECONDS_PER_STEP then
+			window.say(`Reading... {#found.known} scripts so far`)
+			task.wait()
+			stopIfCancelled()
+			started = os.clock()
+		end
+	end, function(sent, all)
+		stopIfCancelled()
+		window.setBusy(true, sent / all)
+		window.say(`Checking... {sent} of {all} scripts sent`)
+	end)
+	if not ok then
+		error(tostring(problem) .. (if session:isEmpty() then "" else " The results below are from the check before."), 0)
+	end
+	show()
+end
+
+local function check()
 	run(function()
-		local last = table.remove(changes)
-		undoButton.Visible = #changes > 0
-		if not last then
+		if RunService:IsRunning() then
+			window.say("Stop the playtest first, then check again.")
 			return
 		end
-		if change(last.target, last.after, last.before) then
-			showResults()
-			status.Text = "Undone. " .. status.Text
-		else
-			status.Text = "Couldn't undo: that script was edited after the fix. Your edits are still there."
-		end
+		scan()
 	end)
-end)
+end
 
-local function openPlace(place)
+local function openPlace(place: any)
 	local target = place.target
-	if not target or not target.Parent then
-		status.Text = "That item isn't in the game any more. Check again to refresh the list."
+	if not target or (target ~= workspace and not target.Parent) then
+		window.say("That item isn't in the game any more. Check again to refresh the list.")
 		return
 	end
 	if target:IsA("LuaSourceContainer") and place.line then
@@ -238,327 +130,118 @@ local function openPlace(place)
 			return ScriptEditorService:OpenScriptDocumentAsync(target, options)
 		end)
 		if not ok or not opened then
-			status.Text = "Studio couldn't open that script: " .. tostring(if ok then problem else opened)
+			window.say("Studio couldn't open that script: " .. tostring(if ok then problem else opened))
 		end
 	else
-		game:GetService("Selection"):Set({ target })
+		Selection:Set({ target })
 	end
 end
 
-local function clearResults()
-	for _, child in results:GetChildren() do
-		if not child:IsA("UIListLayout") then
-			child:Destroy()
-		end
-	end
-	-- Forget the removed labels, so a theme change doesn't touch them.
-	for index = #themed, 1, -1 do
-		local object = themed[index].object
-		if object ~= page and not object:IsDescendantOf(page) then
-			table.remove(themed, index)
-		end
-	end
-end
-
--- A box of text the person can read or copy, with buttons under it.
-local function newBox(parent: Instance, order: number): any
-	local box = newText("TextBox", "", 14, parent, order)
-	box.Visible = false
-	box.ClearTextOnFocus = false
-	box.TextEditable = false
-	box.MultiLine = true
-	return box
-end
-local function newLink(text: string, parent: Instance, order: number, onClick: () -> ()): any
-	local link = newText("TextButton", text, 16, parent, order)
-	useTheme(link, "TextColor3", Enum.StudioStyleGuideColor.LinkText)
-	link.Activated:Connect(onClick)
-	return link
-end
-local function selectAll(box: any, text: string)
-	-- Plugins can't write to the clipboard, so show the text already selected.
-	box.Text = text
-	box.Visible = true
-	box:CaptureFocus()
-	box.SelectionStart = 1
-	box.CursorPosition = #text + 1
-end
-
-local function readSource(target: any): string?
-	local ok, source = pcall(function()
-		return ScriptEditorService:GetEditorSource(target)
-	end)
-	return if ok then source else nil
-end
-
--- The "Fix it" or "Ask your AI" part under one place.
-local function addHelp(place, parent: Instance, order: number)
-	local finding, target = place.finding, place.target
-	local area = Instance.new("Frame")
-	area.BackgroundTransparency = 1
-	area.Size = UDim2.fromScale(1, 0)
-	area.AutomaticSize = Enum.AutomaticSize.Y
-	area.LayoutOrder = order
-	area.Parent = parent
-	addList(area, 4)
-	if finding.note then
-		newText("TextLabel", finding.note, 16, area, -101)
-	end
-	if finding.code then
-		newText("TextLabel", finding.code, 14, area, -100, Enum.Font.Code)
-	end
-	-- Every script the problem passes through on its way, each one a click away.
-	for index, step in finding.path or {} do
-		if index > 1 then
-			newLink("    " .. Report.stepText(step), area, index * 2 - 100, function()
-				openPlace({ target = step.target, line = step.line })
-			end)
-			newText("TextLabel", "    " .. step.code, 14, area, index * 2 - 99, Enum.Font.Code)
-		end
-	end
-	newLink("    Ignore", area, 6, function()
-		ignored[Report.key(finding)] = true
-		plugin:SetSetting(IGNORED, ignored)
-		showResults()
-	end)
-	if not place.line then
-		return
-	end
-	local box
-	-- A script with odd bytes was sent with question marks instead, so its fix must not be used.
-	local item = current.known[finding.script]
-	if finding.fix and Program.clean(item.source) == item.source then
-		local apply, cancel
-		local function setOpen(open: boolean)
-			box.Visible, apply.Visible, cancel.Visible = open, open, open
-		end
-		newLink("    Fix it", area, 1, function()
-			box.Text = finding.fix
-			setOpen(true)
-		end)
-		box = newBox(area, 3)
-		apply = newLink("    Apply this fix", area, 4, function()
-			run(function()
-				local before = item.source
-				local fixed = Program.fix(current.check, finding.id)
-				if not fixed or readSource(target) ~= before then
-					setOpen(false)
-					status.Text = "Nothing was changed: the script may have changed since the check. Check your game again."
-					return
-				end
-				table.insert(changes, { target = target, before = before, after = fixed })
-				if change(target, before, fixed) then
-					showResults()
-					status.Text = "Fixed. Playtest it to make sure it works. " .. status.Text
-				else
-					table.remove(changes)
-					status.Text = "Nothing was changed: Studio didn't let the plugin edit that script."
-				end
-				undoButton.Visible = #changes > 0
-			end)
-		end)
-		cancel = newLink("    Cancel", area, 5, function()
-			setOpen(false)
-		end)
-		setOpen(false)
-	else
-		box = newBox(area, 3)
-	end
-	newLink("    Ask your AI", area, 2, function()
-		local source = readSource(target)
-		if source then
-			selectAll(box, Report.askAI(source, finding, function(step)
-				return readSource(step.target)
-			end))
-			status.Text = "Press Ctrl+C (Cmd+C on Mac), then paste it into your AI."
-		end
-	end)
-end
-
-function showResults()
-	clearResults()
-	local findings, scripts, unread = {}, current.scripts, current.unread
-	local hidden = 0
-	for _, finding in current.findings do
-		if ignored[Report.key(finding)] then
-			hidden += 1
-		else
-			table.insert(findings, finding)
-		end
-	end
-	status.Text = Report.summary(findings, scripts, unread)
-	if hidden > 0 then
-		newLink(`{hidden} ignored. Show them again`, results, 998, function()
-			ignored = {}
-			plugin:SetSetting(IGNORED, ignored)
-			showResults()
-		end)
-	end
-	for order, group in Report.group(findings) do
-		local card = Instance.new("Frame")
-		card.Size = UDim2.fromScale(1, 0)
-		card.AutomaticSize = Enum.AutomaticSize.Y
-		card.BorderSizePixel = 0
-		card.LayoutOrder = order
-		card.Parent = results
-		useTheme(card, "BackgroundColor3", Enum.StudioStyleGuideColor.InputFieldBackground)
-		addList(card, 4)
-		addPadding(card, 10)
-
-		local tag = newText("TextLabel", `{group.label} ({#group.places})`, 16, card, 1, Enum.Font.SourceSansBold)
-		tag.TextColor3 = Color3.new(1, 1, 1)
-		table.remove(themed) -- The tag keeps white text in every theme.
-		tag.BackgroundTransparency = 0
-		tag.BackgroundColor3 = LABEL_COLORS[group.label]
-		addPadding(tag, 4)
-		newText("TextLabel", group.title, 19, card, 2, Enum.Font.SourceSansBold)
-		newText("TextLabel", group.why, 16, card, 3)
-		newText("TextLabel", "What to do: " .. group.todo, 16, card, 4)
-		local meet = group.meet
-		if meet then
-			newLink(Report.meetText(meet), card, 5, function()
-				openPlace(meet)
-			end)
-		end
-		for index, place in group.places do
-			if index > PLACES_SHOWN then
-				newText("TextLabel", `and {#group.places - PLACES_SHOWN} more (use Copy report to see all)`, 16, card, 5 + index * 2)
-				break
-			end
-			newLink(Report.placeText(place), card, 5 + index * 2, function()
-				openPlace(place)
-			end)
-			addHelp(place, card, 6 + index * 2)
-		end
-	end
-	if #findings > 0 then
-		local box = newBox(results, 1000)
-		newLink("Copy report", results, 999, function()
-			selectAll(box, Report.toText(findings, scripts, unread))
-			status.Text = "Press Ctrl+C (Cmd+C on Mac) to copy the report."
-		end)
-	end
-end
-
--- Scan ------------------------------------------------------------------------
-
-local function isAdminTool(name: string): boolean
-	local lower = string.lower(name)
-	for _, tool in ADMIN_TOOLS do
-		if string.find(lower, tool, 1, true) then
-			return true
-		end
-	end
-	return false
-end
-
-local function isSuspiciousName(name: string): boolean
-	return not string.find(name, "%S") or table.find(VIRUS_NAMES, string.lower(name)) ~= nil
-end
-
--- Studio loads a font when it's first used, and doesn't measure a text again when the font arrives, so
--- the first results could be cut off.
-local function loadFonts()
-	for _, font in { Enum.Font.SourceSans, Enum.Font.SourceSansBold, Enum.Font.Code } do
-		pcall(function()
-			local params = Instance.new("GetTextBoundsParams")
-			params.Text, params.Font, params.Size, params.Width = "a", Font.fromEnum(font), 14, 100
-			TextService:GetTextBoundsAsync(params)
-		end)
-	end
-end
-
-local function scan()
-	loadFonts()
-	ignored = plugin:GetSetting(IGNORED) or {}
-	-- Ask this first, so that nobody waits for the reading if the program isn't there.
-	local name = Program.start()
-	local known: { Known }, targets: { [string]: Instance } = {}, {}
-	local numbers: { [string]: boolean } = {}
-	local found = { ["odd-name"] = {}, ["admin-tool"] = {}, ["unread-script"] = {}, ["text-box"] = {} } :: { [string]: { string } }
-	local started = os.clock()
-	-- Big games take a while, so let Studio breathe between small pieces of work.
-	local function breathe(message: string)
-		if os.clock() - started > SECONDS_PER_STEP then
-			status.Text = message
-			task.wait()
-			started = os.clock()
-		end
-	end
-	local function note(rule: string, object: Instance)
-		local path = Program.clean(pathOf(object))
-		table.insert(found[rule], path)
-		targets[path] = object
-	end
-
-	for _, serviceName in PLACES_TO_SCAN do
-		local ok, service = pcall(function()
-			return game:GetService(serviceName)
-		end)
-		for _, object in if ok then service:GetDescendants() else {} do
-			breathe(`Reading... {#known} scripts so far`)
-			if object:IsA("ValueBase") and (object:IsA("IntValue") or object:IsA("NumberValue") or object:IsA("StringValue")) then
-				-- A back door can keep its asset number in a value object instead of in the code.
-				if string.find(tostring((object :: any).Value), "^%d%d%d%d%d%d+$") then
-					numbers[Program.clean(object.Name)] = true
-				end
-			elseif object:IsA("TextBox") then
-				note("text-box", object)
-			elseif isAdminTool(object.Name) and not (object.Parent and isAdminTool(object.Parent:GetFullName())) then
-				note("admin-tool", object)
-			end
-			if object:IsA("LuaSourceContainer") then
-				if isSuspiciousName(object.Name) then
-					note("odd-name", object)
-				end
-				local source = readSource(object)
-				if source then
-					table.insert(known, { target = object, source = source, path = Program.clean(pathOf(object)) })
-				else
-					note("unread-script", object)
-				end
-			end
-		end
-	end
-
-	current = { check = name, known = known, numbers = {}, items = {}, targets = targets, findings = {}, scripts = 0, unread = 0 }
-	for number in numbers do
-		table.insert(current.numbers, number)
-	end
-	local scripts = {}
-	for id in known do
-		table.insert(scripts, toSend(id))
-	end
-	local refused = Program.send(name, scripts, function(sent)
-		status.Text = `Checking... {sent} of {#scripts} scripts sent`
-	end)
-	for _, item in refused do
-		note("unread-script", known[item.id].target)
-	end
-	if TextChatService.ChatVersion == Enum.ChatVersion.LegacyChatService then
-		table.insert(current.items, { rule = "old-chat-system", where = "TextChatService" })
-		targets.TextChatService = TextChatService
-	end
-	for _, rule in { "odd-name", "admin-tool", "unread-script", "text-box" } do
-		for _, path in found[rule] do
-			table.insert(current.items, { rule = rule, where = path })
-		end
-	end
-	current.unread = #found["unread-script"]
-	check()
-end
-
-checkButton.Activated:Connect(function()
+-- Moves changes back or forward, and says how it went.
+local function move(back: boolean)
 	run(function()
-		if RunService:IsRunning() then
-			status.Text = "Stop the playtest first, then check again."
+		local moved, all
+		if back then
+			moved, all = session:undo()
+		else
+			moved, all = session:redo()
+		end
+		if all == 0 then
 			return
 		end
-		clearResults()
-		status.Text = "Checking..."
-		scan()
-		showResults()
+		local word = if back then "Undone." else "Done again."
+		if moved == all then
+			show(word)
+		else
+			show()
+			window.say((if moved > 0 then word .. " " else "") .. `Couldn't change {all - moved} {if all - moved == 1 then "script" else "scripts"} back: edited after the fix. Your edits are still there.`)
+		end
 	end)
+end
+
+local selectionOnly = false
+local function applySelection()
+	window.setInside(if selectionOnly then Selection:Get() else nil)
+end
+
+window = Window.new(widget, cleaner, {
+	check = check,
+	cancel = function()
+		cancelled = true
+		window.say("Stopping...")
+	end,
+	undo = function()
+		move(true)
+	end,
+	redo = function()
+		move(false)
+	end,
+	open = openPlace,
+	canFix = function(finding)
+		return session:canFix(finding)
+	end,
+	fix = function(findings)
+		run(function()
+			local fixed, problem = session:fix(findings, function(done)
+				if #findings > 1 then
+					window.setBusy(true, done / #findings)
+					window.say(`Fixing... {done} of {#findings}`)
+					task.wait()
+					stopIfCancelled()
+				end
+			end)
+			if fixed > 0 then
+				show(if #findings == 1 then "Fixed. Playtest it to make sure it works." else `Fixed {fixed} of {#findings}. Playtest your game to make sure it works.`)
+			end
+			if problem then
+				window.say(tostring(problem) .. (if fixed > 0 then ` {fixed} of {#findings} are fixed. You can undo that.` else ""))
+			elseif fixed == 0 then
+				window.say("Nothing was changed: the script may have changed since the check. Check your game again.")
+			end
+		end)
+	end,
+	askAI = function(place)
+		local source = Scanner.read(place.target)
+		if not source then
+			window.say("That script can't be read any more. Check your game again.")
+			return nil
+		end
+		return Report.askAI(source, place.finding, function(step)
+			return Scanner.read(step.target)
+		end)
+	end,
+	ignore = function(finding)
+		settingsStore:ignore(Report.key(finding))
+		show()
+	end,
+	showIgnored = function()
+		settingsStore:showIgnored()
+		show()
+	end,
+	report = function()
+		local shown = {}
+		for _, finding in session.findings do
+			if not settingsStore:isIgnored(Report.key(finding)) then
+				table.insert(shown, finding)
+			end
+		end
+		return Report.toText(shown, session.scripts, session.unread)
+	end,
+	getSetting = function(name)
+		return settingsStore:get(name)
+	end,
+	setSetting = function(name, value)
+		settingsStore:set(name, value)
+	end,
+	selectionOnly = function(on)
+		selectionOnly = on
+		applySelection()
+	end,
+})
+cleaner:listen(Selection.SelectionChanged, function()
+	if selectionOnly then
+		applySelection()
+	end
 end)
 
 openButton.Click:Connect(function()
@@ -569,11 +252,140 @@ widget:GetPropertyChangedSignal("Enabled"):Connect(function()
 end)
 openButton:SetActive(widget.Enabled)
 
-local themeChanged = settings().Studio.ThemeChanged:Connect(function()
-	for _, item in themed do
-		item.object[item.property] = settings().Studio.Theme:GetColor(item.color)
+-- Actions can get a key in Studio's shortcut settings.
+for id, action in {
+	Check = { "Check my game", "Check the whole game with Chat Rule Checker", function()
+		widget.Enabled = true
+		check()
+	end },
+	Next = { "Next problem", "Open the next problem that Chat Rule Checker found", function()
+		window.step(1)
+	end },
+	Previous = { "Previous problem", "Open the problem before this one", function()
+		window.step(-1)
+	end },
+} do
+	local created = plugin:CreatePluginAction("ChatRuleChecker_" .. id, action[1], action[2], ICON, true)
+	cleaner:listen(created.Triggered, action[3])
+end
+
+-- While the person works ---------------------------------------------------------
+
+-- Looks at a model that was just added, and warns before it can do harm.
+local function inspectModel(root: Instance)
+	local ok, findings = pcall(Session.inspect, root)
+	-- Nobody asked for this check, so without the program it stays quiet.
+	if not ok then
+		return
 	end
-end)
-plugin.Unloading:Connect(function()
-	themeChanged:Disconnect()
-end)
+	local reasons, bad = {}, {}
+	for _, finding in findings do
+		if MODEL_LABELS[finding.label] then
+			table.insert(bad, finding)
+			if not table.find(reasons, finding.title) then
+				table.insert(reasons, finding.title)
+			end
+		end
+	end
+	if #bad == 0 or not root.Parent then
+		return
+	end
+	widget.Enabled = true
+	local first = bad[1]
+	window.alert(
+		`"{root.Name}", which you just added, may not be safe`,
+		`{table.concat(reasons, ". ")}. It is in {Paths.of(first.target)}{if first.line then `, line {first.line}` else ""}.{if first.code then "\n" .. first.code else ""}`,
+		{
+			{ text = "Show me", onClick = function()
+				openPlace(first)
+			end },
+			{ text = "Remove it", onClick = function()
+				if root.Parent and Session.remove(root) then
+					window.say(`Removed "{root.Name}". Press Ctrl+Z in Studio to bring it back.`)
+				end
+			end },
+			{ text = "Keep it" },
+		}
+	)
+end
+
+if RunService:IsRunning() then
+	if settingsStore:get("playtest") then
+		Playtest.watch(cleaner)
+	end
+else
+	local missed: { [Instance]: boolean } = {}
+	local function catchUp()
+		local changed = missed
+		if session:isEmpty() or not next(changed) or not settingsStore:get("watch") then
+			return
+		end
+		missed = {}
+		local updated = false
+		local free = run(function()
+			updated = session:update(changed)
+			if updated then
+				show("Updated.")
+			end
+		end)
+		if not free then
+			for target in changed do
+				missed[target] = true
+			end
+			task.delay(1, catchUp)
+		end
+	end
+	Watcher.start(cleaner, function(changed, roots)
+		if settingsStore:get("models") then
+			for index, root in roots do
+				if index <= MOST_MODELS then
+					inspectModel(root)
+				end
+			end
+		end
+		for target in changed do
+			missed[target] = true
+		end
+		catchUp()
+	end)
+	-- Studio's own Undo can take a fix back without a word about the script.
+	local function lookAgain()
+		for target in session:fixed() do
+			missed[target] = true
+		end
+		catchUp()
+	end
+	cleaner:listen(ChangeHistoryService.OnUndo, lookAgain)
+	cleaner:listen(ChangeHistoryService.OnRedo, lookAgain)
+
+	-- Studio says when a playtest starts and ends.
+	local found, StudioTestService = pcall(function()
+		return game:GetService("StudioTestService" :: any) :: any
+	end)
+	if found then
+		cleaner:listen(StudioTestService:GetPropertyChangedSignal("EditModeActive"), function()
+			if not settingsStore:get("playtest") then
+				return
+			end
+			if StudioTestService.EditModeActive then
+				task.wait(1) -- The last news may still be on its way.
+			end
+			local ok, events = pcall(Program.reports, Playtest.place())
+			-- At the start this only throws away what is left of an older playtest.
+			if not ok or not StudioTestService.EditModeActive or #events == 0 then
+				return
+			end
+			while busy do
+				task.wait(0.5)
+			end
+			run(function()
+				if session:isEmpty() then
+					scan()
+				end
+				session:setEvents(events)
+				widget.Enabled = true
+				show(`Your playtest had {#events} {if #events == 1 then "problem" else "problems"}.`)
+			end)
+		end)
+	end
+end

@@ -1,139 +1,582 @@
--- A small stand-in for Roblox Studio. It proves the plugin's own logic runs from start to finish.
--- It does not prove how the plugin looks or behaves in the real Studio.
-local function signal()
-	local handlers = {}
-	return {
-		Connect = function(_, f) table.insert(handlers, f) return { Disconnect = function() end } end,
-		fire = function(...) for _, f in handlers do f(...) end end,
-	}
-end
+-- A small stand-in for Roblox Studio, so that the plugin can be tested without it. `newStudio` makes a fresh one.
+-- It is strict where Studio is strict: unknown properties, wrong services, nil values, destroyed things and
+-- settings that would damage the settings file all stop with an error.
+-- It does not prove how the plugin looks. tests/studio-check.luau does that in the real Studio.
+local Json = require("./Json")
+
+local realClock = os.clock
+
+-- Values -------------------------------------------------------------------------
+
 local enumMeta
 enumMeta = { __index = function(self, key)
 	local item = setmetatable({ Name = key }, enumMeta)
 	rawset(self, key, item)
 	return item
 end }
-local Enum: any = setmetatable({}, enumMeta)
-local any: any = setmetatable({}, { __index = function() return function(...) return { ... } end end })
-local Color3, UDim, UDim2, DockWidgetPluginGuiInfo = any, any, any, any
-local SCRIPTS = { Script = true, LocalScript = true, ModuleScript = true }
-local writes = 0 -- Changes made to the game itself. This must stay at zero.
-local inGame = {}
+local fakeEnum: any = setmetatable({}, enumMeta)
 
-local function new(className: string, name: string?, parent: any?, source: string?): any
-	local props: any = { ClassName = className, Name = name or className, Source = source }
-	local children = {}
-	local object: any = {}
-	local events = {}
-	local methods = {
-		GetChildren = function() return table.clone(children) end,
-		GetDescendants = function()
-			local all = {}
-			for _, child in children do
-				table.insert(all, child)
-				for _, inner in child:GetDescendants() do table.insert(all, inner) end
-			end
-			return all
-		end,
-		GetFullName = function() return if props.Parent and props.Parent.ClassName ~= "Game" then props.Parent:GetFullName() .. "." .. props.Name else props.Name end,
-		IsA = function(_, wanted) return wanted == className or (wanted == "LuaSourceContainer" and SCRIPTS[className] == true) end,
-		IsDescendantOf = function(_, other)
-			local current = props.Parent
-			while current do
-				if current == other then return true end
-				current = current.Parent
-			end
-			return false
-		end,
-		Destroy = function() object.Parent = nil end,
-		CaptureFocus = function() end,
-		SetActive = function() end,
-		GetPropertyChangedSignal = function() return signal() end,
-		_children = children,
-		_set = function(key, value) props[key] = value end,
-	}
-	setmetatable(object, {
-		__index = function(_, key)
-			if key == "Activated" or key == "Click" then
-				events[key] = events[key] or signal()
-				return events[key]
-			end
-			return if methods[key] ~= nil then methods[key] else props[key]
-		end,
-		__newindex = function(_, key, value)
-			if inGame[object] then writes += 1 end
-			-- Studio stops with an error here, so a missing colour must not go unnoticed.
-			if value == nil and key ~= "Parent" then error(className .. "." .. key .. " was set to nil") end
-			if key == "Parent" then
-				if props.Parent then
-					local index = table.find(props.Parent._children, object)
-					if index then table.remove(props.Parent._children, index) end
-				end
-				if value then table.insert(value._children, object) end
-			end
-			props[key] = value
-		end,
-	})
-	if parent then object.Parent = parent end
-	return object
+local vectorMeta: any = {}
+local function newVector(x: number, y: number, z: number): any
+	return setmetatable({ X = x, Y = y, Z = z }, vectorMeta)
 end
-local Instance = { new = function(className) return new(className) end }
+vectorMeta.__add = function(a, b) return newVector(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end
+vectorMeta.__sub = function(a, b) return newVector(a.X - b.X, a.Y - b.Y, a.Z - b.Z) end
+vectorMeta.__index = function(self, key)
+	assert(key == "Magnitude", key .. " is not a valid member of Vector3")
+	return math.sqrt(self.X ^ 2 + self.Y ^ 2 + self.Z ^ 2)
+end
+local function record(kind: string): any
+	return function(...) return { kind = kind, ... } end
+end
 
-local game: any = new("Game")
-local services = {}
-local opened, selected, running = nil, nil, false
-local function service(name) services[name] = new(name, name, game) return services[name] end
-for _, name in { "Workspace", "ReplicatedFirst", "ReplicatedStorage", "ServerScriptService", "ServerStorage", "StarterGui", "StarterPack", "StarterPlayer", "Chat", "TextChatService", "Lighting", "SoundService", "Teams" } do service(name) end
-services.TextChatService.ChatVersion = Enum.ChatVersion.LegacyChatService
-services.RunService = { IsRunning = function() return running end }
-services.TextService = { GetTextBoundsAsync = function() return { X = 7, Y = 14 } end }
-services.Selection = { Set = function(_, list) selected = list[1] end }
--- Requests go to the real checker program: tests/plugin.rs answers every yield.
-local Json = require("./Json")
-local programRuns, requests = true, 0
-services.HttpService = {
-	JSONEncode = function(_, value) return Json.encode(value) end,
-	JSONDecode = function(_, text) return Json.decode(text) end,
-	RequestAsync = function(_, request)
-		assert(request.Method == "POST" and #request.Body <= 1024 * 1024, "Studio would refuse this request")
-		requests += 1
-		if not programRuns then error("HttpError: ConnectFail") end
-		local status, body = coroutine.yield(string.match(request.Url, "^http://localhost:%d+(/.*)$"), request.Body)
-		return { Success = status == 200, StatusCode = status, Body = body }
-	end,
-}
-services.ScriptEditorService = {
-	GetEditorSource = function(_, target) if target.Source == nil then error("locked") end return target.Source end,
-	UpdateSourceAsync = function(_, target, callback)
-		local text = callback(target.Source)
-		if text then rawset(target, "Source", nil) target._set("Source", text) end
-	end,
-	OpenScriptDocumentAsync = function(_, target, options) opened = target.Name .. ":" .. options.HighlightRange.Start.Line return true end,
-}
-rawset(game, "GetService", function(_, name) return services[name] or error("no service " .. name) end)
-local settings = function() return { Studio = { ThemeChanged = signal(), Theme = { GetColor = function(_, color) return color end } } } end
-local task = { wait = function() end }
-local os = { clock = os.clock }
-local toolbarButton = new("Button")
-local widget = new("Widget")
-widget.Enabled = false
-local saved = {}
-local plugin = {
-	GetSetting = function(_, key) return saved[key] end,
-	SetSetting = function(_, key, value) saved[key] = value end,
-	CreateToolbar = function() return { CreateButton = function() return toolbarButton end } end,
-	CreateDockWidgetPluginGuiAsync = function() return widget end,
-	Unloading = signal(),
-}
+-- Classes ------------------------------------------------------------------------
 
-new("Script", "PetNames", services.ServerScriptService, "local r, pet = script.Rename, workspace.Pet r.OnServerEvent:Connect(function(player, petName)\n\tpet.Label.Text = petName\nend)")
-new("Script", "Shop", services.ServerScriptService, "local r, Bank = script.Buy, require(script.Bank) r.OnServerEvent:Connect(function(player, amount)\n\tBank.give(player, amount)\nend)")
-new("ModuleScript", "Bank", services.ServerStorage, "local Bank = {}\nfunction Bank.give(player, n)\n\tplayer.leaderstats.Cash.Value += n\nend\nreturn Bank")
-new("Script", "  ", new("Part", "Tree", services.Workspace), "require(1234567890)")
-new("LocalScript", "Lean", services.StarterPlayer, "local torso = script.Parent.Torso local neck = torso.Neck\ntorso.Neck.C0 = tilt")
-new("Script", "Half", services.ServerScriptService, "if ready then\n\tprint('hi')")
-new("Script", "Clean", services.ServerScriptService, "print('hi')")
-new("Script", "Locked", services.ServerScriptService)
-new("TextBox", "NameBox", new("ScreenGui", "PetMenu", services.StarterGui))
-new("ModuleScript", "Adonis_Client", new("Model", "Adonis_Loader", services.ServerScriptService), "return 1")
-for _, object in game:GetDescendants() do inGame[object] = true end
+local GUI = { Size = "", Position = "", AutomaticSize = "", BackgroundColor3 = "", BackgroundTransparency = 0, BorderSizePixel = 1, LayoutOrder = 0, Visible = true }
+local TEXT = { Text = "", Font = "", TextSize = 14, TextWrapped = false, TextXAlignment = "", TextYAlignment = "", TextColor3 = "" }
+local PART = { Position = newVector(0, 0, 0), Size = newVector(4, 1, 2), Anchored = false, CanCollide = true }
+local SCRIPT = { Source = "", Enabled = true, RunContext = fakeEnum.RunContext.Legacy }
+local function class(...): any
+	local all = { Name = "", Archivable = true }
+	for _, part in { ... } :: { any } do
+		for key, value in part do all[key] = value end
+	end
+	return all
+end
+local CLASSES: { [string]: any } = {
+	Script = class(SCRIPT), LocalScript = class(SCRIPT), ModuleScript = class({ Source = "" }),
+	Folder = class(), Model = class(), Configuration = class(), RemoteEvent = class(), RemoteFunction = class(), Sound = class(), Humanoid = class({ Health = 100 }),
+	Part = class(PART), WedgePart = class(PART), MeshPart = class(PART), UnionOperation = class(PART), Seat = class(PART),
+	SpawnLocation = class(PART, { Enabled = true, Neutral = true, TeamColor = { Number = 194 } }),
+	Team = class({ TeamColor = { Number = 194 } }), Tool = class({ RequiresHandle = true }),
+	IntValue = class({ Value = 0 }), NumberValue = class({ Value = 0 }), StringValue = class({ Value = "" }), ObjectValue = class(),
+	Player = class({ Neutral = true, TeamColor = { Number = 194 }, Character = false }),
+	ScreenGui = class({ Enabled = true }), BillboardGui = class({ Enabled = true }),
+	Frame = class(GUI), ScrollingFrame = class(GUI, { ScrollBarThickness = 12, CanvasSize = "", AutomaticCanvasSize = "", ScrollingDirection = "" }),
+	TextLabel = class(GUI, TEXT), TextButton = class(GUI, TEXT, { AutoButtonColor = true }),
+	TextBox = class(GUI, TEXT, { ClearTextOnFocus = true, TextEditable = true, MultiLine = false, PlaceholderText = "", PlaceholderColor3 = "", SelectionStart = -1, CursorPosition = 1 }),
+	UIListLayout = class({ SortOrder = "", Padding = "", FillDirection = "", Wraps = false }),
+	UIPadding = class({ PaddingTop = "", PaddingBottom = "", PaddingLeft = "", PaddingRight = "" }), UICorner = class({ CornerRadius = "" }),
+	GetTextBoundsParams = class({ Text = "", Font = "", Size = 0, Width = 0 }),
+	Game = class({ GameId = 0, PlaceId = 0 }), Widget = class({ Enabled = false, Title = "" }), Button = class({ ClickableWhenViewportHidden = false }),
+	Workspace = class({ FallenPartsDestroyHeight = -500 }), TextChatService = class({ ChatVersion = fakeEnum.ChatVersion.TextChatService }), Players = class({ CharacterAutoLoads = true }),
+}
+for _, name in { "ReplicatedFirst", "ReplicatedStorage", "ServerScriptService", "ServerStorage", "StarterGui", "StarterPack", "StarterPlayer", "Chat", "Lighting", "SoundService", "Teams", "MaterialService", "JointsService", "LocalizationService", "TestService", "InsertService" } do
+	CLASSES[name] = class()
+end
+local PARENTS = {
+	LuaSourceContainer = { Script = true, LocalScript = true, ModuleScript = true },
+	BasePart = { Part = true, WedgePart = true, MeshPart = true, UnionOperation = true, Seat = true, SpawnLocation = true },
+}
+local EVENTS = { DescendantAdded = true, DescendantRemoving = true, Activated = true, Click = true, CharacterAdded = true, PlayerAdded = true }
+
+-- Roblox's Random, but simple.
+local Random = { new = function(seed: number): any
+	local state = seed
+	local random = {}
+	function random.NextNumber(_) state = (state * 16807 + 11) % 2147483647 return state / 2147483647 end
+	function random.NextInteger(self, low, high) return low + math.floor(self:NextNumber() * (high - low + 1)) end
+	return random
+end }
+local Vector3 = { new = newVector }
+
+-- `options`: files (what settings are saved in), game (its number), name, legacyChat, running, server.
+local function newStudio(options: any?): any
+	local set = options or {}
+	local studio: any = { files = set.files or {}, writes = 0, connections = 0, requests = {}, latency = 0.01, programRuns = true, clockCost = 0, errors = {}, colors = 0 }
+
+	-- Time ---------------------------------------------------------------------------
+	-- Everything that waits is put in one queue. Time only moves in `studio.wait`, so tests don't depend on speed.
+
+	local now, order = 0, 0
+	local queue: { any } = {}
+	local function later(at: number, thread: any, request: any?, ...)
+		order += 1
+		table.insert(queue, { at = at, order = order, thread = thread, request = request, values = { ... } })
+	end
+	studio.longest = 0 -- The longest time without a pause, in which the real Studio would be frozen.
+	local function resume(thread: any, ...)
+		local started = realClock()
+		local answer = table.pack(coroutine.resume(thread, ...))
+		studio.longest = math.max(studio.longest, realClock() - started)
+		if not answer[1] then
+			-- Studio prints these in red and carries on. Tests fail on them.
+			table.insert(studio.errors, tostring(answer[2]) .. "\n" .. debug.traceback(thread))
+		elseif coroutine.status(thread) == "suspended" then
+			if answer[2] == "wait" then
+				later(now + math.max(answer[3], 1 / 60), thread)
+			else
+				later(now + studio.latency, thread, { answer[3], answer[4] })
+			end
+		end
+	end
+	local task = {
+		wait = function(seconds: number?)
+			local before = now
+			coroutine.yield("wait", seconds or 0)
+			return now - before
+		end,
+		spawn = function(work, ...)
+			local thread = if type(work) == "function" then coroutine.create(work) else work
+			resume(thread, ...)
+			return thread
+		end,
+		delay = function(seconds, work, ...)
+			local thread = coroutine.create(work)
+			later(now + seconds, thread, nil, ...)
+			return thread
+		end,
+	}
+	-- Lets this much time pass.
+	function studio.wait(seconds: number)
+		local stop = now + seconds
+		while true do
+			local best
+			for index, entry in queue do
+				if entry.at <= stop and (not best or entry.at < queue[best].at or (entry.at == queue[best].at and entry.order < queue[best].order)) then
+					best = index
+				end
+			end
+			if not best then
+				break
+			end
+			local entry = table.remove(queue, best) :: any
+			now = math.max(now, entry.at)
+			if entry.request then
+				-- tests/plugin.rs answers this with the real checker program.
+				if studio.onRequest then
+					studio.onRequest(entry.request[1], entry.request[2])
+				end
+				if studio.programRuns then
+					resume(entry.thread, coroutine.yield(entry.request[1], entry.request[2]))
+				else
+					resume(entry.thread, nil)
+				end
+			else
+				resume(entry.thread, table.unpack(entry.values))
+			end
+		end
+		now = stop
+	end
+	studio.now = function() return now end
+
+	local function signal(): any
+		local handlers = {}
+		return {
+			Connect = function(_, handler)
+				local connection = { handler = handler, Connected = true }
+				function connection.Disconnect(self)
+					if self.Connected then
+						self.Connected = false
+						studio.connections -= 1
+						table.remove(handlers, table.find(handlers, self))
+					end
+				end
+				studio.connections += 1
+				table.insert(handlers, connection)
+				return connection
+			end,
+			fire = function(...)
+				for _, connection in table.clone(handlers) do
+					if connection.Connected then task.spawn(connection.handler, ...) end
+				end
+			end,
+			close = function()
+				for _, connection in table.clone(handlers) do connection:Disconnect() end
+			end,
+		}
+	end
+
+	-- Things in the game ---------------------------------------------------------------
+
+	local inside: any = setmetatable({}, { __mode = "k" }) -- What Studio knows about each instance.
+	local recording: any = nil
+	local undoStack: { any }, redoStack: { any } = {}, {}
+	local game: any
+
+	local methods: any = {}
+	function methods.GetChildren(self) return table.clone(inside[self].children) end
+	function methods.GetDescendants(self)
+		local all = {}
+		local function add(object)
+			for _, child in inside[object].children do
+				table.insert(all, child)
+				add(child)
+			end
+		end
+		add(self)
+		return all
+	end
+	function methods.FindFirstChild(self, name)
+		for _, child in inside[self].children do
+			if child.Name == name then return child end
+		end
+		return nil
+	end
+	function methods.WaitForChild(self, name) return methods.FindFirstChild(self, name) end
+	function methods.FindFirstChildOfClass(self, name)
+		for _, child in inside[self].children do
+			if child.ClassName == name then return child end
+		end
+		return nil
+	end
+	function methods.IsA(self, wanted)
+		local name = inside[self].class
+		return wanted == name or wanted == "Instance" or (PARENTS[wanted] ~= nil and PARENTS[wanted][name] == true)
+	end
+	function methods.IsDescendantOf(self, other)
+		local at = inside[self].props.Parent
+		while at do
+			if at == other then return true end
+			at = inside[at].props.Parent
+		end
+		return false
+	end
+	function methods.Destroy(self)
+		self.Parent = nil
+		inside[self].locked = true
+		for _, event in inside[self].events do event.close() end
+		for _, child in table.clone(inside[self].children) do child:Destroy() end
+	end
+	function methods.GetPropertyChangedSignal(self, name)
+		assert(CLASSES[inside[self].class][name] ~= nil, name .. " is not a valid property name")
+		local events = inside[self].events
+		events["Changed" .. name] = events["Changed" .. name] or signal()
+		return events["Changed" .. name]
+	end
+	function methods.CaptureFocus(self) assert(self.ClassName == "TextBox") studio.focus = self end
+	function methods.SetActive(_, on) studio.active = on end
+	function methods.GetConnectedParts(self) return if inside[self].attached then { self, inside[self].attached } else { self } end
+
+	-- Tells everything around `object` that it, and what is in it, came or went.
+	local function tellParents(parent: any, object: any, event: string)
+		local at = parent
+		while at do
+			local listener = inside[at].events[event]
+			if listener then
+				listener.fire(object)
+				for _, inner in object:GetDescendants() do listener.fire(inner) end
+			end
+			at = inside[at].props.Parent
+		end
+	end
+	local function setParent(object: any, parent: any?)
+		local mine = inside[object]
+		local old = mine.props.Parent
+		if old == parent then return end
+		if old then
+			tellParents(old, object, "DescendantRemoving")
+			local children = inside[old].children
+			table.remove(children, table.find(children, object))
+		end
+		mine.props.Parent = parent
+		if parent then
+			table.insert(inside[parent].children, object)
+			tellParents(parent, object, "DescendantAdded")
+		end
+	end
+	-- A change to the game that Studio's own Undo can take back.
+	local function write(object: any, key: string, value: any)
+		local mine = inside[object]
+		if game and object ~= game and (object:IsDescendantOf(game) or key == "Parent" and value ~= nil and (value == game or value:IsDescendantOf(game))) then
+			studio.writes += 1
+			if recording then
+				table.insert(recording.changes, { object = object, key = key, before = mine.props[key], after = value })
+			end
+		end
+		if key == "Parent" then setParent(object, value) else mine.props[key] = value end
+	end
+	local meta: any = {}
+	function meta.__index(self, key)
+		local mine = inside[self]
+		if methods[key] then return methods[key] end
+		if mine.props[key] ~= nil then return mine.props[key] end
+		if EVENTS[key] then
+			mine.events[key] = mine.events[key] or signal()
+			return mine.events[key]
+		end
+		if key == "Parent" then return nil end
+		if key == "Character" then return nil end
+		local default = CLASSES[mine.class][key]
+		if default == nil then error(`{key} is not a valid member of {mine.class} "{mine.props.Name}"`, 2) end
+		return default
+	end
+	function meta.__newindex(self, key, value)
+		local mine = inside[self]
+		if key == "Parent" then
+			if mine.locked and value ~= nil then error("The Parent property is locked", 2) end
+		elseif CLASSES[mine.class][key] == nil then
+			error(`{key} is not a valid member of {mine.class}`, 2)
+		elseif value == nil then
+			error(`{mine.class}.{key} was set to nil`, 2)
+		end
+		if key == "Visible" or key == "Text" or key == "Enabled" then assert(type(value) == (if key == "Text" then "string" else "boolean"), key .. " has the wrong type") end
+		local before = self[key]
+		write(self, key, value)
+		if before ~= value and mine.events["Changed" .. key] then mine.events["Changed" .. key].fire() end
+	end
+	local function new(className: string, name: string?, parent: any?, props: any?): any
+		assert(CLASSES[className], "unknown class " .. className)
+		local object = setmetatable({}, meta)
+		inside[object] = { class = className, children = {}, events = {}, props = { ClassName = className, Name = name or className } }
+		for key, value in props or {} do
+			if key == "attached" then inside[object].attached = value
+			elseif key == "unreadable" then inside[object].unreadable = value
+			else inside[object].props[key] = value end
+		end
+		if parent then object.Parent = parent end
+		return object
+	end
+	studio.new = new
+
+	game = new("Game", set.name or "Place1", nil, { GameId = set.game or 0, PlaceId = set.game or 0 })
+	studio.game = game
+
+	-- Services ---------------------------------------------------------------------------
+
+	local services: any = {}
+	studio.services = services
+	for _, name in { "Workspace", "Players", "Lighting", "MaterialService", "ReplicatedFirst", "ReplicatedStorage", "ServerScriptService", "ServerStorage", "StarterGui", "StarterPack", "StarterPlayer", "Teams", "SoundService", "Chat", "TextChatService", "JointsService", "LocalizationService", "TestService", "InsertService" } do
+		services[name] = new(name, name, game)
+	end
+	if set.legacyChat then services.TextChatService.ChatVersion = fakeEnum.ChatVersion.LegacyChatService end
+	services.Workspace = nil
+	local workspace = methods.FindFirstChild(game, "Workspace")
+	inside[workspace].class, services.Workspace = "Workspace", workspace
+	inside[workspace].props.GetPartBoundsInBox = function(_, box, size)
+		local found = {}
+		for _, part in workspace:GetDescendants() do
+			if part:IsA("BasePart") then
+				local away = part.Position - box.Position
+				if math.abs(away.X) * 2 < part.Size.X + size.X and math.abs(away.Y) * 2 < part.Size.Y + size.Y and math.abs(away.Z) * 2 < part.Size.Z + size.Z then
+					table.insert(found, part)
+				end
+			end
+		end
+		return found
+	end
+	inside[services.Players].props.GetPlayers = function() return services.Players:GetChildren() end
+	services.RunService = { IsRunning = function() return set.running == true end, IsServer = function() return set.server ~= false end }
+	studio.setRunning = function(on) set.running = on end
+	services.TextService = { GetTextBoundsAsync = function() return { X = 7, Y = 14 } end }
+	services.ScriptContext = { Error = signal() }
+	studio.testing = { EditModeActive = true, changed = signal() }
+	services.StudioTestService = setmetatable({ GetPropertyChangedSignal = function(_, name)
+		assert(name == "EditModeActive")
+		return studio.testing.changed
+	end }, { __index = studio.testing })
+	function studio.setEditMode(on)
+		studio.testing.EditModeActive = on
+		studio.testing.changed.fire()
+	end
+	local selected: { any } = {}
+	services.Selection = {
+		SelectionChanged = signal(),
+		Get = function() return table.clone(selected) end,
+		Set = function(_, list)
+			selected = table.clone(list)
+			services.Selection.SelectionChanged.fire()
+		end,
+	}
+	services.HttpService = {
+		JSONEncode = function(_, value) return Json.encode(value) end,
+		JSONDecode = function(_, text) return Json.decode(text) end,
+		RequestAsync = function(_, request)
+			assert(request.Method == "POST" and #request.Body <= 1024 * 1024, "Studio would refuse this request")
+			local path = string.match(request.Url, "^http://localhost:%d+(/.*)$")
+			assert(path, "Studio would refuse this address")
+			table.insert(studio.requests, path)
+			local status, body = coroutine.yield("http", path, request.Body)
+			if not status then error("HttpError: ConnectFail") end
+			if studio.answer then status, body = studio.answer(path, status, body) end
+			return { Success = status == 200, StatusCode = status, Body = body }
+		end,
+	}
+	services.ScriptEditorService = {
+		TextDocumentDidChange = signal(),
+		GetEditorSource = function(_, target)
+			if inside[target].unreadable then error("locked") end
+			assert(target:IsA("LuaSourceContainer"), "not a script")
+			return target.Source
+		end,
+		UpdateSourceAsync = function(_, target, callback)
+			if studio.refuseEdits then error("this script can't be edited") end
+			local text = callback(target.Source)
+			if text then write(target, "Source", text) end
+		end,
+		OpenScriptDocumentAsync = function(_, target, options)
+			if studio.refuseOpening then return false, "too many tabs" end
+			studio.opened = `{target.Name}:{options.HighlightRange.Start.Line}`
+			return true, nil
+		end,
+	}
+	-- The person types in a script.
+	function studio.type(target, source)
+		inside[target].props.Source = source
+		services.ScriptEditorService.TextDocumentDidChange.fire({ IsCommandBar = function() return false end, GetScript = function() return target end }, {})
+	end
+	-- Something else changes a script without telling anyone.
+	function studio.setSource(target, source) inside[target].props.Source = source end
+
+	local function apply(list: { any }, back: boolean)
+		for index = if back then #list else 1, if back then 1 else #list, if back then -1 else 1 do
+			local change = list[index]
+			local value = if back then change.before else change.after
+			if change.key == "Parent" then setParent(change.object, value) else inside[change.object].props[change.key] = value end
+		end
+	end
+	services.ChangeHistoryService = {
+		OnUndo = signal(), OnRedo = signal(),
+		TryBeginRecording = function(_, name)
+			assert(type(name) == "string")
+			if recording or studio.refuseRecording then return nil end
+			recording = { changes = {} }
+			return "recording"
+		end,
+		FinishRecording = function(_, id, how)
+			assert(id == "recording" and recording, "no such recording")
+			local done = recording
+			recording = nil
+			if how == fakeEnum.FinishRecordingOperation.Cancel then
+				apply(done.changes, true)
+			else
+				table.insert(undoStack, done.changes)
+				redoStack = {}
+			end
+		end,
+	}
+	studio.isRecording = function() return recording ~= nil end
+	studio.undoSteps = function() return #undoStack end
+	-- The person presses Ctrl+Z or Ctrl+Y in Studio.
+	function studio.undo()
+		local list = table.remove(undoStack)
+		if list then
+			apply(list, true)
+			table.insert(redoStack, list)
+			services.ChangeHistoryService.OnUndo.fire("")
+		end
+	end
+	function studio.redo()
+		local list = table.remove(redoStack)
+		if list then
+			apply(list, false)
+			table.insert(undoStack, list)
+			services.ChangeHistoryService.OnRedo.fire("")
+		end
+	end
+	inside[game].props.GetService = function(_, name)
+		local found = services[name]
+		if found == nil or (studio.missing or {})[name] then error(`'{name}' is not a valid Service name`) end
+		return found
+	end
+
+	-- The plugin's side ----------------------------------------------------------------------
+
+	studio.theme, studio.themeChanged = "Dark", signal()
+	studio.button, studio.widget = new("Button"), new("Widget")
+	studio.actions = {}
+	studio.unloading = signal()
+	studio.globals = {
+		game = game, workspace = workspace, Enum = fakeEnum, task = task,
+		os = { clock = function()
+			now += studio.clockCost
+			return if studio.realTime then realClock() else now
+		end },
+		Instance = { new = function(name) return new(name) end },
+		Vector3 = Vector3,
+		CFrame = { new = function(position) return { Position = position } end },
+		Color3 = { new = record("Color3"), fromRGB = record("Color3") }, UDim = { new = record("UDim") },
+		UDim2 = { new = record("UDim2"), fromScale = record("UDim2") },
+		Font = { fromEnum = record("Font") }, DockWidgetPluginGuiInfo = { new = record("Info") },
+		settings = function()
+			return { Studio = { ThemeChanged = studio.themeChanged, Theme = { GetColor = function(_, color)
+				studio.colors += 1
+				return { theme = studio.theme, color = color }
+			end } } }
+		end,
+		plugin = {
+			Unloading = studio.unloading,
+			GetSetting = function(_, key)
+				local text = studio.files[key]
+				return if text == nil then nil else Json.decode(text)
+			end,
+			SetSetting = function(_, key, value)
+				if studio.refuseSettings then error("disk full") end
+				-- Studio writes a broken file for keys like this, and then every setting of the plugin is lost.
+				local function checkKey(name)
+					assert(not string.find(tostring(name), '[."\n\\]'), "this key damages the settings file: " .. tostring(name))
+				end
+				checkKey(key)
+				if type(value) == "table" then
+					for name in value do checkKey(name) end
+				end
+				studio.files[key] = if value == nil then nil elseif next(value) == nil then "{}" else Json.encode(value)
+			end,
+			CreateToolbar = function() return { CreateButton = function(_, id, tip, icon, text)
+				assert(id and tip and icon and text)
+				return studio.button
+			end } end,
+			CreateDockWidgetPluginGuiAsync = function() return studio.widget end,
+			CreatePluginAction = function(_, id, text, tip, icon, allowed)
+				assert(id and text and tip and icon and allowed and not studio.actions[id])
+				studio.actions[id] = { Triggered = signal() }
+				return studio.actions[id]
+			end,
+		},
+	}
+
+	-- What the person can see and do -----------------------------------------------------------
+
+	local function isShown(object)
+		local at = object
+		while at and at ~= studio.widget do
+			if at.Visible == false then return false end
+			at = at.Parent
+		end
+		return true
+	end
+	-- Finds something on screen. With `after`, it must come after that other text.
+	function studio.find(text: string, after: string?): any
+		local ready = after == nil
+		local seen = {}
+		-- In the order of the page, not the order of creation.
+		local function look(parent)
+			local list = parent:GetChildren()
+			local place = {}
+			for index, child in list do place[child] = index end
+			table.sort(list, function(a, b)
+				local first = if CLASSES[a.ClassName].LayoutOrder then a.LayoutOrder else 0
+				local second = if CLASSES[b.ClassName].LayoutOrder then b.LayoutOrder else 0
+				return if first ~= second then first < second else place[a] < place[b]
+			end)
+			for _, object in list do
+				if CLASSES[object.ClassName].Text ~= nil and isShown(object) then
+					table.insert(seen, object.Text)
+					if not ready then
+						ready = string.find(object.Text, after :: string, 1, true) ~= nil
+					elseif string.find(object.Text, text, 1, true) then
+						return object
+					end
+				end
+				local found = look(object)
+				if found then return found end
+			end
+			return nil
+		end
+		return look(studio.widget) or error(`not on screen: {text}\nOn screen:\n{table.concat(seen, "\n")}`, 0)
+	end
+	function studio.sees(text: string, after: string?): boolean return (pcall(studio.find, text, after)) end
+	function studio.press(text: string, after: string?, seconds: number?)
+		studio.find(text, after).Activated.fire()
+		studio.wait(seconds or 5)
+	end
+	-- Opens every group of problems.
+	function studio.openAll()
+		while studio.sees("▶ ") do studio.press("▶ ", nil, 0) end
+	end
+	function studio.fill(target: any, text: string)
+		target.Text = text
+		studio.wait(1)
+	end
+	return studio
+end
