@@ -249,6 +249,13 @@ local function newStudio(options: any?): any
 		events["Changed" .. name] = events["Changed" .. name] or signal()
 		return events["Changed" .. name]
 	end
+	function methods.GetAttributes(self)
+		local all = {}
+		for key, value in inside[self].props do
+			if string.sub(key, 1, 1) == "@" then all[string.sub(key, 2)] = value end
+		end
+		return all
+	end
 	function methods.GetAttribute(self, name) return inside[self].props["@" .. name] end
 	function methods.SetAttribute(self, name, value) studio.write(self, "@" .. name, value) end
 	function methods.CaptureFocus(self) assert(self.ClassName == "TextBox") studio.focus = self end
@@ -449,7 +456,7 @@ local function newStudio(options: any?): any
 	}
 	local documents: { any } = {}
 	local function newDocument(target: any, line: number): any
-		local document = { IsCommandBar = function() return false end, GetScript = function() return target end, GetSelectionStart = function() return line, 1 end }
+		local document = { IsCommandBar = function() return false end, GetScript = function() return target end, GetSelectionStart = function() return line, 1 end, GetText = function() return target.Source end }
 		function document.EditTextAsync(_, text, startLine, startCharacter, endLine, endCharacter)
 			local lines = string.split(target.Source, "\n")
 			local before = table.concat(lines, "\n", 1, startLine - 1) .. (if startLine > 1 then "\n" else "") .. string.sub(lines[startLine], 1, startCharacter - 1)

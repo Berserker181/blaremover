@@ -272,6 +272,78 @@ elseif marker then
 			waitFor("their end", function() return not has("freezing-loop", "ServerScriptService.Many.Many1") end)
 			return `100 fixes in {took} ms`
 		end)
+		local function looped(name: string): (any, any)
+			local made = newScript(name, LOOP, s.game)
+			waitFor("the problem", function() return not busy and has("freezing-loop", "ServerScriptService." .. name) end)
+			return made, has("freezing-loop", "ServerScriptService." .. name)
+		end
+		step("Studio's undo of a fix leaves the person's own changes alone, and no trace in the game", function()
+			local target, finding = looped("Mine")
+			local part = Instance.new("Part")
+			part.Parent = workspace -- Nobody records this.
+			fix({ finding })
+			idle()
+			local fixed = Scanner.read(target)
+			assert(fixed ~= LOOP, "nothing was written")
+			for _ = 1, 3 do
+				ChangeHistoryService:Undo()
+				waitFor("Studio's undo", function() return Scanner.read(target) == LOOP end)
+				assert(part.Parent == workspace and target.Parent == s.game, "the person's own change is gone")
+				idle()
+				ChangeHistoryService:Redo()
+				waitFor("Studio's redo", function() return Scanner.read(target) == fixed end)
+				idle()
+			end
+			for _, place in PLACES do assert(next(place:GetAttributes()) == nil, "left in " .. place.Name) end
+		end)
+		step("a fix in an open script can be undone in Studio, and typed text is never lost", function()
+			local target, finding = looped("Open")
+			ScriptEditorService:OpenScriptDocumentAsync(target)
+			waitFor("the script", function() return ScriptEditorService:FindScriptDocument(target) end)
+			local document = ScriptEditorService:FindScriptDocument(target)
+			fix({ finding })
+			idle()
+			local fixed = Scanner.read(target)
+			assert(fixed ~= LOOP and document:GetText() == fixed, "the editor doesn't show the fix")
+			ChangeHistoryService:Undo()
+			waitFor("Studio's undo", function() return document:GetText() == LOOP and Scanner.read(target) == LOOP end)
+			idle()
+			ChangeHistoryService:Redo()
+			waitFor("Studio's redo", function() return document:GetText() == fixed end)
+			idle()
+			document:EditTextAsync("-- typed\n", 1, 1, 1, 1)
+			waitFor("the typed text", function() return Scanner.read(target) == "-- typed\n" .. fixed end)
+			ChangeHistoryService:Undo()
+			waitForText("Your edits are still there")
+			assert(document:GetText() == "-- typed\n" .. fixed, "the typed text is lost")
+		end)
+		step("fixing many can be stopped halfway, and Studio's undo takes back what was written", function()
+			local folder, made = Instance.new("Folder"), {}
+			folder.Name = "Half"
+			for index = 1, 100 do made[index] = newScript("Half" .. index, LOOP, folder) end
+			folder.Parent = s.game
+			waitFor("all scripts", function() return not busy and session.idOf[made[100]] and has("freezing-loop", "ServerScriptService.Half.Half100") end)
+			local wanted = {}
+			for _, finding in session.findings do
+				if finding.rule == "freezing-loop" and finding.target.Parent == folder then table.insert(wanted, finding) end
+			end
+			local function changed(): number
+				local count = 0
+				for _, one in made do count += if Scanner.read(one) ~= LOOP then 1 else 0 end
+				return count
+			end
+			task.spawn(fix, wanted)
+			waitFor("some fixes", function() return changed() >= 20 end)
+			cancelled = true
+			idle()
+			local written = changed()
+			assert(written >= 20 and written < 100, `{written} of 100 were fixed`)
+			waitForText("You can undo that")
+			ChangeHistoryService:Undo()
+			waitFor("Studio's undo", function() return changed() == 0 end)
+			idle()
+			return `stopped after {written} of 100`
+		end)
 		step("a model with hidden code gives a warning, and can be removed and brought back", function()
 			local model = Instance.new("Model")
 			model.Name = "Free Car"
@@ -340,6 +412,24 @@ elseif marker then
 			made:Destroy()
 			waitFor("its end", function() return not has("freezing-loop", "ServerScriptService.Meanwhile") end)
 			return string.format("up to date %.1f s after asking for the program", took)
+		end)
+		step("the program stops before a fix: nothing is written, and it works again afterwards", function()
+			local target, finding = looped("Before")
+			settingsStore.values.watch = false -- The list has to stay as it is.
+			print("CRC WANT off")
+			waitFor("the program to stop", function() return not pcall(Program.start) end, 60)
+			fix({ finding })
+			idle()
+			assert(Scanner.read(target) == LOOP, "something was written")
+			waitForText("The checker program isn't running")
+			print("CRC WANT on")
+			waitFor("the program", function() return (pcall(Program.start)) end, 60)
+			fix({ assert(has("freezing-loop", "ServerScriptService.Before")) })
+			idle()
+			assert(Scanner.read(target) ~= LOOP, "nothing was written")
+			ChangeHistoryService:Undo()
+			waitFor("Studio's undo", function() return Scanner.read(target) == LOOP end)
+			idle()
 		end)
 		step("a big game: time, freezes and quiet work", function()
 			idle()
