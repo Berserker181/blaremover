@@ -54,8 +54,11 @@ pub const RULES: &[(&str, &str)] = &[
 ];
 
 /// Globals of the test frameworks TestEZ and Jest.
-const TEST_GLOBALS: [&str; 16] = [
+const TEST_GLOBALS: [&str; 19] = [
     "describe",
+    "fdescribe",
+    "xdescribe",
+    "xit",
     "it",
     "expect",
     "beforeAll",
@@ -750,6 +753,8 @@ impl<'a> Linter<'a> {
                 shared.insert(&global.name);
             }
         }
+        // TestEZ also has "fail", but only in its tests.
+        let is_test = first.contains_key("it") || first.contains_key("describe");
         for global in &uses {
             let name = &*global.name;
             let builtin = self.api.globals.get(name);
@@ -762,7 +767,7 @@ impl<'a> Linter<'a> {
                 } else if let (Some(replacement), false) = (deprecated, self.assigned.contains(name)) {
                     self.warn("DeprecatedGlobal", global.span, deprecation(name, replacement));
                 }
-            } else if !self.assigned.contains(name) && !TEST_GLOBALS.contains(&name) {
+            } else if !self.assigned.contains(name) && !TEST_GLOBALS.contains(&name) && !(name == "fail" && is_test) {
                 self.unknown_global(global);
             }
         }

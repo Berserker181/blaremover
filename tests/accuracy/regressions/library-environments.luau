@@ -63,3 +63,17 @@ return function(spec, expect)
 	getfenv().leftover = nil --! hidden-code: fine | takes a name away
 	return setfenv(spec, table.freeze(getfenv(spec))) --! hidden-code: fine
 end
+--@@ ReplicatedStorage.Spec.Vectors (ModuleScript)
+return function()
+	xdescribe("later", function() end) --! failing-line: fine | the test tool sets these names
+	fdescribe("vectors", function()
+		xit("waits", function() end) --! failing-line: fine
+		it("refuses text", function()
+			expect(function()
+				return Vector3.new(1, 2, 3) * nil --! failing-line: fine | the test wants this error
+			end).to.throw()
+			return Vector3.new(1, 2, 3) * nil --! failing-line: confirmed
+		end)
+	end)
+	fail("not done") --! failing-line: fine
+end

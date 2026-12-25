@@ -1,0 +1,86 @@
+# What people think of findings in the public projects of projects.json. One row for each finding, or for many of the
+# same kind. The first row that fits a finding counts. Tabs between the fields:
+#   project, or * for all of them
+#   rule
+#   where: SCRIPT:LINE (LINE may be *), or ~TEXT for lines of code with this text, note~TEXT for the message, or *
+#   verdict: right, wrong (a false alarm) or unsure
+#   cause of a false alarm: check not seen, name guess, wrong side, wrong module, value replaced, library or other
+#   note
+fusion	hidden-code	~getfenv	wrong	library	a test asks for "it" and "expect" by their plain names
+*	hidden-code	~LoadAsset	right		loads something from outside the game
+*	hidden-code	~setfenv(1	unsure		the names in this script come from somewhere else, here openly
+*	hidden-code	~getfenv(1	unsure		the names in this script come from somewhere else, here openly
+adonis	hidden-code	~require(7679952474)	right		loads something from outside the game
+adonis	hidden-code	~require(580330877)	right		loads something from outside the game
+adonis	hidden-code	~require(data.Backup)	right		loads something from outside the game
+adonis	hidden-code	MainModule.Client.Plugins.Anti_Cheat:604	right		runs a text as code
+adonis	hidden-code	MainModule.Server.Core.HTTP:55	right		runs a text as code, here only to see if that works
+adonis	hidden-code	MainModule.Server.Dependencies.ScriptBase:*	right		runs a text that an admin typed as code
+adonis	hidden-code	MainModule.Server.Dependencies.ClientScriptBase:6	unsure		runs a text that an admin typed as code
+adonis	hidden-code	MainModule.Server.Dependencies.LocalScriptBase:6	unsure		runs a text that an admin typed as code
+adonis	hidden-code	MainModule.Server.Core.Remote:777	unsure		names for a text that an admin typed as code
+adonis	hidden-code	MainModule.Server.Core.Remote:1157	unsure		names for a text that an admin typed as code
+nevermore	hidden-code	~loadstring	right		runs a text as code: a tool for developers
+paint-or-hide	hidden-code	~loadstring(	right		runs a text as code: a test tool in a package
+*	hidden-code	~getfenv	wrong	library	uses plain names, or gives a function its names
+*	hidden-code	~setfenv	wrong	library	gives another function its names
+*	hidden-code	~loadstring	wrong	name guess	only mentions the name
+*	hidden-code	*	unsure		
+adonis	freezing-loop	*	right		stops the computer of a cheater on purpose
+charm	load-loop	*	wrong	wrong module	loads another module of the same name
+paint-or-hide	load-loop	*	wrong	wrong module	loads another module of the same name
+traitor	load-loop	*	wrong	wrong module	loads another module of the same name
+vesteria	scrambled-code	*	wrong	other	puts commas into a number
+adonis	scrambled-code	*	right		a text written backwards
+cmdr	no-shutdown-save	*	wrong	other	a command of an admin, not progress
+nevermore	feb-2027	src.r15utils.src.Shared.R15Utils:58	wrong	check not seen	knows the new joints too
+*	feb-2027	*	right		
+nevermore	may-2027	~(names :: any).Chatted	wrong	name guess	a list of names in a test
+*	may-2027	*	right		
+*	old-chat-call	*	right		
+*	blank-filter	*	right		
+*	sends-data	*	right		the rule only says that data leaves the game
+nevermore	invoke-client	src.remoting.src.Shared.Interface.Remoting:456	right		
+nevermore	invoke-client	src.remotefunctionutils.src.Shared.RemoteFunctionUtils:61	right		
+nevermore	invoke-client	*	wrong	name guess	a method of the library itself
+*	invoke-client	*	right		
+nevermore	broken-script	*	right		a template that a tool fills in: Roblox can not run it as it is
+*	broken-script	*	wrong	library	a file with types for an editor, not a script
+game-boilerplate	missing-function	*	wrong	other	a type, not a call
+paint-or-hide	missing-function	*	wrong	wrong module	a part of the module, not the module
+vesteria	missing-function	~network:invoke	wrong	wrong module	what a function of the module gives back
+vesteria	missing-function	~WhisperModule	wrong	check not seen	asks first if it is there
+vesteria	missing-function	~getBestButton	right		the module has no such function
+nevermore	missing-function	src.blend.src.Shared.Blend.Blend:948	right		the module has no such function
+traitor	no-minute-limit	*	wrong	check not seen	once for each life: it leaves when the note is there
+traitor	short-limit	*	wrong	other	the player picks a ready-made message, so nobody types
+adonis	off-screen-code	*	wrong	other	the end of a long text
+vesteria	off-screen-code	*	right		keys below 80 empty lines
+adonis	self-copy	Loader.Loader.Loader:296	unsure		puts itself back when the server stops
+adonis	self-copy	*	wrong	check not seen	copies itself into Actors, to work in parallel
+adonis	unfiltered-text	*	wrong	name guess	a list for the admin who asked for it
+*	unfiltered-text	*	unsure		goes back to the player who typed it, or is shown later
+slime-defense	unprotected-save	*	unsure		Util.attempt is not among the files
+*	unprotected-save	*	right		
+adonis	failing-line	~make_assets_	right		no such function
+*	failing-line	note~'io'	unsure		made for a program that is not Roblox
+*	failing-line	note~'os' has	unsure		made for a program that is not Roblox
+*	failing-line	note~'package'	unsure		made for a program that is not Roblox
+*	failing-line	note~'remodel'	unsure		made for a program that is not Roblox
+*	failing-line	note~'import'	unsure		made for a program that is not Roblox
+*	failing-line	note~'spy'	unsure		made for a program that is not Roblox
+bytenet	failing-line	*	unsure		nothing in the files sets these names; maybe a build step does
+minershaven	failing-line	*	right		adds two texts with +
+nevermore	failing-line	note~calling it fails	right		a template that a tool fills in: Roblox can not run it as it is
+nevermore	failing-line	*	wrong	check not seen	a test that wants the error
+paint-or-hide	failing-line	note~'DEPS'	unsure		made for a program that is not Roblox
+paint-or-hide	failing-line	~string.format	right		the bracket closes too early
+paint-or-hide	failing-line	note~is not a number	wrong	check not seen	a test that wants the error
+paint-or-hide	failing-line	note~calculating with it	wrong	check not seen	a test that wants the error
+paint-or-hide	failing-line	*	wrong	library	the test tool TestEZ sets this name
+react-lua	failing-line	note~'PropTypes'	wrong	check not seen	a test that is switched off
+react-lua	failing-line	~resolveFamily(type)	wrong	check not seen	it returned before, while it was nil
+react-lua	failing-line	*	right		
+traitor	failing-line	*	wrong	check not seen	only runs when it is not nil
+vesteria	failing-line	note~always nil	wrong	check not seen	only runs when it is not nil
+vesteria	failing-line	*	right		nothing sets this name

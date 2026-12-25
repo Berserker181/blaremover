@@ -107,9 +107,9 @@ fn is_only_named(p: &Parsed, index: At) -> bool {
     } else if matches!(previous, "." | ":") {
         // sandbox.loadstring = nil, but not getfenv().loadstring
         return p.is_name(index - 2) && next == "=";
-    } else if next == "=" || next == ":" || matches!(previous, "local" | "if" | "elseif" | "not") {
-        return true;
-    } else if matches!(next, "then" | "==" | "~=") || matches!(previous, "==" | "~=") {
+    } else if matches!(previous, "local" | "if" | "elseif" | "not" | "==" | "~=")
+        || matches!(next, "=" | ":" | "then" | "==" | "~=")
+    {
         return true;
     }
     let open = p.outer_open(index);

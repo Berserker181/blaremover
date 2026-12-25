@@ -377,7 +377,11 @@ impl Linter<'_> {
                 self.error("TypeMismatch", call.func.span, format!("{what}, and calling it fails"));
             }
         }
+        // expect(function() return position * nil end).to.throw()
+        let wants_error = matches!(&call.func.kind, ExprKind::Global(name) if &**name == "expect");
+        self.dead += u32::from(wants_error);
         call.args.iter().for_each(|arg| self.expr(arg));
+        self.dead -= u32::from(wants_error);
         if call.method.is_none() {
             if let Some(path) = self.builtin_path(&call.func) {
                 self.builtin_call(&path, call, span);
