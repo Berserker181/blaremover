@@ -2,9 +2,15 @@
 //! panic, hang or go over the memory limit, whatever the script says.
 //! `ROUNDS` sets the number of variants, `SEED` the first of them, and
 //! `SCRIPTS` a folder with other scripts to start from.
+//!
+//! What fails is saved in the folder `FAILURES` (or in Cargo's folder for tests), with the number of its round. The
+//! rounds that run at the moment are there too, so that one that takes the whole program down can be found.
 
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
+use sharp_luau::game::{self, Script};
 use sharp_luau::lint;
 use sharp_luau::vm::{Limits, Vm};
 
@@ -113,6 +119,15 @@ fn damage(source: &[u8], random: &mut Random) -> Vec<u8> {
 
 fn run(source: &[u8]) {
     lint::check(source);
+    let text = String::from_utf8_lossy(source);
+    let half = text.floor_char_boundary(text.len() / 2);
+    game::check(
+        &[
+            Script { name: Some("Damaged"), path: Some("Damaged"), source: &text },
+            Script { name: Some("Half"), path: Some("Half"), source: &text[half..] },
+        ],
+        &[],
+    );
     let mut vm = Vm::with_limits(Limits { steps: 200_000, memory: 32 << 20, stress: false });
     vm.set_output(std::io::sink());
     if let Ok(function) = vm.load(source, "damaged") {
@@ -135,22 +150,40 @@ fn damaged_scripts_do_no_harm() {
     paths.sort();
     let scripts: Vec<Vec<u8>> = paths.iter().map(|path| std::fs::read(path).expect("a script")).collect();
     assert!(!scripts.is_empty());
+    let failures = std::env::var_os("FAILURES").map_or(env!("CARGO_TARGET_TMPDIR").into(), PathBuf::from);
+    std::fs::create_dir_all(&failures).expect("a folder for the failures");
+    let failed = Mutex::new(Vec::new());
     let threads = std::thread::available_parallelism().map_or(2, usize::from) as u64;
     std::thread::scope(|scope| {
         for thread in 0..threads {
-            let scripts = &scripts;
+            let (scripts, failures, failed) = (&scripts, &failures, &failed);
             let work = move || {
+                let running = failures.join(format!("running-{thread}.txt"));
                 for round in (first..first + rounds).filter(|round| round % threads == thread) {
+                    std::fs::write(&running, round.to_string()).expect("writes");
                     let mut random = Random(round.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
                     let source = damage(&scripts[random.below(scripts.len())], &mut random);
+                    let started = Instant::now();
                     let result = std::panic::catch_unwind(|| run(&source));
-                    assert!(result.is_ok(), "round {round} failed:\n{}", String::from_utf8_lossy(&source));
+                    if result.is_err() || started.elapsed() > SLOW {
+                        let file = failures.join(format!("round-{round}.luau"));
+                        std::fs::write(&file, &source).expect("writes");
+                        let why = if result.is_err() { "a panic" } else { "too slow" };
+                        failed.lock().expect("a lock").push(format!("round {round}: {why}, see {}", file.display()));
+                    }
                 }
+                std::fs::remove_file(&running).expect("removes");
             };
             std::thread::Builder::new().stack_size(1 << 28).spawn_scoped(scope, work).expect("a thread");
         }
     });
+    let failed = failed.into_inner().expect("a lock");
+    println!("{} of {rounds} damaged scripts did no harm, from round {first}", rounds - failed.len() as u64);
+    assert!(failed.is_empty(), "repeat one with SEED=its number ROUNDS=1:\n{}", failed.join("\n"));
 }
+
+/// Far more than any of these scripts needs, also on a busy computer.
+const SLOW: Duration = Duration::from_secs(20);
 
 /// The parser gives up on the innermost piece, and has to get past it.
 #[test]

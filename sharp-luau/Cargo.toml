@@ -14,6 +14,15 @@ win-msgbox = "0.2.2"
 [build-dependencies]
 winresource = "0.1"
 
+# Not a part of `cargo test`, because it needs Luau's own scripts. Asking for it without them fails.
+[[test]]
+name = "conformance"
+test = false
+
+[[bench]]
+name = "checker"
+harness = false
+
 [lints.rust]
 unsafe_code = "forbid"
 

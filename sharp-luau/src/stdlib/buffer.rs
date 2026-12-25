@@ -119,8 +119,8 @@ fn read_vector(vm: &mut Vm, args: Args, size: usize) -> Res<()> {
     let id = check_buffer(vm, args, 0)?;
     let offset = vm.check_int(args, 1)?;
     let mut vector = [0.0; 3];
-    for (c, bytes) in vector.iter_mut().zip(part(vm, id, offset, size as i64 * 4)?.chunks_exact(4)) {
-        *c = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    for (c, bytes) in vector.iter_mut().zip(part(vm, id, offset, size as i64 * 4)?.as_chunks().0) {
+        *c = f32::from_le_bytes(*bytes);
     }
     vm.ret(Value::Vector(vector));
     Ok(())
@@ -130,8 +130,8 @@ fn write_vector(vm: &mut Vm, args: Args, size: usize) -> Res<()> {
     let id = check_buffer(vm, args, 0)?;
     let offset = vm.check_int(args, 1)?;
     let vector = super::vector::check(vm, args, 2)?;
-    for (bytes, c) in part(vm, id, offset, size as i64 * 4)?.chunks_exact_mut(4).zip(vector) {
-        bytes.copy_from_slice(&c.to_le_bytes());
+    for (bytes, c) in part(vm, id, offset, size as i64 * 4)?.as_chunks_mut().0.iter_mut().zip(vector) {
+        *bytes = c.to_le_bytes();
     }
     Ok(())
 }

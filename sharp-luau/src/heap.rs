@@ -363,12 +363,12 @@ impl Heap {
 impl Interner {
     fn hash(&self, bytes: &[u8]) -> u32 {
         let mut hash = self.seed ^ bytes.len() as u64;
-        let mut chunks = bytes.chunks_exact(8);
-        for chunk in &mut chunks {
+        let (chunks, rest) = bytes.as_chunks::<8>();
+        for chunk in chunks {
             let word = chunk.iter().fold(0u64, |word, b| word << 8 | u64::from(*b));
             hash = (hash ^ word).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(23);
         }
-        for byte in chunks.remainder() {
+        for byte in rest {
             hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3);
         }
         hash = (hash ^ (hash >> 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15);

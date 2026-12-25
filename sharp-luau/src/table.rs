@@ -292,9 +292,9 @@ impl Table {
 
     /// The first entry at or after a traversal position, and the next position.
     pub fn entry_from(&self, position: usize) -> Option<(usize, Value, Value)> {
-        for index in position..self.array.len() {
-            if !self.array[index].is_nil() {
-                return Some((index + 1, Value::Number(index as f64 + 1.0), self.array[index]));
+        for (index, value) in self.array.iter().enumerate().skip(position) {
+            if !value.is_nil() {
+                return Some((index + 1, Value::Number(index as f64 + 1.0), *value));
             }
         }
         let first = position.saturating_sub(self.array.len());

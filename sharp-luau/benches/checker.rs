@@ -1,0 +1,233 @@
+//! Measures the checker with made-up games. `node tests/run.mjs bench` runs all of it, each measurement in a program
+//! of its own, so that the memory of one doesn't count for the next. Each result is one line of JSON.
+//!
+//!     cargo bench --bench checker -- size 2000
+
+use std::time::{Duration, Instant};
+
+use sharp_luau::game::{check, check_fixes, Script};
+use sharp_luau::json::{map, Json};
+use sharp_luau::server::Server;
+
+type Game = Vec<(String, String)>;
+
+const LOOP: &str = "while true do\n\tscript.Parent.CFrame *= CFrame.Angles(0, 1, 0)\nend";
+
+/// A number from Linux about the memory of this program, in MB. Other systems don't have it.
+fn memory(what: &str) -> Option<f64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|line| line.starts_with(what))?;
+    Some(line.split_whitespace().nth(1)?.parse::<f64>().ok()? / 1024.0)
+}
+
+fn shown(value: Option<f64>) -> String {
+    value.map_or("null".into(), |value| format!("{value:.1}"))
+}
+
+/// A module that needs the next one, with a remote and 12 functions. The last one needs a module that isn't there.
+fn module(number: usize) -> String {
+    let next = number + 1;
+    let mut text = format!(
+        "local Module{number} = {{}}\nlocal Other = require(script.Parent.Module{next})\n\
+         local Players = game:GetService(\"Players\")\nlocal PRICES, buy = {{}}, script.Buy{number}\n"
+    );
+    for step in 1..=12 {
+        text += &format!(
+            "function Module{number}.step{step}(player, value)
+	local total = if value > {step} then value * 2 else 0
+	for index, item in ipairs(player.Backpack:GetChildren()) do
+		if item.Name == \"Tool{step}\" and total < 100 then
+			total += index
+		elseif item:IsA(\"Folder\") then
+			Other.step{step}(player, total)
+		end
+	end
+	return {{ total = total, name = \"step{step}\" }}
+end
+"
+        );
+    }
+    text + &format!(
+        "buy.OnServerEvent:Connect(function(player, id)\n\tModule{number}.step1(player, PRICES[id])\nend)\nreturn Module{number}"
+    )
+}
+
+fn game(size: usize) -> Game {
+    (1..=size).map(|number| (format!("Module{number}"), module(number))).collect()
+}
+
+fn scripts(game: &Game) -> Vec<Script<'_>> {
+    game.iter().map(|(name, source)| Script { name: Some(name), path: Some(name), source }).collect()
+}
+
+/// The middle one of a few times, in milliseconds, and the last result.
+fn measure<T>(rounds: usize, mut work: impl FnMut(usize) -> T) -> (f64, T) {
+    let mut times = Vec::new();
+    let mut last = None;
+    for round in 0..rounds {
+        let started = Instant::now();
+        last = Some(work(round));
+        times.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    times.sort_by(f64::total_cmp);
+    (times[times.len() / 2], last.expect("at least one round"))
+}
+
+fn say(name: &str, n: usize, ms: f64, findings: usize) {
+    let peak = shown(memory("VmHWM"));
+    println!("{{\"name\":\"{name}\",\"n\":{n},\"ms\":{ms:.1},\"findings\":{findings},\"peak_mb\":{peak}}}");
+}
+
+fn size(n: usize) {
+    let game = game(n);
+    let scripts = scripts(&game);
+    let (ms, found) = measure(if n > 5000 { 3 } else { 5 }, |_| check(&scripts, &[]).len());
+    say("whole check", n, ms, found);
+}
+
+/// Asks the server, as the plugin does.
+fn ask(server: &Server, path: &str, body: &Json) -> Json {
+    server.answer(path, &body.to_string(), |_| ()).unwrap_or_else(|(status, why)| panic!("{path}: {status} {why}"))
+}
+
+fn send(server: &Server, name: &Json, game: &[(String, String)], first: usize) {
+    let script = |(index, (name, source)): (usize, &(String, String))| {
+        let name = name.as_str();
+        map([
+            ("id", (first + index).into()),
+            ("name", name.into()),
+            ("path", name.into()),
+            ("source", source.as_str().into()),
+        ])
+    };
+    let scripts = game.iter().enumerate().map(script).collect();
+    ask(server, "/scripts", &map([("check", name.clone()), ("scripts", Json::List(scripts))]));
+}
+
+fn answer(server: &Server, name: &Json) -> usize {
+    let empty = || Json::List(Vec::new());
+    let answer = ask(server, "/check", &map([("check", name.clone()), ("numbers", empty()), ("items", empty())]));
+    answer.get("findings").and_then(Json::list).expect("findings").len()
+}
+
+fn open(server: &Server, game: &Game) -> Json {
+    let name = ask(server, "/start", &map([("protocol", 3.into())])).get("check").expect("a name").clone();
+    for (index, part) in game.chunks(60).enumerate() {
+        send(server, &name, part, index * 60 + 1);
+    }
+    name
+}
+
+/// One script changes, and the server is asked again.
+fn edit(n: usize) {
+    let mut game = game(n);
+    let server = Server::default();
+    let name = open(&server, &game);
+    answer(&server, &name);
+    let at = n / 2;
+    let (ms, found) = measure(5, |round| {
+        game[at].1 = format!("{}\n-- {round}", module(at + 1));
+        send(&server, &name, &game[at..=at], at + 1);
+        answer(&server, &name)
+    });
+    say("after an edit", n, ms, found);
+}
+
+fn fix(n: usize) {
+    let mut game = game(n);
+    game.push(("Spinner".into(), LOOP.into()));
+    let scripts = scripts(&game);
+    let found = check(&scripts, &[]);
+    let finding = found.iter().find(|finding| !finding.edits.is_empty()).expect("something to fix");
+    let (ms, good) = measure(5, |_| check_fixes(&scripts, &[], &[finding]));
+    assert_eq!(good, [true]);
+    say("a fix", n, ms, found.len());
+}
+
+/// How the time grows when one script, or one kind of thing in it, doubles.
+fn growth(n: usize, only: &str) {
+    let repeat = |piece: &dyn Fn(usize) -> String| (0..n).map(piece).collect::<String>();
+    let source = match only {
+        "functions" => repeat(&|i| format!("local function f{i}(a) return a end\n")),
+        "handlers" => repeat(&|i| format!("r{i}.OnServerEvent:Connect(function(p, a) t[a](p) end)\n")),
+        "data store calls" => {
+            "local s = game:GetService('DataStoreService'):GetDataStore('a')\n".to_owned()
+                + &repeat(&|i| format!("local function g{i}() return s:GetAsync('a') end\n"))
+        }
+        "frame events" => repeat(&|i| format!("local function h{i}()\n\tgame.RunService.Heartbeat:Connect(z)\nend\n")),
+        "misspelled names" => repeat(&|i| format!("local variable{i} = 1\nprint(varible{i}x)\n")),
+        "table rows" => {
+            let row = |i| format!("\t{{ id = {i}, name = \"Item{i}\", price = {} }},\n", i * 3);
+            format!("return {{\n{}}}", repeat(&row))
+        }
+        "problems" => "loadstring(a)\n".repeat(n),
+        "modules in circles" => {
+            let source = |i: usize| {
+                let (a, b) = ((i * 2 + 1) % n, (i * 2 + 2) % n);
+                format!("local A = require(script.Parent.M{a})\nlocal B = require(script.Parent.M{b})\nreturn {{}}")
+            };
+            let game: Game = (0..n).map(|i| (format!("M{i}"), source(i))).collect();
+            let (ms, found) = measure(1, |_| check(&scripts(&game), &[]).len());
+            return say(only, n, ms, found);
+        }
+        _ => panic!("unknown: {only}"),
+    };
+    let (ms, found) = measure(1, |_| check(&[Script { name: Some("A"), path: Some("A"), source: &source }], &[]).len());
+    say(only, n, ms, found);
+}
+
+/// Edits and new checks for a long time. The answers have to stay the same, and the memory about the same.
+fn soak(seconds: u64) {
+    let server = Server::default();
+    let mut game = game(300);
+    let end = Instant::now() + Duration::from_secs(seconds);
+    let (mut edits, mut early) = (0usize, None);
+    while Instant::now() < end {
+        let name = open(&server, &game);
+        for round in 0..50 {
+            let at = edits * 7 % game.len();
+            let bad = round % 2 == 0;
+            game[at].1 = if bad { LOOP.into() } else { module(at + 1) };
+            send(&server, &name, &game[at..=at], at + 1);
+            let found = answer(&server, &name);
+            assert_eq!(found, usize::from(bad), "after {edits} edits");
+            if bad {
+                game[at].1 = module(at + 1);
+                send(&server, &name, &game[at..=at], at + 1);
+                assert_eq!(answer(&server, &name), 0, "after {edits} edits");
+            }
+            edits += 1;
+        }
+        // The first rounds fill the caches.
+        if edits == 200 {
+            early = memory("VmRSS");
+        }
+    }
+    let late = memory("VmRSS");
+    println!("{{\"name\":\"soak\",\"edits\":{edits},\"early_mb\":{},\"late_mb\":{}}}", shown(early), shown(late));
+    if let (Some(early), Some(late)) = (early, late) {
+        assert!(late < early * 1.5 + 50.0, "the memory grew from {early:.0} to {late:.0} MB");
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).filter(|arg| arg != "--bench").collect();
+    let work = move || {
+        let number = || args.get(1).and_then(|n| n.parse().ok()).expect("a number");
+        match args.first().map(String::as_str) {
+            Some("size") => size(number()),
+            Some("edit") => edit(number()),
+            Some("fix") => fix(number()),
+            Some("growth") => growth(number(), args.get(2).expect("of what")),
+            Some("soak") => soak(number() as u64),
+            _ => {
+                eprintln!("Usage: size N | edit N | fix N | growth N WHAT | soak SECONDS");
+                std::process::exit(2);
+            }
+        }
+    };
+    let thread = std::thread::Builder::new().stack_size(256 << 20).spawn(work).expect("a thread");
+    if thread.join().is_err() {
+        std::process::exit(1);
+    }
+}
