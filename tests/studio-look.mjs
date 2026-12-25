@@ -86,7 +86,8 @@ function follow(name) {
 					const said = execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", camera, "-Id", id, "-Picture", picture], { encoding: "utf8" });
 					if (said.trim()) console.log(said.trim());
 				}
-				if (text.startsWith("CRC DONE")) end(text.endsWith(" 0 failed") ? 0 : 1);
+				// Another test that ended just before this has such a line too, but no pictures.
+				if (count && text.startsWith("CRC DONE")) end(text.endsWith(" 0 failed") ? 0 : 1);
 			}
 		}
 	} finally {
