@@ -167,3 +167,16 @@ C("call with 200 arguments", function()
 		1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1, 2)
 end)
 C("string.format: sign of a NaN made from two", function() local nan = tonumber("nan") return string.format("%g %g", nan, -nan), string.format("%g", math.noise(nan, -nan)) end)
+C("table.sort: zero and minus zero are equal", function()
+	local list = { -0, 0, -973, 0, 5, -0, 0, 3, -0, 1, 0 }
+	table.sort(list)
+	return table.unpack(list)
+end)
+C("table.sort: items that are equal for the order function", function()
+	local list = {}
+	for number = 1, 40 do list[number] = { score = number * 7 % 4, name = `n{number}` } end
+	table.sort(list, function(a, b) return a.score > b.score end)
+	local names = {}
+	for place, item in list do names[place] = item.name end
+	return table.concat(names, " ")
+end)

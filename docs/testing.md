@@ -14,7 +14,7 @@ builds the plugin and runs every test that doesn't need Studio. It is the same a
 | `full` | Every test, the self-test in the stand-in, Luau's official scripts, and whether the Windows program is up to date | 1 min |
 | `studio` | Makes the self-test for the real Studio, waits for you to open it, and counts its steps. Windows only | 3 min |
 | `conformance` | Luau's official scripts. `--only "calls gc"` runs some of them | 2 s |
-| `agreement` | Our interpreter against official Luau: 20,000 expressions, 125 examples, 331,252 results at special numbers, and 100,000 random cases. `--rounds N --seed N` | 10 s, and 2 min to build Luau once |
+| `agreement` | Our interpreter against official Luau: 20,000 expressions, 127 examples, 331,252 results at special numbers, and 100,000 random cases. `--rounds N --seed N` | 10 s, and 2 min to build Luau once |
 | `random` | Random clicks and edits in the plugin, 60,000 damaged scripts, and 15,000 damaged official ones. `--rounds N --seed N` | 1 min |
 | `accuracy` | How often each rule is right and what it misses: labelled examples and games, and 35 public projects that are downloaded once. See [tests/accuracy](../tests/accuracy/README.md) | 10 s, the first time some minutes |
 | `bench` | Times and memory. `--large` goes up to 20,000 scripts, `--compare FILE` compares with an earlier `bench.json`, and fails if something takes more than double | 1 min |

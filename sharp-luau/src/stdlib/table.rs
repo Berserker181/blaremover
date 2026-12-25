@@ -390,7 +390,8 @@ fn sort_plain(vm: &mut Vm, base: usize) -> bool {
     let numbers: Option<Vec<f64>> = values
         .iter()
         .map(|v| match v {
-            Value::Number(n) if !n.is_nan() => Some(*n),
+            // Minus zero equals zero, but `total_cmp` would put it first.
+            Value::Number(n) if !n.is_nan() && n.to_bits() != (-0.0f64).to_bits() => Some(*n),
             _ => None,
         })
         .collect();

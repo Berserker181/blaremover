@@ -123,3 +123,5 @@ coroutine.finally	3	true	false	string 22 ./edges.luau:257: stop	|body finally
 utf8.codes	4	true	number 40e09c6000000000 34019	false	string 36 ./edges.luau:260: invalid UTF-8 code	|
 call with 200 arguments	2	true	number 4066c00000000000 182	|
 string.format: sign of a NaN made from two	3	true	string 8 nan -nan	string 3 nan	|
+table.sort: zero and minus zero are equal	12	true	number c08e680000000000 -973	number 8000000000000000 -0	number 8000000000000000 -0	number 0000000000000000 0	number 8000000000000000 -0	number 0000000000000000 0	number 0000000000000000 0	number 0000000000000000 0	number 3ff0000000000000 1	number 4008000000000000 3	number 4014000000000000 5	|
+table.sort: items that are equal for the order function	2	true	string 150 n1 n21 n9 n13 n17 n25 n37 n33 n29 n5 n2 n30 n18 n34 n6 n26 n38 n14 n10 n22 n27 n23 n35 n19 n7 n3 n39 n11 n15 n31 n36 n32 n20 n24 n4 n28 n8 n16 n12 n40	|
