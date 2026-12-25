@@ -159,36 +159,66 @@ pub fn closest<'a>(name: &str, candidates: impl IntoIterator<Item = &'a str>) ->
         _ => 2,
     };
     let steps = Steps::default();
+    let mut rows = Rows::default();
     candidates
         .into_iter()
         .filter_map(|candidate| {
             steps.tick();
-            let distance = if candidate.eq_ignore_ascii_case(name) { 0 } else { distance(name, candidate) };
-            (candidate != name && distance <= limit).then_some((distance, candidate))
+            if candidate == name || candidate.len().abs_diff(name.len()) > limit {
+                return None;
+            }
+            let distance =
+                if candidate.eq_ignore_ascii_case(name) { 0 } else { rows.distance(name, candidate, limit)? };
+            Some((distance, candidate))
         })
         .min()
         .map(|(_, candidate)| candidate)
 }
 
-/// Edit distance, where swapping two neighbours counts as one edit.
-pub fn distance(a: &str, b: &str) -> usize {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    if a.len().abs_diff(b.len()) > 2 {
-        return usize::MAX;
+/// Edit distance, where swapping two neighbours counts as one edit. Nothing if it is more than `limit`.
+pub fn distance(a: &str, b: &str, limit: usize) -> Option<usize> {
+    if a.len().abs_diff(b.len()) > limit {
+        return None;
     }
-    let mut before: Vec<usize> = Vec::new();
-    let mut previous: Vec<usize> = (0..=b.len()).collect();
-    for i in 1..=a.len() {
-        let mut row = vec![i];
-        for j in 1..=b.len() {
-            let mut best =
-                (previous[j - 1] + usize::from(a[i - 1] != b[j - 1])).min(previous[j] + 1).min(row[j - 1] + 1);
-            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                best = best.min(before[j - 2] + 1);
+    Rows::default().distance(a, b, limit)
+}
+
+/// The room for the calculation, because thousands of names can be compared with one.
+#[derive(Default)]
+struct Rows {
+    before: Vec<usize>,
+    previous: Vec<usize>,
+    row: Vec<usize>,
+}
+
+impl Rows {
+    fn distance(&mut self, a: &str, b: &str, limit: usize) -> Option<usize> {
+        let (a, b) = (a.as_bytes(), b.as_bytes());
+        let Self { before, previous, row } = self;
+        previous.clear();
+        previous.extend(0..=b.len());
+        let mut least_before = 0;
+        for i in 1..=a.len() {
+            row.clear();
+            row.push(i);
+            let mut least = i;
+            for j in 1..=b.len() {
+                let mut best =
+                    (previous[j - 1] + usize::from(a[i - 1] != b[j - 1])).min(previous[j] + 1).min(row[j - 1] + 1);
+                if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                    best = best.min(before[j - 2] + 1);
+                }
+                least = least.min(best);
+                row.push(best);
             }
-            row.push(best);
+            // Each step only builds on the last two rows, and never gets smaller.
+            if least.min(least_before) > limit {
+                return None;
+            }
+            least_before = least;
+            std::mem::swap(before, previous);
+            std::mem::swap(previous, row);
         }
-        before = std::mem::replace(&mut previous, row);
+        Some(previous[b.len()]).filter(|distance| *distance <= limit)
     }
-    previous[b.len()]
 }

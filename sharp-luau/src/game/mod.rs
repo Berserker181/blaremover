@@ -41,7 +41,7 @@ use side::Runs;
 use util::{Map, Set};
 use whole::{Asker, Game, CHECK};
 
-use crate::diag::{LineMap, Severity};
+use crate::diag::LineMap;
 use crate::lexer;
 use crate::lint;
 
@@ -199,10 +199,7 @@ fn mistakes(source: &str) -> Vec<Mistake> {
     let mut found: Vec<Mistake> = Vec::new();
     // Read once, and only for a script with a mistake: there can be thousands of them.
     let end = OnceCell::new();
-    for error in lint::check(source.as_bytes()) {
-        if error.severity != Severity::Error {
-            continue;
-        }
+    for error in lint::check_errors(source.as_bytes()) {
         let unreadable = error.rule == "Syntax";
         // A script that stops in the middle of something is shown where its code ends. Otherwise one more empty line
         // or note at the end would look like another problem.
@@ -293,12 +290,11 @@ fn check_fix(script: &Script, index: usize, finding: &Finding, game: &Game) -> b
         let (parsed, file) = parse(&Script { source, ..*script });
         let asker = Asker::new(&CHECK);
         let problems = checker::check(&parsed, File { script: index, ..file }, Some(game.ask(&asker)));
-        let errors = lint::check(source.as_bytes());
-        let errors = || errors.iter().filter(|error| error.severity == Severity::Error);
+        let errors = lint::check_errors(source.as_bytes());
         // An unreadable script shows no other errors, so the two are counted apart.
-        let unreadable = errors().filter(|error| error.rule == "Syntax").count();
+        let unreadable = errors.iter().filter(|error| error.rule == "Syntax").count();
         let same = problems.iter().filter(|problem| problem.rule == finding.rule.name).count();
-        [same, problems.len(), unreadable, errors().count() - unreadable]
+        [same, problems.len(), unreadable, errors.len() - unreadable]
     };
     let (before, after) = (count(script.source), count(&fixed));
     after[0] < before[0] && after[1] < before[1] && after[2] <= before[2] && after[3] <= before[3]

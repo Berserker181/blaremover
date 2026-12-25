@@ -271,6 +271,7 @@ impl Linter<'_> {
                             self.warn("DeprecatedApi", span, deprecation(&format!("{library}.{name}"), replacement));
                         }
                         Some(None) => {}
+                        None if self.only_errors && access != Access::Call => {}
                         None => {
                             let hint = did_you_mean(closest(name, members.keys().copied()));
                             let severity = if access == Access::Call { Severity::Error } else { Severity::Warning };
@@ -499,7 +500,8 @@ impl Linter<'_> {
                 return;
             }
         }
-        if self.fields.contains(name) || self.api.methods.contains_key(&**name) {
+        // The rest are warnings.
+        if self.only_errors || self.fields.contains(name) || self.api.methods.contains_key(&**name) {
             return;
         }
         if &**name == "connect" {
@@ -508,7 +510,7 @@ impl Linter<'_> {
             // Own objects often have names like Roblox's, so look closely.
             let likely = |hint: &&str| {
                 let plural = hint.trim_end_matches('s') == name.trim_end_matches('s');
-                !plural && hint.get(..3) == name.get(..3) && super::roblox::distance(name, hint) == 1
+                !plural && hint.get(..3) == name.get(..3) && super::roblox::distance(name, hint, 1) == Some(1)
             };
             if let Some(hint) = self.api.methods.keys().copied().filter(likely).min() {
                 self.warn("UnknownMember", span, format!("Is '{name}' a misspelling of '{hint}'?"));
@@ -532,6 +534,9 @@ impl Linter<'_> {
     }
 
     fn class_name(&mut self, name: Option<&Expr>, certain: bool) {
+        if self.only_errors {
+            return; // It only warns.
+        }
         let (Some(expr), Some(text)) = (name, literal(name)) else { return };
         let text = String::from_utf8_lossy(text).into_owned();
         if self.api.types.get(&*text).is_some_and(|ty| ty.is_class) {

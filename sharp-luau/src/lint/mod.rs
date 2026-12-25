@@ -80,11 +80,24 @@ const TEST_GLOBALS: [&str; 19] = [
 /// Finds the problems in a script, in the order of the source. As long as
 /// there are syntax errors, only those are reported.
 pub fn check(source: &[u8]) -> Vec<Diagnostic> {
+    find(source, false)
+}
+
+/// The same without the warnings, and without the work for them: looking for a name that was probably meant takes long
+/// in a script with many names.
+pub fn check_errors(source: &[u8]) -> Vec<Diagnostic> {
+    let mut found = find(source, true);
+    found.retain(|d| d.severity == Severity::Error);
+    found
+}
+
+fn find(source: &[u8], only_errors: bool) -> Vec<Diagnostic> {
     let parsed = crate::parser::parse(source);
     if !parsed.errors.is_empty() {
         return parsed.errors;
     }
     let mut linter = Linter::new(source, &parsed.ast);
+    linter.only_errors = only_errors;
     let main = &parsed.ast.main;
     linter.functions.push(FunctionState { conditional: 0 });
     linter.body(&main.body);
@@ -189,6 +202,8 @@ impl LocalFacts {
 
 struct Linter<'a> {
     steps: Steps,
+    /// Nobody will see the warnings.
+    only_errors: bool,
     ast: &'a Ast,
     api: &'static Api,
     lines: LineMap,
@@ -218,6 +233,7 @@ impl<'a> Linter<'a> {
     fn new(source: &[u8], ast: &'a Ast) -> Self {
         let mut linter = Self {
             steps: Steps::default(),
+            only_errors: false,
             ast,
             api: api(),
             lines: LineMap::new(source),
@@ -785,6 +801,10 @@ impl<'a> Linter<'a> {
     }
 
     fn unknown_global(&mut self, global: &GlobalUse) {
+        let severity = if global.kind == Use::Needed { Severity::Error } else { Severity::Warning };
+        if self.only_errors && severity == Severity::Warning {
+            return;
+        }
         let name = &*global.name;
         let local = self.ast.locals.iter().filter(|local| &*local.name == name).min_by_key(|local| {
             // The closest declaration, one above if possible.
@@ -823,7 +843,6 @@ impl<'a> Linter<'a> {
             }
         };
         let message = format!("'{name}' does not exist here: {explanation}");
-        let severity = if global.kind == Use::Needed { Severity::Error } else { Severity::Warning };
         self.report(severity, "UnknownGlobal", global.span, message);
     }
 }
