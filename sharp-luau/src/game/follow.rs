@@ -11,6 +11,7 @@ use super::facts::{
 use super::known::{call_does, seems_to};
 use super::parse::last_word;
 use super::util::{has_any, Set};
+use super::work;
 
 /// The script that is being read, and the game around it if that is known already.
 #[derive(Clone, Copy)]
@@ -188,6 +189,7 @@ impl<'w, 'a> World<'w, 'a> {
 
     /// The functions a call could mean.
     pub fn candidates(&self, call: &Call<'a>, file_id: FileId) -> Found<'w> {
+        work::count(|work| work.steps += 1);
         if call.any {
             let mut all = Vec::new();
             for option in &call.options {
@@ -499,6 +501,7 @@ impl<'w, 'a> World<'w, 'a> {
         money: bool,
         call: Option<(&Call<'a>, At)>,
     ) -> Way {
+        work::count(|work| work.steps += 1);
         let (record, file) = (self.record(id), id.file);
         if let Some(rest) = record.rest {
             param = param.min(rest);

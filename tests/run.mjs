@@ -9,7 +9,9 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, r
 import { cpus, platform, release, tmpdir, totalmem } from "node:os";
 import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
-import { conformanceTotals, countTests, scriptsHash, studioTotals } from "./count.mjs";
+import { CAUSES, certainty, judge, percent, readJudged, readLabels, shares } from "./accuracy/measure.mjs";
+import { fetchProject, findingsOf, readProjects } from "./accuracy/projects.mjs";
+import { conformanceTotals, countTests, scriptsHash, slower, studioTotals } from "./count.mjs";
 import { exeProblem } from "./exe.mjs";
 
 const root = join(import.meta.dirname, "..");
@@ -29,6 +31,7 @@ const { positionals, values: options } = parseArgs({
 		hours: { type: "string", default: "8" }, // overnight
 		large: { type: "boolean", default: false }, // bench: also 10,000 and 20,000 scripts
 		compare: { type: "string" }, // bench: an earlier bench.json
+		"save-judged": { type: "boolean", default: false }, // accuracy: somebody has looked at every finding
 		program: { type: "string" }, // studio: the sharp-luau program
 		without: { type: "string", multiple: true, default: [] }, // full: leave this step out on purpose
 	},
@@ -161,27 +164,137 @@ function conformance({ stress, only = options.only, name = "official Luau script
 	});
 }
 
+/** What the labelled examples and games say (sharp-luau/tests/accuracy/main.rs). */
+function readAccuracy(output) {
+	const lines = output.split("\n").filter((line) => line.startsWith("ACCURACY\t")).map((line) => line.split("\t").slice(1));
+	const of = (kind) => lines.filter(([first]) => first === kind).map(([, ...rest]) => rest);
+	const named = (names, values) => Object.fromEntries(names.map((name, index) => [name, Number(values[index])]));
+	const [[examples, asWanted, knownGaps, noRule]] = of("total");
+	return {
+		examples: { ...named(["examples", "asWanted", "knownGaps", "noRule"], [examples, asWanted, knownGaps, noRule]), gaps: of("known gap"), notCovered: of("no rule yet") },
+		rules: of("rule").map(([rule, ...counts]) => ({ rule, ...named(["right", "wrong", "missed"], counts) })),
+		sets: of("set").map(([set, games, uncovered]) => ({ set, ...named(["games", "uncovered"], [games, uncovered]) })),
+		games: of("games").map(([set, rule, ...counts]) => ({ set, rule, ...named(["right", "wrong", "missed", "missedProbable", "leftAlone", "unclear", "unclearShown", "families"], counts) })),
+		promises: of("promise").map(([rule, name, promise, since, on]) => ({ rule, name, promise: promise ? Number(promise) : null, since, on: on === "true" })),
+	};
+}
+
+const sum = (list, key) => list.reduce((all, entry) => all + entry[key], 0);
+const share = (part, all) => `${part} of ${all}${all ? ` (${Math.round((100 * part) / all)}%)` : ""}`;
+
 const accuracy = () =>
-	cargoTest("labelled examples", ["--test", "accuracy", "--", "--nocapture"], {
+	cargoTest("labelled examples and games", ["--test", "accuracy", "--", "--nocapture"], {
 		look(output, result) {
-			const lines = output.split("\n").filter((line) => line.startsWith("ACCURACY\t")).map((line) => line.split("\t").slice(1));
-			const of = (kind) => lines.filter(([first]) => first === kind).map(([, ...rest]) => rest);
-			const rules = of("rule").map(([rule, ...counts]) => {
-				const [right, falseAlarms, missed] = counts.map(Number);
-				return { rule, right, falseAlarms, missed };
-			});
-			const [[examples, asWanted, knownGaps, noRule]] = of("total");
-			const sum = (key) => rules.reduce((all, rule) => all + rule[key], 0);
-			const [right, falseAlarms, missed] = ["right", "falseAlarms", "missed"].map(sum);
-			result.accuracy = { examples: +examples, asWanted: +asWanted, knownGaps: +knownGaps, noRule: +noRule, right, falseAlarms, missed, rules, rulesWithoutExample: of("no example").flat(), gaps: of("known gap"), notCovered: of("no rule yet") };
-			const share = (part, all) => `${part} of ${all} (${Math.round((100 * part) / all)}%)`;
+			const { examples, rules, sets, games } = (result.accuracy = readAccuracy(output));
+			const says = (name, list) => {
+				const [right, wrong, missed] = ["right", "wrong", "missed"].map((key) => sum(list, key));
+				return `${name}: precision ${share(right, right + wrong)}, recall ${share(right, right + missed)}`;
+			};
 			result.said = [
-				`${examples} examples: ${asWanted} as wanted, ${knownGaps} known gaps, ${noRule} about things that no rule covers`,
-				`precision ${share(right, right + falseAlarms)}, recall ${share(right, right + missed)}. These examples were made while reading the rules: this is no blind test`,
-				`rules without an example here: ${result.accuracy.rulesWithoutExample.length}`,
+				`${examples.examples} examples: ${examples.asWanted} as wanted, ${examples.knownGaps} known gaps, ${examples.noRule} about things that no rule covers`,
+				`${says("examples", rules)}. They were made while reading the rules: this is no blind test`,
+				...sets.map(({ set, games: count }) => says(`${set} (${count} games)`, games.filter((entry) => entry.set === set))),
 			].join("\n");
 		},
 	});
+
+/** What the checks say about public projects, next to what people think of it. */
+async function publicProjects() {
+	const name = "public projects";
+	const problems = [];
+	const projects = readProjects().filter(({ set }) => set === "open").flatMap((project) => {
+		const { problem, ...got } = fetchProject(project);
+		if (problem) problems.push(problem);
+		return problem ? [] : [{ name: project.name, ...got }];
+	});
+	if (problems.length) note("get the public projects", "NOT RUN", problems.join("\n"));
+	if (!projects.length) return [];
+	const findings = findingsOf(projects);
+	const seen = readJudged();
+	const key = ({ project, rule, script, line }) => [project, rule, `${script}:${line}`].join("\t");
+	if (options["save-judged"]) {
+		if (problems.length) throw new Error("--save-judged needs all projects");
+		seen.save(findings.map(key));
+	}
+	const judged = judge(readLabels(), findings);
+	const fresh = judged.filter(({ finding, label }) => !label || !seen.has(key(finding)));
+	const labelled = judged.filter((entry) => !fresh.includes(entry));
+	const of = (verdict) => labelled.filter(({ label }) => label.verdict === verdict);
+	const causes = CAUSES.map((cause) => `${of("wrong").filter(({ label }) => label.cause === cause).length} ${cause}`).join(", ");
+	const scripts = projects.reduce((all, project) => all + project.scripts.length, 0);
+	note(
+		name,
+		fresh.length ? "FAILED" : "passed",
+		`${findings.length} findings in ${scripts} scripts of ${projects.length} projects: ${of("right").length} right, ${of("wrong").length} false alarms (${causes}), ${of("unsure").length} unsure${fresh.length ? `. Nobody has judged ${fresh.length} of them. Look at each, change labels.tsv, and then use --save-judged:\n${fresh.map(({ finding }) => `  ${key(finding).replaceAll("\t", "  ")}  ${finding.code}`).join("\n")}` : ""}`,
+	);
+	return labelled.map(({ finding, label }) => ({ rule: finding.rule, project: finding.project, verdict: label.verdict, cause: label.cause }));
+}
+
+/** One table with every rule: what it promises, and what the labels say. */
+async function wholeAccuracy() {
+	if (!(await accuracy())) return;
+	const { rules, games, promises, sets, examples } = steps.at(-1).accuracy;
+	const labels = await publicProjects();
+	const table = promises.map(({ rule, name, ...promise }) => {
+		const known = rules.find((entry) => entry.rule === rule) ?? { right: 0, wrong: 0, missed: 0 };
+		const blind = games.find((entry) => entry.rule === rule && entry.set === "validation") ?? { right: 0, wrong: 0, missed: 0, unclear: 0, families: 0 };
+		const of = (verdict) => labels.filter((label) => label.rule === rule && label.verdict === verdict).length;
+		const field = { right: of("right"), wrong: of("wrong"), unsure: of("unsure"), projects: new Set(labels.filter((label) => label.rule === rule).map((label) => label.project)).size };
+		const all = shares({ right: blind.right + field.right, wrong: blind.wrong + field.wrong, missed: 0 });
+		const recall = shares(blind);
+		return { rule, promise: name, examples: known, validation: blind, public: field, precision: all.precision, precisionRange: all.precisionRange, recall: recall.recall, recallRange: recall.recallRange, f1: recall.f1, ...certainty(promise, blind.right + field.right, blind.wrong + field.wrong) };
+	});
+	const broken = table.filter((entry) => entry.problem);
+	note("rules keep their promise", broken.length ? "FAILED" : "passed", broken.length ? broken.map(({ rule, problem }) => `${rule} ${problem}`).join("\n") : ["proven", "not proven", "no promise"].map((state) => `${table.filter((entry) => entry.state === state).length} ${state}`).join(", "));
+	steps.at(-1).table = table;
+	const one = (value) => (value === null ? "-" : `${Math.round(value * 100)}%`);
+	const row = (cells) => `| ${cells.join(" | ")} |`;
+	const text = [
+		"# How accurate each rule is",
+		"",
+		"Made by `node tests/run.mjs accuracy`. What the columns mean is in `tests/accuracy/README.md`.",
+		"",
+		row(["Rule", "Promise", "Examples: right / false / missed", "Validation: right / false / missed / unclear", "Public projects: right / false / unsure (projects)", "Precision, 95% range", "Recall, 95% range", "F1", "Promise is"]),
+		row(Array(9).fill("---")),
+		...table.map((entry) => row([
+			`\`${entry.rule}\``,
+			entry.promise,
+			`${entry.examples.right} / ${entry.examples.wrong} / ${entry.examples.missed}`,
+			`${entry.validation.right} / ${entry.validation.wrong} / ${entry.validation.missed} / ${entry.validation.unclear}`,
+			`${entry.public.right} / ${entry.public.wrong} / ${entry.public.unsure} (${entry.public.projects})`,
+			`${one(entry.precision)}, ${percent(entry.precisionRange)}`,
+			`${one(entry.recall)}, ${percent(entry.recallRange)}`,
+			one(entry.f1),
+			entry.state,
+		])),
+		"",
+		"## Sets of games",
+		"",
+		row(["Set", "Games", "Problems without a rule", "Right", "False alarms", "Missed", "Rightly quiet", "Unclear (shown)", "Precision, 95% range", "Recall, 95% range"]),
+		row(Array(10).fill("---")),
+		...sets.map(({ set, games: count, uncovered }) => {
+			const own = games.filter((entry) => entry.set === set);
+			const [right, wrong, missed, alone, unclear, shown] = ["right", "wrong", "missed", "leftAlone", "unclear", "unclearShown"].map((key) => sum(own, key));
+			const { precision, recall, precisionRange, recallRange } = shares({ right, wrong, missed });
+			return row([set, count, uncovered, right, wrong, missed, alone, `${unclear} (${shown})`, `${one(precision)}, ${percent(precisionRange)}`, `${one(recall)}, ${percent(recallRange)}`]);
+		}),
+		"",
+		"## False alarms on public projects, by cause",
+		"",
+		...CAUSES.map((cause) => `- ${cause}: ${labels.filter((label) => label.cause === cause).length}`),
+		"",
+		"## Known gaps",
+		"",
+		...examples.gaps.map((gap) => `- ${gap.join(": ")}`),
+		"",
+		"## Problems that no rule covers",
+		"",
+		...examples.notCovered.map((entry) => `- ${entry.join(": ")}`),
+		"",
+	];
+	writeFileSync(join(results, "accuracy.md"), text.join("\n"));
+	console.log(`         The table with every rule: ${relative(root, join(results, "accuracy.md"))}`);
+}
 
 /** The self-test for the real Studio, in the stand-in. It proves the self-test itself; only Studio proves the rest. */
 async function selfTest() {
@@ -286,17 +399,23 @@ async function bench() {
 	if (options.compare) compare(measured, JSON.parse(readFileSync(options.compare, "utf8")));
 }
 
-/** Says what became slower. That is for people to judge: times differ by a few tens of percent on their own. */
+/** Says what became slower. Times differ by a few tens of percent on their own, so only more than double is a failure. */
 function compare(measured, before) {
-	if (JSON.stringify(before.machine) !== JSON.stringify(machine())) console.log("Careful: the other measurement is from another computer.");
+	const same = JSON.stringify(before.machine) === JSON.stringify(machine());
+	const much = [];
+	if (!same) console.log("Careful: the other measurement is from another computer.");
 	const old = new Map(before.steps.filter((entry) => entry.measured).map(({ measured: line }) => [`${line.name} ${line.n}`, line]));
 	console.log(`\nCompared with ${before.commit}:`);
 	for (const line of measured) {
 		const was = old.get(`${line.name} ${line.n}`);
 		if (!was) continue;
-		const mark = line.ms > was.ms * 1.3 && line.ms - was.ms > 5 ? "  SLOWER" : line.ms < was.ms * 0.7 && was.ms - line.ms > 5 ? "  faster" : "";
+		const speed = slower(line, was);
+		if (speed === "much") much.push(`${line.name} ${line.n}: ${was.ms} ms, now ${line.ms} ms`);
+		const mark = speed ? `  SLOWER${speed === "much" ? ", more than double" : ""}` : slower(was, line) ? "  faster" : "";
 		console.log(`  ${`${line.name} ${line.n}`.padEnd(28)} ${`${was.ms} ms`.padStart(12)} -> ${`${line.ms} ms`.padStart(12)}${mark}`);
 	}
+	if (same) note("nothing takes more than double the time", much.length ? "FAILED" : "passed", much.join("\n"));
+	else note("nothing takes more than double the time", "NOT RUN", "the other measurement is from another computer");
 }
 
 async function studio() {
@@ -395,7 +514,7 @@ const suites = {
 	studio,
 	conformance: () => conformance(),
 	random: () => random(Number(options.rounds ?? 60_000), Number(options.seed ?? Math.floor(Date.now() / 1000))),
-	accuracy,
+	accuracy: wholeAccuracy,
 	bench,
 	overnight,
 	ci,
@@ -430,6 +549,6 @@ renameSync(`${file}.new`, file);
 console.log(`\n${suite}: ${count("passed")} of ${steps.length} steps passed${failed ? `, ${failed} FAILED` : ""}${missing ? `, ${missing} NOT RUN` : ""}${leftOut ? `, ${leftOut} left out on purpose` : ""}. Report: ${relative(root, file)}`);
 for (const entry of steps.filter((entry) => entry.status !== "passed")) console.log(`  ${entry.status}: ${entry.name}`);
 if (suite !== "studio") console.log("The real Studio was not part of this.");
-if (suite === "bench") console.log("These are times to compare. Nothing judges them.");
+if (suite === "bench") console.log("These are times to compare. Only --compare judges them, when something takes more than double.");
 console.log(["All checks passed", "Some checks FAILED", , "INCOMPLETE: nothing failed, but not everything ran"][status]);
 process.exit(status);

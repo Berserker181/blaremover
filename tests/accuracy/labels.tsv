@@ -6,6 +6,7 @@
 #   verdict: right, wrong (a false alarm) or unsure
 #   cause of a false alarm: check not seen, name guess, wrong side, wrong module, value replaced, library or other
 #   note
+# A label only counts for findings that somebody has seen: those are in judged.tsv.
 fusion	hidden-code	~getfenv	wrong	library	a test asks for "it" and "expect" by their plain names
 *	hidden-code	~LoadAsset	right		loads something from outside the game
 *	hidden-code	~setfenv(1	unsure		the names in this script come from somewhere else, here openly
@@ -25,7 +26,7 @@ paint-or-hide	hidden-code	~loadstring(	right		runs a text as code: a test tool i
 *	hidden-code	~getfenv	wrong	library	uses plain names, or gives a function its names
 *	hidden-code	~setfenv	wrong	library	gives another function its names
 *	hidden-code	~loadstring	wrong	name guess	only mentions the name
-*	hidden-code	*	unsure		
+*	hidden-code	*	unsure		only a person can say if this is wanted
 adonis	freezing-loop	*	right		stops the computer of a cheater on purpose
 charm	load-loop	*	wrong	wrong module	loads another module of the same name
 paint-or-hide	load-loop	*	wrong	wrong module	loads another module of the same name
@@ -34,16 +35,16 @@ vesteria	scrambled-code	*	wrong	other	puts commas into a number
 adonis	scrambled-code	*	right		a text written backwards
 cmdr	no-shutdown-save	*	wrong	other	a command of an admin, not progress
 nevermore	feb-2027	src.r15utils.src.Shared.R15Utils:58	wrong	check not seen	knows the new joints too
-*	feb-2027	*	right		
+*	feb-2027	*	right		the name of an old joint
 nevermore	may-2027	~(names :: any).Chatted	wrong	name guess	a list of names in a test
-*	may-2027	*	right		
-*	old-chat-call	*	right		
-*	blank-filter	*	right		
+*	may-2027	*	right		an old chat event
+*	old-chat-call	*	right		an old chat function
+*	blank-filter	*	right		the old function
 *	sends-data	*	right		the rule only says that data leaves the game
-nevermore	invoke-client	src.remoting.src.Shared.Interface.Remoting:456	right		
-nevermore	invoke-client	src.remotefunctionutils.src.Shared.RemoteFunctionUtils:61	right		
+nevermore	invoke-client	src.remoting.src.Shared.Interface.Remoting:456	right		the server waits for a player
+nevermore	invoke-client	src.remotefunctionutils.src.Shared.RemoteFunctionUtils:61	right		the server waits for a player
 nevermore	invoke-client	*	wrong	name guess	a method of the library itself
-*	invoke-client	*	right		
+*	invoke-client	*	right		the server waits for a player
 nevermore	broken-script	*	right		a template that a tool fills in: Roblox can not run it as it is
 *	broken-script	*	wrong	library	a file with types for an editor, not a script
 game-boilerplate	missing-function	*	wrong	other	a type, not a call
@@ -61,7 +62,7 @@ adonis	self-copy	*	wrong	check not seen	copies itself into Actors, to work in pa
 adonis	unfiltered-text	*	wrong	name guess	a list for the admin who asked for it
 *	unfiltered-text	*	unsure		goes back to the player who typed it, or is shown later
 slime-defense	unprotected-save	*	unsure		Util.attempt is not among the files
-*	unprotected-save	*	right		
+*	unprotected-save	*	right		nothing around it catches an error
 adonis	failing-line	~make_assets_	right		no such function
 *	failing-line	note~'io'	unsure		made for a program that is not Roblox
 *	failing-line	note~'os' has	unsure		made for a program that is not Roblox
@@ -80,7 +81,7 @@ paint-or-hide	failing-line	note~calculating with it	wrong	check not seen	a test 
 paint-or-hide	failing-line	*	wrong	library	the test tool TestEZ sets this name
 react-lua	failing-line	note~'PropTypes'	wrong	check not seen	a test that is switched off
 react-lua	failing-line	~resolveFamily(type)	wrong	check not seen	it returned before, while it was nil
-react-lua	failing-line	*	right		
+react-lua	failing-line	*	right		nothing sets this name
 traitor	failing-line	*	wrong	check not seen	only runs when it is not nil
 vesteria	failing-line	note~always nil	wrong	check not seen	only runs when it is not nil
 vesteria	failing-line	*	right		nothing sets this name

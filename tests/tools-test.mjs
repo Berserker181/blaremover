@@ -6,7 +6,8 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { conformanceTotals, countTests, scriptsHash, studioTotals } from "./count.mjs";
+import { certainty, interval, judge, percent, readLabels, shares } from "./accuracy/measure.mjs";
+import { conformanceTotals, countTests, scriptsHash, slower, studioTotals } from "./count.mjs";
 import { exeProblem, sha256, sourceHash } from "./exe.mjs";
 
 const root = join(import.meta.dirname, "..");
@@ -129,4 +130,54 @@ test("notices a Windows program with an older plugin, older code, or that someon
 	assert.match(exeProblem(copy), /another exe/);
 	rmSync(join(copy, "dist/ChatRuleChecker.json"));
 	assert.match(exeProblem(copy), /nobody knows/);
+});
+
+test("the measured share comes with how sure it is", () => {
+	assert.equal(percent(interval(5, 5)), "57% to 100%");
+	assert.equal(percent(interval(0, 3)), "0% to 56%");
+	assert.equal(percent(interval(90, 100)), "83% to 94%");
+	assert.equal(interval(0, 0), null);
+	const { precision, recall, f1 } = shares({ right: 6, wrong: 2, missed: 6 });
+	assert.deepEqual([precision, recall, f1], [0.75, 0.5, 0.6]);
+	assert.deepEqual(shares({ right: 0, wrong: 0, missed: 0 }).f1, null);
+});
+
+test("a rule that promises more than the labels say is a failure", () => {
+	const old = { promise: 0.9, since: "0.1.0", on: true };
+	assert.equal(certainty(old, 10, 10).state, "broken");
+	assert.equal(certainty(old, 0, 0).state, "not proven");
+	assert.equal(certainty(old, 5, 0).state, "not proven");
+	assert.equal(certainty(old, 100, 0).state, "proven");
+	assert.equal(certainty({ ...old, promise: null }, 0, 100).state, "no promise");
+	const fresh = { ...old, since: "0.2.0" };
+	assert.equal(certainty(fresh, 20, 0).state, "too early");
+	assert.equal(certainty({ ...fresh, on: false }, 20, 0).problem, undefined);
+	assert.equal(certainty(fresh, 60, 0).problem, undefined);
+});
+
+test("the first label that fits a finding counts", () => {
+	const labels = readLabels("# about\na\tr\tX.Y:3\tright\t\tone line\n*\tr\t~loadstring\twrong\tlibrary\tcode\n*\tr\tnote~nil\tunsure\t\tmessage\n");
+	const finding = { project: "a", rule: "r", script: "X.Y", line: 3, code: "loadstring(x)", note: "is nil" };
+	const of = (more) => judge(labels, [{ ...finding, ...more }])[0].label?.verdict;
+	assert.equal(of({}), "right");
+	assert.equal(of({ line: 4 }), "wrong");
+	assert.equal(of({ line: 4, code: "" }), "unsure");
+	assert.equal(of({ line: 4, code: "", note: "" }), undefined);
+	assert.equal(of({ rule: "other" }), undefined);
+	assert.throws(() => readLabels("a\tr\t*\twrong\t\tno cause\n"), /line 1/);
+	assert.throws(() => readLabels("a\tr\t*\tmaybe\t\tno verdict\n"), /line 1/);
+	assert.ok(readLabels().length > 50);
+});
+
+test("a check that became much slower is a failure, but not one that is a little slower", () => {
+	assert.equal(slower({ ms: 100 }, { ms: 40 }), "much");
+	assert.equal(slower({ ms: 70 }, { ms: 40 }), "a little");
+	assert.equal(slower({ ms: 40 }, { ms: 40 }), null);
+	assert.equal(slower({ ms: 5 }, { ms: 1 }), null, "too short to say");
+});
+
+test("comparing a version with itself shows no difference, and an unknown one is a failure", () => {
+	const none = run(["tests/compare.mjs", "no-such-version"]);
+	assert.notEqual(none.status, 0, none.stdout);
+	assert.notEqual(run(["tests/compare.mjs"]).status, 0);
 });

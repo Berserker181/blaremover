@@ -11,6 +11,7 @@ use super::follow::World;
 use super::parse::{is_store_call, Parsed};
 use super::trace::{each_param, trace, Harmed};
 use super::util::{self, is_player_name, Set};
+use super::work;
 
 /// Fills in what each function does with its parameters, so other functions can ask.
 pub fn record_flows<'a>(p: &Parsed<'a>, file: &mut File<'a>, game: Option<&Game<'a>>, is_early: bool) {
@@ -37,6 +38,7 @@ fn record_flow<'a>(
     is_early: bool,
     is_middleware: bool,
 ) {
+    work::count(|work| work.functions += 1);
     let found = trace(p, file, number, 0, game, is_early);
     if let (true, Some(cleaned)) = (is_middleware, &found.cleaned) {
         for (part, how) in cleaned.iter() {

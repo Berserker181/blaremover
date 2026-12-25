@@ -79,10 +79,10 @@ export function fetchProject({ name, repo, commit, sha256, scripts: count }, tar
 	return { folder, scripts };
 }
 
-/** What the checks say about these projects: one object for each finding. */
-export function findingsOf(projects) {
+/** What the checks say about these projects: one object for each finding. `program` is the Rust folder of another version. */
+export function findingsOf(projects, program = rust) {
 	const list = projects.flatMap(({ name, folder, scripts }) => scripts.map((script) => `${name}\t${nameOf(script)}\t${join(folder, script)}`));
-	const { status, stdout, stderr, error } = spawnSync("cargo", ["run", "-q", "--release", "--example", "findings"], { cwd: rust, input: `${list.join("\n")}\n`, encoding: "utf8", maxBuffer: 1 << 30 });
+	const { status, stdout, stderr, error } = spawnSync("cargo", ["run", "-q", "--release", "--example", "findings"], { cwd: program, input: `${list.join("\n")}\n`, encoding: "utf8", maxBuffer: 1 << 30 });
 	if (status !== 0) throw new Error(error?.message ?? stderr.slice(-2000));
 	return stdout.split("\n").filter(Boolean).map((line) => JSON.parse(line));
 }

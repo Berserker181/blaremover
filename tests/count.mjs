@@ -78,3 +78,9 @@ export function scriptsHash(folder) {
 	}
 	return hash.digest("hex");
 }
+
+/** Whether a check takes longer than before. Times differ by a few tens of percent on their own, so only "much" counts. */
+export function slower({ ms }, { ms: before }) {
+	if (ms - before <= 5) return null;
+	return ms > before * 2 ? "much" : ms > before * 1.3 ? "a little" : null;
+}

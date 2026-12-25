@@ -17,6 +17,8 @@ pub mod rules;
 mod token;
 mod trace;
 mod util;
+#[doc(hidden)]
+pub mod work;
 
 use std::num::NonZero;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -79,6 +81,7 @@ fn on_all_cores<T: Send, R: Send>(items: Vec<T>, work: impl Fn(T) -> R + Sync) -
             let mut slot = slot.lock().expect("no other thread uses this slot");
             slot.1 = slot.0.take().map(&work);
         }
+        work::hand_in();
     };
     std::thread::scope(|scope| {
         for _ in 1..threads {
@@ -133,6 +136,7 @@ fn finding(scripts: &[Script], script: usize, problem: Problem) -> Finding {
 type Read<'a> = (Parsed<'a>, File<'a>);
 
 fn read<'a>(script: &Script<'a>, index: usize) -> Read<'a> {
+    work::count(|work| work.scripts += 1);
     Parsed::new(script.source, script.name, index)
 }
 

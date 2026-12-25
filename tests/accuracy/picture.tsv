@@ -33,6 +33,10 @@ regressions/names-that-fool	feb-2027	ReplicatedStorage.Joints:6	return thing:IsA
 regressions/names-that-fool	feb-2027	ReplicatedStorage.OnlyOld:2	return thing:IsA("Motor6D")
 regressions/packages-and-paths	load-loop	ReplicatedStorage.Selfish:1	local again = require(script)
 regressions/packages-and-paths	missing-function	StarterGui.ChatBar:6	Whisper.Stop()
+regressions/tables-with-text	unfiltered-text	ServerScriptService.Signs:8	Text = text,
+regressions/tables-with-text	unfiltered-text	ServerScriptService.Signs:13	Text = text,
+regressions/tables-with-text	unfiltered-text	ServerScriptService.Signs:18	Text = text,
+regressions/tables-with-text	unfiltered-text	ServerScriptService.Signs:24	Shared.TextLabel({ Text = text })
 unclear/half-checks	client-hit	ServerScriptService.Combat:8	target.Humanoid:TakeDamage(10)
 unclear/half-checks	unfiltered-text	ServerScriptService.Names:4	workspace.Board.Gui.Label.Text = short
 unclear/judgement-calls	client-delete	ServerScriptService.Sandbox:10	block:Destroy()

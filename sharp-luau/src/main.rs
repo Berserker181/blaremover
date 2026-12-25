@@ -219,6 +219,9 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
     Ok(source)
 }
 
+/// The number of what `--json` prints. It goes up when a field is renamed, removed, or means something else.
+const SCHEMA: usize = 1;
+
 fn to_json(file: &str, lines: &LineMap, diagnostic: &Diagnostic) -> String {
     let (line, column) = lines.position(diagnostic.span.start);
     let (end_line, end_column) = lines.position(diagnostic.span.end);
@@ -228,6 +231,7 @@ fn to_json(file: &str, lines: &LineMap, diagnostic: &Diagnostic) -> String {
     };
     let number = |n: u32| Json::Number(n.into());
     let problem = map([
+        ("schema", SCHEMA.into()),
         ("file", file.into()),
         ("line", number(line)),
         ("column", number(column)),

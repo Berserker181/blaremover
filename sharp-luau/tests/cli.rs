@@ -64,7 +64,7 @@ fn check_reports_problems_and_sets_the_status() {
 
     let (status, out, _) = folder.run(&["check", "--json", "src/bad.luau"]);
     assert_eq!(status, 1);
-    assert!(out.starts_with("{\"file\":\"src/bad.luau\",\"line\":2,\"column\":7,"), "{out}");
+    assert!(out.starts_with("{\"schema\":1,\"file\":\"src/bad.luau\",\"line\":2,\"column\":7,"), "{out}");
     assert_eq!(out.lines().count(), 1, "{out}");
 }
 

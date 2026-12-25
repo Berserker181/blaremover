@@ -164,6 +164,14 @@ fn is_mark(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     matches!(lower.as_str(), "insert" | "add" | "set" | "addtag" | "addcomponent" | "attach")
 }
+/// Properties that only something on screen has.
+fn is_look(name: &str) -> bool {
+    matches!(
+        name,
+        "Parent" | "Size" | "Position" | "AnchorPoint" | "Font" | "FontFace" | "RichText" | "ZIndex" | "Visible"
+    ) || name.starts_with("Text") && name != "Text"
+        || name.starts_with("Background")
+}
 fn looks_for(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     matches!(lower.as_str(), "query" | "gettagged" | "view" | "each" | "all" | "getall")
@@ -1051,9 +1059,50 @@ impl<'a> Tracer<'_, 'a> {
             self.amount(index, &known, need, false);
         }
         if name == "Text" && known.text == Text::Yes {
-            self.show(index, &known);
+            if self.is_label(index) {
+                self.show(index, &known);
+            }
         } else if is_name && !not_stored(name) {
             self.store(index, Some(Key::from(name).into()), Some(&known));
+        }
+    }
+
+    /// Whether the table around a field describes something on screen: New "TextLabel" { ... }, create("TextLabel", { ... }),
+    /// or a table with a color for its text. Others only have a field of that name: Command.new({ Text = text }).
+    fn is_label(&self, index: At) -> bool {
+        let p = self.p;
+        let mut open = index - 1;
+        while open > 0 && !matches!(p.code(open), "{" | "(" | "[") {
+            let first = p.open_of(open);
+            open = first.unwrap_or(open) - 1;
+        }
+        // Fields of the same table, not of the ones inside it.
+        let (mut at, last) = (open + 1, p.end_of(open));
+        while at < last {
+            if p.code(at + 1) == "=" && is_look(p.code(at)) {
+                return true;
+            }
+            at = if matches!(p.code(at), "{" | "(" | "[") { p.end_of(at).max(at) + 1 } else { at + 1 };
+        }
+        let mut before = open - 1;
+        if p.code(before) == ")" || p.text(before).is_some() {
+            return true;
+        }
+        let is_first = p.code(before) == "(";
+        if !is_first && p.code(before) != "," {
+            return false;
+        }
+        while before > 0 && !matches!(p.code(before), "{" | "(" | "[") {
+            before = p.open_of(before).unwrap_or(before) - 1;
+        }
+        if p.code(before) != "(" {
+            return false;
+        }
+        let maker = p.code(before - 1).to_ascii_lowercase();
+        if is_first {
+            has_any(&maker, &["label", "text", "button", "element", "create"])
+        } else {
+            maker != "insert"
         }
     }
 
