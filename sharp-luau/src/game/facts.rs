@@ -27,6 +27,8 @@ pub const INSPECTS: Facts = 1 << 8;
 pub const PAUSES: Facts = 1 << 9;
 pub const WAITS: Facts = 1 << 10;
 pub const OWNER: Facts = 1 << 11;
+/// It can stop with an error, or calls whatever it is given. So nobody can say that it always comes back at once.
+pub const OPEN: Facts = 1 << 12;
 
 /// Which kind of harm a value can do. `Pick` is how the last ones travel.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

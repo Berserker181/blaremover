@@ -193,10 +193,13 @@ fn tree(source: &str) -> parser::Parsed {
 /// both there, the program for Windows took a third longer.
 fn picture(tree: &parser::Parsed, reading: Reading) -> Picture {
     let _timer = timings::part(Part::Read);
-    if tree.errors.is_empty() && reading == Reading::ByMeaning {
-        Picture::new(&tree.ast)
-    } else {
-        Picture::default()
+    if !tree.errors.is_empty() {
+        return Picture::default();
+    }
+    let paths = tree.flow().paths.clone();
+    match reading {
+        Reading::ByMeaning => Picture::new(&tree.ast, paths),
+        Reading::ByWord => Picture { paths, ..Picture::default() },
     }
 }
 

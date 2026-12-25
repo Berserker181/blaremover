@@ -1,16 +1,17 @@
-//! How far the calls, modules and values of a whole game can be followed, and why no further. For measuring only: no
-//! check asks for this. What a check wants to know about one call, it gets from [`World::follow`].
+//! How far the calls, modules and values of a whole game can be followed, and why no further, and what kinds of loops it
+//! has. For measuring only: no check asks for this. What a check wants to know about one call, it gets from [`World::follow`].
 
 use std::fmt;
 use std::sync::Arc;
 
-use super::facts::{At, OWN};
+use super::facts::{At, File, OWN};
 use super::follow::{module_missing, Goal, World};
 use super::parse::Parsed;
 use super::whole::{Asker, CHECK};
-use super::{learn, on_all_cores, picture, read, tree, Reading, Script};
+use super::{bugs, learn, on_all_cores, picture, read, tree, Reading, Script};
 use crate::ast::{Call, ExprKind};
 use crate::budget::{self, Budget};
+use crate::loops::Kind;
 use crate::parser;
 use crate::picture::{Picture, Root, Why};
 
@@ -112,6 +113,21 @@ pub fn reasons(scripts: &[Script], budget: &Arc<Budget>) -> Reasons {
     let mut all = Reasons::default();
     each.iter().for_each(|one| all.join(one));
     all
+}
+
+/// Each "while" and "repeat" of the scripts: the number of the script, the line and the kind.
+pub fn loops(scripts: &[Script]) -> Vec<(usize, u32, Kind)> {
+    let (_, _, game) = learn(scripts, &[], false, Reading::ByMeaning);
+    let each = on_all_cores(scripts.iter().enumerate().collect(), |(number, script)| {
+        let (parsed, file) = read(script, &picture(&tree(script.source), Reading::ByMeaning));
+        if parsed.too_deep {
+            return Vec::new();
+        }
+        let asker = Asker::new(&CHECK);
+        let found = bugs::loops(&parsed, File { script: number, ..file }, Some(game.ask(&asker)));
+        found.into_iter().map(|(line, kind)| (number, line, kind)).collect()
+    });
+    each.into_iter().flatten().collect()
 }
 
 fn is_require(call: &Call) -> bool {

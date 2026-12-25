@@ -1,16 +1,26 @@
 //! Recursive-descent parser. It recovers after a mistake and keeps going, so
 //! one run reports every syntax error it can find.
 
+use std::cell::OnceCell;
 use std::rc::Rc;
 
 use crate::ast::*;
 use crate::budget::Steps;
 use crate::diag::{Diagnostic, LineMap, Severity, Span};
+use crate::flow::Flow;
 use crate::lexer::{lex, Tok, Token};
 
 pub struct Parsed {
     pub ast: Ast,
     pub errors: Vec<Diagnostic>,
+    flow: OnceCell<Flow>,
+}
+
+impl Parsed {
+    /// Which paths a run can take, and what the variables are there. Worked out once, for all who ask.
+    pub fn flow(&self) -> &Flow {
+        self.flow.get_or_init(|| Flow::new(&self.ast))
+    }
 }
 
 /// Raised after a problem has been reported, to unwind to a recovery point.
@@ -52,7 +62,7 @@ pub fn parse(source: &[u8]) -> Parsed {
     let main = Function { id: MAIN, name: None, params: Vec::new(), is_method: false, is_vararg: true, body, span };
     let mut errors = parser.errors;
     errors.sort_by_key(|e| e.span.start);
-    Parsed { ast: Ast { main, locals: parser.locals, parents: parser.parents }, errors }
+    Parsed { ast: Ast { main, locals: parser.locals, parents: parser.parents }, errors, flow: OnceCell::new() }
 }
 
 struct FunctionState {

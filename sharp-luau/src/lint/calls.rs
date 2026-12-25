@@ -140,12 +140,7 @@ impl Linter<'_> {
             }
             ExprKind::Binary(op, a, b) => {
                 self.expr(a);
-                // "x and x.size" and "not x or x.size" don't look at the size of nothing.
-                let skips = if *op == BinOp::Or { Some(true) } else { Some(false) };
-                let never = u32::from(matches!(op, BinOp::And | BinOp::Or) && self.outcome(a) == skips);
-                self.dead += never;
                 self.expr(b);
-                self.dead -= never;
                 self.operands(*op, a, b, expr.span);
             }
             ExprKind::IfElse(parts) => {
@@ -381,9 +376,9 @@ impl Linter<'_> {
         }
         // expect(function() return position * nil end).to.throw()
         let wants_error = matches!(&call.func.kind, ExprKind::Global(name) if &**name == "expect");
-        self.dead += u32::from(wants_error);
+        self.meant_to_fail += u32::from(wants_error);
         call.args.iter().for_each(|arg| self.expr(arg));
-        self.dead -= u32::from(wants_error);
+        self.meant_to_fail -= u32::from(wants_error);
         if call.method.is_none() {
             if let Some(path) = self.builtin_path(&call.func) {
                 self.builtin_call(&path, call, span);

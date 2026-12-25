@@ -8,7 +8,7 @@ use super::token::{tokenize, Kind, Token};
 use super::util::{self, has_any, is_money, is_player_name, starts_can, starts_has, Map, Set, Words};
 use crate::budget::Steps;
 use crate::paths::Paths;
-use crate::picture::{Picture, Root};
+use crate::picture::{Picture, Root, Why};
 
 /// The first and last token of a value.
 #[derive(Clone, Copy, Debug)]
@@ -506,6 +506,10 @@ impl<'a> Parsed<'a> {
     /// Where a token starts, in bytes.
     pub fn place_of(&self, index: At) -> u32 {
         self.token(index).map_or(self.source.len(), Token::start) as u32
+    }
+    /// The last token that begins before a place, given in bytes.
+    pub fn last_before(&self, at: u32) -> At {
+        self.tokens.partition_point(|token| token.start() < at as usize) as At
     }
     pub fn line(&self, index: At) -> u32 {
         self.token(index).map_or(0, |token| token.line)
@@ -1645,6 +1649,10 @@ impl<'a> Parsed<'a> {
                     if !is_store_call(name) {
                         record.own |= facts::WAITS;
                     }
+                }
+                let is_given = || self.root_at(index) == Root::Unclear(Why::Parameter);
+                if is_call && !self.is_part(index) && (matches!(name, "error" | "assert") || is_given()) {
+                    record.own |= facts::OPEN;
                 }
                 if self.has(index, util::OWNER) && name.to_ascii_lowercase().contains("own") {
                     record.own |= facts::OWNER;

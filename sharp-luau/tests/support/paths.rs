@@ -32,7 +32,7 @@ pub fn all_ways(source: &str, paths: &Paths, function: u32) -> Vec<String> {
     let mut open: Vec<(u32, Vec<String>)> = vec![(route.first, Vec::new())];
     while let Some((spot, mut told)) = open.pop() {
         told.extend(calls(source, paths, function, paths.spots[spot as usize].at, paths.end_of(spot, function)));
-        for way in paths.ways_of(function).iter().filter(|way| way.from == spot) {
+        for way in paths.ways_of(function).iter().filter(|way| way.from == spot && !way.is_past()) {
             let mut told = told.clone();
             if let Some((test, holds)) = way.when() {
                 let test = &paths.tests[test];
@@ -71,7 +71,7 @@ pub fn paths_hold(size: usize, paths: &Paths) -> Result<(), String> {
         }
         // For each spot: how many ways go on, and how many of them after a yes and after a no.
         let mut on = vec![[0; 3]; spots.len()];
-        for way in ways {
+        for way in ways.iter().filter(|way| !way.is_past()) {
             let count = &mut on[(way.from - route.first) as usize];
             count[0] += 1;
             if let Some((_, holds)) = way.when() {

@@ -3,15 +3,19 @@
 use std::cell::OnceCell;
 
 use super::checker::{Checking, Edit, Handler, Problem};
-use super::facts::{self, At, Harm, Step, OWN};
-use super::follow::Seen;
+use super::facts::{self, At, File, Harm, Id, Step, OWN};
+use super::follow::{Goal, Seen};
 use super::learn::Guards;
-use super::parse::{is_frame_event, Range};
+use super::parse::{is_frame_event, Parsed, Range};
 use super::side::Side;
 use super::timings::{self, Part};
-use super::token::Kind;
+use super::token;
 use super::trace::own;
 use super::util::{is_money, Set};
+use super::whole::Ask;
+use crate::lint::roblox::api;
+use crate::loops::{self, Act, Kind};
+use crate::picture::Why;
 
 fn makes_store(name: &str) -> bool {
     matches!(name, "GetDataStore" | "GetOrderedDataStore" | "GetGlobalDataStore")
@@ -24,12 +28,45 @@ fn writes(name: &str) -> Option<bool> {
         _ => None,
     }
 }
-/// Can a name with this behind it only be read there?
-fn reads(next: &str) -> bool {
-    !matches!(next, "=" | ",")
-}
 fn repeats(name: &str) -> bool {
     matches!(name, "CharacterAdded" | "PlayerAdded" | "Touched" | "CharacterAppearanceLoaded")
+}
+
+/// Words that can stand in front of a bracket without calling anything.
+const KEYWORDS: [&str; 14] =
+    ["and", "do", "else", "elseif", "function", "if", "in", "not", "or", "repeat", "return", "then", "until", "while"];
+
+/// Does Roblox have something with this name that may take its time?
+fn waits_in_roblox(name: &str) -> bool {
+    matches!(
+        name,
+        "wait"
+            | "Wait"
+            | "WaitForChild"
+            | "yield"
+            | "InvokeServer"
+            | "InvokeClient"
+            | "Invoke"
+            | "require"
+            | "LoadCharacter"
+            | "GetProductInfo"
+            | "LoadAsset"
+            | "LoadAssetVersion"
+            | "IsFriendsWith"
+            | "IsInGroup"
+            | "GetRankInGroup"
+            | "GetRoleInGroup"
+            | "loadstring"
+            | "getfenv"
+    ) || name.ends_with("Async")
+}
+
+/// Each "while" and "repeat" of a script, by its line, and which kind of loop it is.
+pub fn loops<'a>(p: &Parsed<'a>, mut file: File<'a>, game: Option<Ask<'_, 'a>>) -> Vec<(u32, Kind)> {
+    let checking = Checking::new(p, &mut file, game);
+    let is_loop = |index: &At| matches!(p.code(*index), "while" | "repeat") && p.is_name(*index);
+    let kind = |index: At| Some((p.line(index), checking.loop_kind(index)?));
+    (1..=p.size()).filter(is_loop).filter_map(kind).collect()
 }
 
 impl<'a> Checking<'_, 'a> {
@@ -50,7 +87,7 @@ impl<'a> Checking<'_, 'a> {
     fn save_fix(&self, index: At) -> Vec<Edit> {
         let p = self.p;
         let (first, last) = (p.chain_start(index - 2), p.end_of(index + 1));
-        let is_used = p.kind(last + 1) == Some(Kind::Symbol) && !matches!(p.code(last + 1), ";" | "(" | ")");
+        let is_used = p.kind(last + 1) == Some(token::Kind::Symbol) && !matches!(p.code(last + 1), ";" | "(" | ")");
         if !p.starts_statement(first) || is_used || (first..=last).any(|at| p.code(at) == "...") {
             return Vec::new();
         }
@@ -203,67 +240,106 @@ impl<'a> Checking<'_, 'a> {
 
     // Loops ------------------------------------------------------------------------------------
 
-    fn never_pauses(&self, start: At) -> bool {
+    /// What a call does that is made, or a function that is handed over, at `index`. Nothing if it surely comes back at
+    /// once. `callers` are the functions of this script that are being looked at already.
+    fn act_at(&self, index: At, callers: &mut Vec<usize>) -> Option<Act> {
         let (p, world) = (self.p, self.world());
-        let (mut index, last) = (start + 1, p.end_of(start));
-        while index < last {
-            let (value, func) = (p.code(index), p.function_at(index));
-            let is_call = p.code(index + 1) == "(";
-            if let Some(func) = func.filter(|func| !p.runs_in_place(*func)) {
+        let value = p.code(index);
+        let is_call = p.code(index + 1) == "(";
+        if matches!(value, "]" | ")") && is_call {
+            return Some(Act::MayWait); // states[state]() may wait for as long as it wants.
+        } else if !p.is_name(index) || KEYWORDS.contains(&value) || p.code(p.chain_start(index) - 1) == "function" {
+            return None;
+        }
+        let is_given = matches!(p.code(index - 1), "(" | "," | ".") && matches!(p.code(index + 1), ")" | ",");
+        if !is_call && !(is_given && (p.function_of(index).is_some() || waits_in_roblox(value))) {
+            return None;
+        }
+        let call = p.call_at(index);
+        let act = match world.follow(&call, OWN) {
+            Ok(Goal::Here) => {
+                let found = world.candidates(&call, OWN);
+                let acts: Vec<_> = found.iter().map(|id| self.act_of(*id, callers)).collect();
+                match acts[..] {
+                    [act] => act,
+                    _ => acts.iter().any(Option::is_some).then_some(Act::MayWait),
+                }
+            }
+            _ if p.is_pause(index) => Some(Act::Waits),
+            _ if waits_in_roblox(value) => Some(Act::MayWait),
+            Ok(Goal::BuiltIn) => {
+                // pcall(work) runs whatever "work" is.
+                let runs = matches!(value, "pcall" | "xpcall") && p.function_here(index + 2).is_none();
+                (runs && p.function_of(index + 2).is_none()).then_some(Act::MayWait)
+            }
+            // A method that Roblox has, and no script of this game.
+            Err(_) if call.colon && api().methods.contains_key(value) => {
+                self.game.is_some_and(|game| game.named(value).is_some()).then_some(Act::MayWait)
+            }
+            // Nobody gives this global a value here, and Roblox has none with this name. So it is no function that waits.
+            Err(Why::Global) if call.receiver.is_none() && !p.assigned.contains(p.name(index)) => None,
+            Err(_) => Some(Act::MayWait),
+        };
+        // Handing a function over isn't calling it.
+        act.map(|act| if is_call { act } else { Act::MayWait })
+    }
+
+    /// What a call of this function does. The paths of other scripts aren't here, so there one wait anywhere is enough
+    /// to leave it open.
+    fn act_of(&self, id: Id, callers: &mut Vec<usize>) -> Option<Act> {
+        if id.file != OWN {
+            let world = self.world();
+            return (world.has(id, facts::WAITS) || world.has(id, facts::OPEN)).then_some(Act::MayWait);
+        }
+        let paths = &self.p.flow;
+        let func = &self.p.functions[id.index];
+        let number = paths.function_at(self.p.place_of(func.start));
+        if callers.contains(&id.index) || paths.functions[number as usize].start != self.p.place_of(func.start) {
+            return Some(Act::MayWait);
+        }
+        callers.push(id.index);
+        let acts = self.acts_between(func.first, func.last, callers);
+        callers.pop();
+        if loops::always_waits(paths, number, &acts) {
+            Some(Act::Waits)
+        } else if !acts.is_empty() || paths.can_fail(number) {
+            Some(Act::MayWait)
+        } else {
+            None
+        }
+    }
+
+    fn acts_between(&self, first: At, last: At, callers: &mut Vec<usize>) -> Vec<(u32, Act)> {
+        let p = self.p;
+        let mut acts = Vec::new();
+        let mut index = first;
+        while index <= last {
+            if let Some(func) = p.function_at(index).filter(|func| !p.runs_in_place(*func)) {
                 index = p.functions[func].last;
-            } else if value == "]" && is_call {
-                return false; // states[state]() may wait for as long as it wants.
-            } else if func.is_none() && p.is_name(index) {
-                if matches!(value, "break" | "return" | "error") || p.is_pause(index) {
-                    return false;
-                }
-                let is_named = p.function_of(index).is_some();
-                if is_call && p.assigned.contains(p.name(index)) && !is_named && !p.is_part(index) {
-                    return false; // A function kept in a variable.
-                } else if is_call || is_named {
-                    if world.call_has(&p.call_at(index), facts::WAITS, OWN) {
-                        return false;
-                    }
-                    // We can't see inside a required module that wasn't read, so don't guess.
-                    let receiver = p.name(if p.is_part(index) { index - 2 } else { index });
-                    let is_known = self.game.is_some_and(|game| game.named(value).is_some());
-                    if p.aliases.contains(receiver) && !is_known {
-                        return false;
-                    }
-                }
+            } else if let Some(act) = self.act_at(index, callers) {
+                acts.push((p.place_of(index), act));
             }
             index += 1;
         }
-        true
+        acts
     }
 
-    /// The "do" of a loop whose condition always holds: true, 1, 1 == 1, not false, or a name that never changes.
-    fn endless(&self, index: At) -> Option<At> {
+    /// Which kind of loop begins at this "while" or "repeat". Nothing for a script that can't be read.
+    pub(super) fn loop_kind(&self, index: At) -> Option<Kind> {
         let p = self.p;
-        let (value, start) = (p.code(index + 1), index + 2);
-        let is_number = |at: At| p.kind(at) == Some(Kind::Number);
-        match p.code(start) {
-            "do" => (value == "true" || is_number(index + 1) || self.stays_true(index + 1)).then_some(start),
-            "==" if is_number(index + 1) && is_number(index + 3) => {
-                (p.value(index + 1) == p.value(index + 3) && p.code(index + 4) == "do").then_some(index + 4)
-            }
-            "false" | "nil" => (value == "not" && p.code(index + 3) == "do").then_some(index + 3),
-            _ => None,
-        }
+        let one = p.flow.loop_at(p.place_of(index))?;
+        let last = p.last_before(one.end);
+        Some(loops::kind(&p.flow, one, &self.acts_between(index, last, &mut Vec::new())))
     }
 
-    /// "local always = true", and this name is never written again.
-    fn stays_true(&self, index: At) -> bool {
-        let (p, name) = (self.p, self.p.name(index));
-        let is_name = |at: &At| p.name(*at) == name && p.is_name(*at) && !p.is_part(*at);
-        let mut writes =
-            (1..=p.size()).filter(is_name).filter(|at| p.code(at - 1) == "local" || !reads(p.code(at + 1)));
-        let first = writes.next().filter(|at| p.code(at - 1) == "local" && p.code(at + 1) == "=");
-        let is_param = || p.real_functions().iter().any(|func| func.has_param(name).is_some());
-        first.is_some_and(|at| p.code(at + 2) == "true")
-            && writes.next().is_none()
-            && !p.loop_names.contains(name)
-            && !is_param()
+    /// Where a "while" has its "do".
+    fn body_of(&self, index: At) -> At {
+        let p = self.p;
+        let mut at = index + 1;
+        while at < p.size() && !(p.code(at) == "do" && p.is_name(at)) {
+            at = p.function_at(at).map_or(at, |func| p.functions[func].last) + 1;
+        }
+        at
     }
 
     fn check_loops(&mut self) {
@@ -272,18 +348,11 @@ impl<'a> Checking<'_, 'a> {
         let handlers = OnceCell::new();
         for index in 1..=p.size() {
             let value = p.code(index);
-            if value == "while" {
-                if let Some(start) = self.endless(index).filter(|start| self.never_pauses(*start)) {
-                    self.report_freeze(index, start);
-                }
-            } else if value == "repeat" && p.is_name(index) && p.code(index - 1) != "." {
-                let last = p.end_of(index);
-                if p.code(last) == "until"
-                    && matches!(p.code(last + 1), "false" | "nil")
-                    && p.code(last + 2) != "or"
-                    && self.never_pauses(index)
-                {
-                    self.report_freeze(index, index);
+            if matches!(value, "while" | "repeat") && p.is_name(index) {
+                let is_stuck = p.flow.loop_at(p.place_of(index)).is_some_and(|one| !p.flow.can_leave(one));
+                if is_stuck && self.loop_kind(index) == Some(Kind::Freezes) {
+                    let after = if value == "while" { self.body_of(index) } else { index };
+                    self.report_freeze(index, after);
                 }
             } else if p.code(index - 1) != "." || p.code(index + 1) != ":" {
                 continue;

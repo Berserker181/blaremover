@@ -14,6 +14,8 @@ use std::rc::Rc;
 use crate::ast::*;
 use crate::budget::Steps;
 use crate::diag::{Diagnostic, LineMap, Severity, Span};
+use crate::flow::Flow;
+use crate::loops::{self, Act, Kind};
 use crate::parser::{parse, Parsed};
 use infer::Type;
 use roblox::{api, closest, Api};
@@ -33,6 +35,7 @@ pub const RULES: &[(&str, &str)] = &[
     ("InfiniteLoop", "a loop that never waits nor ends"),
     ("UninitializedLocal", "a variable that never gets a value"),
     ("AlwaysTrue", "a condition that does not depend on what it compares"),
+    ("ImpossibleCondition", "a condition that can't be met, because of what holds on every path to it"),
     ("ComparisonPrecedence", "a comparison that is grouped in an unexpected way"),
     ("MisleadingAndOr", "`a and b or c` where b is false or nil"),
     ("DuplicateCondition", "the same condition is checked twice"),
@@ -44,6 +47,7 @@ pub const RULES: &[(&str, &str)] = &[
     ("UnbalancedAssignment", "the numbers of variables and values differ"),
     ("SelfAssignment", "a variable is assigned to itself"),
     ("UnreachableCode", "code that can never run"),
+    ("ImplicitReturn", "a function that gives a value on some paths and nothing on others"),
     ("GlobalUsedAsLocal", "a global that is only used inside one function"),
     ("BuiltinGlobalWrite", "a built-in name is replaced"),
     ("DeprecatedGlobal", "a global that Roblox has deprecated"),
@@ -101,13 +105,17 @@ fn find(source: &[u8], parsed: &Parsed, only_errors: bool) -> Vec<Diagnostic> {
     if !parsed.errors.is_empty() {
         return parsed.errors.clone();
     }
-    let mut linter = Linter::new(source, &parsed.ast);
+    let mut linter = Linter::new(source, parsed);
     linter.only_errors = only_errors;
     let main = &parsed.ast.main;
     linter.functions.push(FunctionState { conditional: 0 });
     linter.body(&main.body);
     linter.finish();
     let (ignored, mut found) = directives(source);
+    let errors: HashSet<u32> =
+        linter.found.iter().filter(|d| d.severity == Severity::Error).map(|d| d.span.start).collect();
+    // What fails there says more.
+    linter.found.retain(|d| d.rule != "UninitializedLocal" || !errors.contains(&d.span.start));
     found.extend(linter.found);
     found.retain(|d| !ignored.contains(&d.rule));
     found.sort_by_key(|d| (d.span.start, d.severity));
@@ -131,8 +139,7 @@ fn directives(source: &[u8]) -> (HashSet<&'static str>, Vec<Diagnostic>) {
                     ignored.insert(*rule);
                 }
                 // Studio has a few rules that are not needed here.
-                None if ["SameLineStatement", "MultiLineStatement", "ImplicitReturn", "PlaceholderRead"]
-                    .contains(&name)
+                None if ["SameLineStatement", "MultiLineStatement", "PlaceholderRead"].contains(&name)
                     || ["IntegerParsing", "TableOperations", "RedundantNativeAttribute"].contains(&name) => {}
                 None => {
                     let hint = closest(name, RULES.iter().map(|(rule, _)| *rule));
@@ -212,6 +219,7 @@ struct Linter<'a> {
     ast: &'a Ast,
     api: &'static Api,
     lines: LineMap,
+    flow: &'a Flow,
     found: Vec<Diagnostic>,
     facts: Vec<LocalFacts>,
     /// The locals in scope, with the number of the function that has them.
@@ -230,18 +238,20 @@ struct Linter<'a> {
     global_functions: HashMap<Rc<str>, LocalFacts>,
     /// The script changes its environment, so globals cannot be known.
     dynamic: bool,
-    /// How many conditions around the current position can never be true, because a local in them is always nil.
-    dead: u32,
+    /// How many calls around the current position want an error, as in `expect(function() ... end).to.throw()`.
+    meant_to_fail: u32,
 }
 
 impl<'a> Linter<'a> {
-    fn new(source: &[u8], ast: &'a Ast) -> Self {
+    fn new(source: &[u8], parsed: &'a Parsed) -> Self {
+        let ast = &parsed.ast;
         let mut linter = Self {
             steps: Steps::default(),
             only_errors: false,
             ast,
             api: api(),
             lines: LineMap::new(source),
+            flow: parsed.flow(),
             found: Vec::new(),
             facts: vec![LocalFacts::default(); ast.locals.len()],
             scope: Vec::new(),
@@ -254,7 +264,7 @@ impl<'a> Linter<'a> {
             methods: HashMap::new(),
             global_functions: HashMap::new(),
             dynamic: false,
-            dead: 0,
+            meant_to_fail: 0,
         };
         linter.survey(&ast.main.body);
         linter
@@ -265,7 +275,7 @@ impl<'a> Linter<'a> {
     }
 
     fn error(&mut self, rule: &'static str, span: Span, message: impl Into<String>) {
-        if self.dead > 0 {
+        if self.meant_to_fail > 0 || !self.flow.paths.is_reached(span.start) {
             return; // Code that never runs never fails.
         }
         self.report(Severity::Error, rule, span, message);
@@ -364,17 +374,9 @@ impl<'a> Linter<'a> {
     fn statements(&mut self, block: &Block) {
         let mut defined: HashMap<String, Span> = HashMap::new();
         let mut reported = false;
-        let mut dead = 0;
         for (index, stat) in block.stats.iter().enumerate() {
             self.stat(stat);
-            // if resolve == nil then return end
-            if let StatKind::If { arms, .. } = &stat.kind {
-                if arms.iter().any(|(cond, body)| self.block_ends(body) && self.outcome(cond) == Some(true)) {
-                    self.dead += 1;
-                    dead += 1;
-                }
-            }
-            if !reported && self.ends(stat) {
+            if !reported && self.ends(stat, block.stats.get(index + 1)) {
                 // A `return` after `error()` keeps type checkers happy.
                 let pointless = |s: &&Stat| !matches!(s.kind, StatKind::Type | StatKind::Error | StatKind::Return(_));
                 let next = block.stats[index + 1..].iter().find(pointless);
@@ -382,7 +384,7 @@ impl<'a> Linter<'a> {
                     reported = true;
                     let line = self.lines.line(stat.span.start);
                     let reason = match stat.kind {
-                        StatKind::While { .. } => "the loop above never ends",
+                        StatKind::While { .. } | StatKind::Repeat { .. } => "the loop above never ends",
                         StatKind::Call(_) => "'error' stops the function",
                         _ => "the code above always leaves this block",
                     };
@@ -401,29 +403,11 @@ impl<'a> Linter<'a> {
                 }
             }
         }
-        self.dead -= dead;
     }
 
-    /// Whether control never gets past the statement.
-    fn ends(&self, stat: &Stat) -> bool {
-        match &stat.kind {
-            StatKind::Return(_) | StatKind::Break | StatKind::Continue => true,
-            StatKind::Call(call) => match &call.kind {
-                ExprKind::Call(call) => matches!(&call.func.kind, ExprKind::Global(name)
-                    if &**name == "error" && call.method.is_none() && !self.assigned.contains(name)),
-                _ => false,
-            },
-            StatKind::Do(block) => self.block_ends(block),
-            StatKind::If { arms, otherwise: Some(otherwise) } => {
-                arms.iter().all(|(_, block)| self.block_ends(block)) && self.block_ends(otherwise)
-            }
-            StatKind::While { cond, body } => matches!(cond.kind, ExprKind::Bool(true)) && !has_break(body),
-            _ => false,
-        }
-    }
-
-    fn block_ends(&self, block: &Block) -> bool {
-        block.stats.iter().any(|stat| self.ends(stat))
+    /// Whether a run can come to the statement, but never gets past it to the next one.
+    fn ends(&self, stat: &Stat, next: Option<&Stat>) -> bool {
+        next.is_some_and(|next| self.flow.is_cut_off(next.span.start) && !self.flow.is_cut_off(stat.span.start))
     }
 
     fn declare(&mut self, id: LocalId) {
@@ -518,7 +502,8 @@ impl<'a> Linter<'a> {
             StatKind::Do(block) => self.body(block),
             StatKind::While { cond, body } => {
                 self.with_condition(cond, |lint| lint.conditional(body));
-                self.endless(cond, true, body, stat.span);
+                self.impossible(cond, body, true);
+                self.endless(stat);
             }
             StatKind::Repeat { body, cond } => {
                 // The condition can see the locals of the body.
@@ -526,7 +511,7 @@ impl<'a> Linter<'a> {
                 self.statements(body);
                 self.condition(cond);
                 self.scope.truncate(depth);
-                self.endless(cond, false, body, stat.span);
+                self.endless(stat);
             }
             StatKind::If { arms, otherwise } => {
                 for (index, (cond, block)) in arms.iter().enumerate() {
@@ -536,9 +521,12 @@ impl<'a> Linter<'a> {
                         let message = format!("This was already checked on line {line}, so this branch never runs");
                         self.warn("DuplicateCondition", cond.span, message);
                     }
+                    self.impossible(cond, block, true);
                 }
                 if let Some(block) = otherwise {
                     self.conditional(block);
+                    let (cond, _) = arms.last().expect("an if has a condition");
+                    self.impossible(cond, block, false);
                 }
             }
             StatKind::NumericFor { var, from, to, step, body } => {
@@ -571,11 +559,7 @@ impl<'a> Linter<'a> {
     fn with_condition(&mut self, cond: &Expr, look: impl FnOnce(&mut Self)) {
         let ExprKind::Let(var, value) = &cond.kind else {
             self.condition(cond);
-            let never = u32::from(self.outcome(cond) == Some(false));
-            self.dead += never;
-            look(self);
-            self.dead -= never;
-            return;
+            return look(self);
         };
         self.expr(value);
         let depth = self.scope.len();
@@ -585,30 +569,43 @@ impl<'a> Linter<'a> {
         self.scope.truncate(depth);
     }
 
-    /// Whether a condition always holds or never does, because of a local that is always nil.
-    fn outcome(&self, cond: &Expr) -> Option<bool> {
-        let is_nil = |expr: &Expr| matches!(expr.ungrouped().kind, ExprKind::Nil);
-        match &cond.ungrouped().kind {
-            ExprKind::Local(id) if self.facts[*id].ty == Type::Nil => Some(false),
-            ExprKind::Unary(UnOp::Not, inner) => self.outcome(inner).map(|holds| !holds),
-            ExprKind::Binary(BinOp::And, a, b) => match (self.outcome(a), self.outcome(b)) {
-                (Some(false), _) | (_, Some(false)) => Some(false),
-                (Some(true), other) | (other, Some(true)) => other,
-                _ => None,
-            },
-            ExprKind::Binary(BinOp::Or, a, b) => match (self.outcome(a), self.outcome(b)) {
-                (Some(true), _) | (_, Some(true)) => Some(true),
-                (Some(false), other) | (other, Some(false)) => other,
-                _ => None,
-            },
-            ExprKind::Binary(op @ (BinOp::Eq | BinOp::Ne), a, b) => {
-                let other = if is_nil(a) { b } else { a };
-                let ExprKind::Local(id) = other.ungrouped().kind else { return None };
-                let is_known = self.facts[id].ty == Type::Nil && (is_nil(a) || is_nil(b));
-                is_known.then_some(*op == BinOp::Eq)
-            }
-            _ => None,
+    /// Reports a condition after which code comes that no run gets to, because of what holds on every path to it.
+    fn impossible(&mut self, cond: &Expr, block: &Block, answer: bool) {
+        let Some(first) = block.stats.first() else { return };
+        let (cond_at, at) = (cond.span.start, first.span.start);
+        let reaches = |at: u32| self.flow.paths.is_reached(at);
+        if self.only_errors || !reaches(cond_at) || reaches(at) || self.flow.is_cut_off(at) {
+            return;
         }
+        // "local DEBUG = false" is a switch, and those who wrote it know what it turns off.
+        let mut is_switch = false;
+        cond.walk(&mut |expr| {
+            is_switch |= matches!(expr.kind, ExprKind::Local(id) if self.flow.is_fixed(id));
+        });
+        let is_explained = |one: &Diagnostic| cond.span.start <= one.span.start && one.span.end <= cond.span.end;
+        if is_switch || self.found.iter().rev().take(20).any(is_explained) {
+            return;
+        }
+        let message = if answer {
+            "This can't be true here after what was checked above, so the code below it never runs"
+        } else {
+            "This is always true here after what was checked above, so the code after 'else' never runs"
+        };
+        self.warn("ImpossibleCondition", cond.span, message);
+    }
+
+    /// Reports a function that gives a value on some paths, and comes to its end without one on others.
+    fn implicit_return(&mut self, func: &Function) {
+        if self.only_errors || !self.flow.paths.ends_by_itself(self.flow.paths.function_at(func.span.start)) {
+            return;
+        }
+        let Some(given) = value_returned(&func.body) else { return };
+        let line = self.lines.line(given.start);
+        let name = func.name.as_ref().map_or("This function".into(), |name| format!("'{name}'"));
+        let message = format!(
+            "{name} gives a value on line {line}, but can also come to its end without one; add a 'return' there"
+        );
+        self.warn("ImplicitReturn", Span { start: func.span.start, end: func.span.start + 8 }, message);
     }
 
     fn function(&mut self, func: &Function) {
@@ -618,6 +615,7 @@ impl<'a> Linter<'a> {
         let depth = self.scope.len();
         self.declare_all(&func.params);
         self.statements(&func.body);
+        self.implicit_return(func);
         self.scope.truncate(depth);
         self.functions.pop();
         self.nesting.pop();
@@ -656,6 +654,14 @@ impl<'a> Linter<'a> {
             if self.facts[var].empty {
                 let message = format!("'{name}' never gets a value, so it is always nil");
                 self.warn("UninitializedLocal", local.span, message);
+            } else if let (Some(first), false) = (local.writes.first(), self.only_errors) {
+                let line = self.lines.line(first.span.start);
+                let message = format!("'{name}' has no value yet here, the first one comes on line {line}");
+                let unset = local.reads.iter().filter(|place| !place.in_type && self.flow.is_unset(place.span.start));
+                // Only once: the others have the same reason.
+                if let Some(place) = unset.min_by_key(|place| place.span.start) {
+                    self.warn("UninitializedLocal", place.span, message);
+                }
             }
             return;
         }
@@ -696,19 +702,21 @@ impl<'a> Linter<'a> {
         }
     }
 
-    /// Reports `while true do` loops that do nothing but keep the game busy.
-    fn endless(&mut self, cond: &Expr, forever: bool, body: &Block, span: Span) {
-        if !matches!(cond.kind, ExprKind::Bool(value) if value == forever) || has_break(body) {
-            return;
-        }
-        let mut leaves = false;
-        body.each_stat(&mut |stat| leaves |= matches!(stat.kind, StatKind::Return(_)));
+    /// Reports a loop that does nothing but keep the game busy.
+    fn endless(&mut self, stat: &Stat) {
+        let paths = &self.flow.paths;
+        let Some(one) = paths.loop_at(stat.span.start).filter(|one| !paths.can_leave(one)) else { return };
         // Any call may wait, and operators may call metamethods; the latter
         // is so rare here that it is left out.
-        body.each_expr(&mut |expr| leaves |= matches!(expr.kind, ExprKind::Call(_)));
-        if !leaves {
+        let mut acts = Vec::new();
+        stat.each_expr(&mut |expr| {
+            if let ExprKind::Call(_) = expr.kind {
+                acts.push((expr.span.start, Act::MayWait));
+            }
+        });
+        if loops::kind(paths, one, &acts) == Kind::Freezes {
             let message = "This loop never waits or ends, so the game freezes here; add task.wait() inside";
-            self.error("InfiniteLoop", Span { start: span.start, end: span.start + 5 }, message);
+            self.error("InfiniteLoop", Span { start: stat.span.start, end: stat.span.start + 5 }, message);
         }
     }
 
@@ -894,30 +902,28 @@ fn deprecation(name: &str, replacement: &str) -> String {
     }
 }
 
-/// Whether a loop body has a `break` that belongs to the loop.
-fn has_break(block: &Block) -> bool {
-    block.stats.iter().any(|stat| match &stat.kind {
-        StatKind::Break => true,
-        StatKind::Do(block) => has_break(block),
-        StatKind::If { arms, otherwise } => {
-            arms.iter().any(|(_, block)| has_break(block)) || otherwise.as_ref().is_some_and(has_break)
-        }
-        _ => false,
-    })
-}
-
 /// Whether a function body returns anything, not counting nested functions.
 fn returns_value(block: &Block) -> bool {
-    block.stats.iter().any(|stat| match &stat.kind {
-        StatKind::Return(values) => !values.is_empty(),
-        StatKind::Do(block)
-        | StatKind::While { body: block, .. }
-        | StatKind::Repeat { body: block, .. }
-        | StatKind::NumericFor { body: block, .. }
-        | StatKind::GenericFor { body: block, .. } => returns_value(block),
-        StatKind::If { arms, otherwise } => {
-            arms.iter().any(|(_, block)| returns_value(block)) || otherwise.as_ref().is_some_and(returns_value)
+    any_return(block, &mut |values| !values.is_empty()).is_some()
+}
+
+/// The first `return` with a value that isn't just `nil`.
+fn value_returned(block: &Block) -> Option<Span> {
+    any_return(block, &mut |values| values.iter().any(|value| !matches!(value.ungrouped().kind, ExprKind::Nil)))
+}
+
+/// The first `return` of a function body, not counting nested functions, whose values are the wanted ones.
+fn any_return(block: &Block, is_wanted: &mut dyn FnMut(&[Expr]) -> bool) -> Option<Span> {
+    block.stats.iter().find_map(|stat| match &stat.kind {
+        StatKind::Return(values) => is_wanted(values).then_some(stat.span),
+        _ => {
+            let mut found = None;
+            stat.parts(&mut |part| {
+                if let (Part::Block(block), None) = (part, found) {
+                    found = any_return(block, is_wanted);
+                }
+            });
+            found
         }
-        _ => false,
     })
 }

@@ -120,7 +120,10 @@ impl Linter<'_> {
             ExprKind::Function(_) => Type::Function,
             ExprKind::Table(_) => Type::Table,
             ExprKind::Group(inner) => self.infer(inner),
-            ExprKind::Local(id) => self.facts[*id].ty,
+            ExprKind::Local(id) => match self.facts[*id].ty {
+                Type::Unknown if self.flow.is_nil(expr.span.start) => Type::Nil,
+                ty => ty,
+            },
             ExprKind::Global(name) if self.is_builtin(name) => match &**name {
                 "game" | "Game" => Type::Object("DataModel", true),
                 "workspace" | "Workspace" => Type::Object("Workspace", true),

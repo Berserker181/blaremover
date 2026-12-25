@@ -119,8 +119,7 @@ pub fn check<'a>(p: &Parsed<'a>, mut file: File<'a>, game: Option<Ask<'_, 'a>>) 
     note_saves(p, &mut file);
     let guards = Guards::find(p, World { own: &file, game });
     drop(timer);
-    let mut checking =
-        Checking { p, file: &mut file, game, seen: Set::default(), handled: Set::default(), problems: Vec::new() };
+    let mut checking = Checking::new(p, &mut file, game);
     checking.check_players();
     checking.check_hidden();
     checking.check_bugs(&guards);
@@ -130,6 +129,12 @@ pub fn check<'a>(p: &Parsed<'a>, mut file: File<'a>, game: Option<Ask<'_, 'a>>) 
     let mut problems = checking.problems;
     problems.sort_by_key(|problem| (problem.line, problem.rule));
     problems
+}
+
+impl<'w, 'a> Checking<'w, 'a> {
+    pub fn new(p: &'w Parsed<'a>, file: &'w mut File<'a>, game: Option<Ask<'w, 'a>>) -> Self {
+        Self { p, file, game, seen: Set::default(), handled: Set::default(), problems: Vec::new() }
+    }
 }
 
 impl<'a> Checking<'_, 'a> {

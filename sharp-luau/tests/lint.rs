@@ -44,6 +44,12 @@ const FINDS: &[(&str, Severity, &str)] = &[
     ("MethodCall", Warning, "local M = {} function M.go(speed) return speed end M:go()"),
     ("InfiniteLoop", Error, "while true do end"),
     ("UninitializedLocal", Warning, "local x print(x)"),
+    ("InfiniteLoop", Error, "local n = 0 while 1 == 1 do n += 1 end"),
+    ("InfiniteLoop", Error, "local n = 0 while true do for i = 1, 3 do if i == n then break end end n += 1 end"),
+    ("InfiniteLoop", Error, "local n, on = 0, true while on do n += 1 end"),
+    ("InfiniteLoop", Error, "local n = 0 repeat n += 1 if false then task.wait() end until false"),
+    ("InfiniteLoop", Error, "local n = 0 while true do n += 1 do continue end task.wait() end"),
+    ("UninitializedLocal", Warning, "local x print(x) x = 1 print(x)"),
     ("AlwaysTrue", Warning, "return function(x) if x == 'a' or 'b' then print(x) end end"),
     ("AlwaysTrue", Warning, "return function(x) if x ~= 1 or x ~= 2 then print(x) end end"),
     ("ComparisonPrecedence", Warning, "return function(x) return not x == 1 end"),
@@ -60,6 +66,22 @@ const FINDS: &[(&str, Severity, &str)] = &[
     ("UnbalancedAssignment", Warning, "local a, b = 1 print(a, b)"),
     ("SelfAssignment", Warning, "local a = 1 a = a print(a)"),
     ("UnreachableCode", Warning, "while true do task.wait() end print(1)"),
+    ("UnreachableCode", Warning, "local n = 0 while 1 == 1 do task.wait() n += 1 end print(n)"),
+    ("UnreachableCode", Warning, "repeat task.wait() until false print(1)"),
+    ("UnreachableCode", Warning, "return function(x) if x then return 1 else error('no') end print(x) end"),
+    ("ImpossibleCondition", Warning, "return function(x) if not x then return end if x == nil then print(1) end end"),
+    (
+        "ImpossibleCondition",
+        Warning,
+        "return function(x) if type(x) == 'number' and type(x) == 'string' then print(1) end end",
+    ),
+    (
+        "ImpossibleCondition",
+        Warning,
+        "return function(x) if x == nil then return 1 elseif x ~= nil then return 2 else return 3 end end",
+    ),
+    ("ImplicitReturn", Warning, "return function(x) if x then return 1 end end"),
+    ("ImplicitReturn", Warning, "return function(list) for _, x in list do if x.ok then return x end end end"),
     ("GlobalUsedAsLocal", Warning, "return function() count = 1 print(count) end"),
     ("BuiltinGlobalWrite", Warning, "print = 1"),
     ("DeprecatedGlobal", Warning, "wait(1)"),
@@ -77,6 +99,18 @@ const FINDS: &[(&str, Severity, &str)] = &[
     ("LocalUnused", Warning, "if local x = workspace:FindFirstChild('x') then print(1) end"),
     ("CommentDirective", Warning, "--!nolint LocalUnusd"),
 ];
+
+/// Somebody will correct a loop that never ends, so what comes after it is looked at too.
+#[test]
+fn looks_past_a_loop_that_never_ends() {
+    let loops = "local n = 0\nwhile true do n += 1 end\nlocal on = true\nwhile on do n += 1 end\nlocal x\nprint(x.a)";
+    let found = check(loops.as_bytes());
+    let errors: Vec<_> = found.iter().filter(|one| one.severity == Error).map(|one| one.rule).collect();
+    assert_eq!(errors, ["InfiniteLoop", "InfiniteLoop", "TypeMismatch"], "{found:#?}");
+    // But nobody will correct a "return".
+    let found = check(b"do return end\nlocal n = 0\nwhile true do n += 1 end");
+    assert!(found.iter().all(|one| one.severity == Warning), "{found:#?}");
+}
 
 /// Correct code that looks a little like the mistakes above.
 const CLEAN: &[&str] = &[
@@ -116,6 +150,21 @@ const CLEAN: &[&str] = &[
     "--!strict\n--!nolint\nlocal x = pritn",
     "type A = { b: number }\nlocal a: A = { b = 1 }\nprint(a.b :: any, `{a.b}`)",
     "print(typeof(1) == 'Instance', type({}) == 'table')",
+    // Every path returns, and so does one that can't come to its end.
+    "return function(x) if x then return 1 else return 2 end end",
+    "return function(x) if x then return 1 end error('no') end",
+    "return function(x) while true do if x() then return 1 end task.wait() end end",
+    "return function(x) if x then return end print(x) end",
+    "return function(x) if x then return nil end print(x) end",
+    // Whoever changes these does it on purpose.
+    "local DEBUG = false\nif DEBUG then print('debug') end",
+    "local on = true\nwhile on do task.wait() end",
+    // Somebody may change it in the meantime.
+    "local on = true\nworkspace.ChildAdded:Connect(function() on = false end)\nwhile on do task.wait() end\nprint('off')",
+    "local last\nreturn function(x)\n\tif last == nil then last = x end\n\treturn last\nend",
+    "local best\nfor _, x in { 1, 2 } do\n\tif best == nil or x > best then best = x end\nend\nprint(best)",
+    "local x\nif math.random() > 0.5 then x = 1 end\nprint(x)",
+    "while true do\n\tfor i = 1, 3 do\n\t\tif i == 2 then break end\n\tend\n\ttask.wait()\nend",
     // Roblox turned these on for everyone on 2026-12-02.
     "local function find() return workspace:FindFirstChild('x') end\nif local x = find() then print(x) elseif local y = find() then print(y) end",
     "local list = { 1, 2 }\nwhile local item: number? = table.remove(list) do\n\tprint(item)\nend",

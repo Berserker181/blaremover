@@ -60,7 +60,7 @@ pub struct Known {
 
 /// Does a call do it, when `yes` of the functions that it could mean do?
 pub fn call_does(fact: Facts, yes: usize, size: usize, any: bool, each: bool, exact: bool, filter: bool) -> bool {
-    if any || each && fact & (facts::PAUSES | facts::WAITS) == 0 {
+    if any || each && fact & (facts::PAUSES | facts::WAITS | facts::OPEN) == 0 {
         return yes > 0 && yes == size;
     } else if fact != facts::FILTERS {
         return yes > 0;

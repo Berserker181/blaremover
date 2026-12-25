@@ -5,7 +5,8 @@
 //! ([`Paths::new`]), and is small and without references, so it can go to another thread as a part of the
 //! [`crate::picture::Picture`].
 //!
-//! Luau has no "goto". So the spots are in the order of the text, and only the end of a loop leads back. A walk from the first spot to
+//! Luau has no "goto". So the spots are in the order of the text, and only the end of a loop leads back. A walk from
+//! the first spot to
 //! the last one sees every spot after those that lead to it, except for these ways back.
 //!
 //! What isn't followed: an error that any call can raise, and a coroutine that nobody wakes up again.
@@ -19,6 +20,9 @@ pub const ENDS: u32 = u32::MAX;
 pub const FAILS: u32 = u32::MAX - 1;
 /// The way doesn't depend on anything.
 const ALWAYS: u32 = u32::MAX;
+/// The way from the first spot of a loop to what comes after it. No run goes there, but if a loop never ends, that is a
+/// mistake that somebody will correct. So what comes after it is looked at as well.
+const PAST: u32 = u32::MAX - 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Way {
@@ -32,7 +36,11 @@ pub struct Way {
 impl Way {
     /// The test that it depends on, and the answer.
     pub fn when(&self) -> Option<(usize, bool)> {
-        (self.test != ALWAYS).then_some(((self.test / 2) as usize, self.test % 2 == 1))
+        (self.test < PAST).then_some(((self.test / 2) as usize, self.test % 2 == 1))
+    }
+    /// Leads past a loop that never ends. It is only open if there is no other way out of that loop.
+    pub fn is_past(&self) -> bool {
+        self.test == PAST
     }
     /// Goes around a loop once more.
     pub fn is_back(&self) -> bool {
@@ -97,6 +105,8 @@ pub struct Loop {
 pub struct Route {
     pub start: u32,
     pub end: u32,
+    /// Its number in the tree. That counts functions in types too, so it can be higher than the one here.
+    pub id: u32,
     /// The function around it.
     pub parent: u32,
     /// Its spots. The first one is where it begins.
@@ -112,28 +122,75 @@ pub struct Paths {
     /// From top to bottom. The first one is the script itself.
     pub functions: Vec<Route>,
     pub spots: Vec<Spot>,
-    /// Whether a run can come to each spot. The conditions that are looked at for this are only fixed values.
+    /// Whether a run can come to each spot. The only conditions that count for this are fixed values, until
+    /// [`crate::flow::Flow`] has looked at the variables.
     pub reached: Vec<bool>,
     /// For each function, sorted by where they go.
     pub ways: Vec<Way>,
+    /// Whether a run can go each way.
+    pub open: Vec<bool>,
     pub tests: Vec<Test>,
     pub said: Vec<Said>,
     /// From top to bottom, by their ends.
     pub changes: Vec<Change>,
+    /// For each variable, where it gets a value for the last time.
+    pub lasts: Vec<u32>,
     pub sources: Vec<u32>,
     /// From top to bottom.
     pub loops: Vec<Loop>,
 }
 
+/// What a change gives to its variable.
+#[derive(Clone, Copy, Debug)]
+pub enum Given<'t> {
+    Value(&'t Expr),
+    /// Nothing is written there, as in `local x`.
+    Nothing,
+    /// There are more variables than values, so this one is nil.
+    Missing,
+    Function,
+    Number,
+    /// A further result of a call, or what a loop goes through.
+    Unknown,
+}
+
+/// What the parts of [`Paths`] stand for in the tree. It stays with whoever has the tree.
+#[derive(Default)]
+pub struct Code<'t> {
+    /// For each of [`Paths::said`].
+    pub said: Vec<&'t Expr>,
+    /// For each of [`Paths::changes`].
+    pub given: Vec<Given<'t>>,
+    /// For each of [`Paths::tests`], the new variable of "if local x = f() then".
+    pub lets: Vec<Option<LocalId>>,
+}
+
 impl Paths {
     pub fn new(ast: &Ast) -> Self {
-        let mut builder =
-            Builder { ast, all: Self::default(), values: vec![None; ast.locals.len()], replaced: Vec::new() };
+        Self::with_code(ast).0
+    }
+
+    /// The same, with what the parts of it stand for in the tree.
+    pub fn with_code(ast: &Ast) -> (Self, Code<'_>) {
+        let mut builder = Builder {
+            ast,
+            all: Self::default(),
+            values: vec![None; ast.locals.len()],
+            replaced: Vec::new(),
+            code: Code::default(),
+        };
         let end = ast.main.body.end.end.max(ast.main.span.end);
         builder.function(&ast.main, 0, (0, end), false);
-        let mut all = builder.all;
-        all.changes.sort_by_key(|change| change.end);
-        all
+        let (mut all, mut code) = (builder.all, builder.code);
+        // Most are in order already. Only a function in a value comes before the end of its statement.
+        let mut order: Vec<(Change, Given)> = all.changes.into_iter().zip(code.given).collect();
+        order.sort_by_key(|(change, _)| change.end);
+        (all.changes, code.given) = order.into_iter().unzip();
+        all.lasts = vec![0; ast.locals.len()];
+        for change in &all.changes {
+            all.lasts[change.variable as usize] = change.end;
+        }
+        (all, code)
     }
 
     /// Which function a place is in.
@@ -148,6 +205,12 @@ impl Paths {
     pub fn ways_of(&self, function: u32) -> &[Way] {
         let (first, last) = self.functions[function as usize].ways;
         &self.ways[(first as usize).min(self.ways.len())..(last as usize).min(self.ways.len())]
+    }
+
+    /// The ways of a function with their numbers.
+    pub fn numbered_ways(&self, function: u32) -> impl Iterator<Item = (usize, &Way)> {
+        let first = self.functions[function as usize].ways.0 as usize;
+        self.ways_of(function).iter().enumerate().map(move |(at, way)| (first + at, way))
     }
 
     /// The spot of this function that a place is in.
@@ -172,10 +235,34 @@ impl Paths {
         self.functions.is_empty() || self.reached[self.spot_at(at, self.function_at(at)) as usize]
     }
 
+    /// Whether a run of a function can stop with "error" or "assert".
+    pub fn can_fail(&self, function: u32) -> bool {
+        self.numbered_ways(function).any(|(number, way)| way.to == FAILS && self.open[number])
+    }
+
+    /// Whether a run can come to the end of a function without a "return".
+    pub fn ends_by_itself(&self, function: u32) -> bool {
+        let route = &self.functions[function as usize];
+        let mut comes = vec![false; (route.last - route.first) as usize];
+        comes[0] = self.reached[route.first as usize];
+        // Sorted by goal, so whatever leads forward to a spot is known when its turn comes.
+        for (number, way) in self.numbered_ways(function) {
+            if way.to < FAILS && self.open[number] && !way.is_past() && comes[(way.from - route.first) as usize] {
+                comes[(way.to - route.first) as usize] = true;
+            }
+        }
+        comes[comes.len() - 1]
+    }
+
     /// The other questions that an answer to a test also answers.
     pub fn follows(&self, test: usize, answer: bool) -> impl Iterator<Item = &Said> {
+        self.said_after(test, answer).map(|number| &self.said[number])
+    }
+
+    /// The same, as numbers in [`Self::said`].
+    pub fn said_after(&self, test: usize, answer: bool) -> impl Iterator<Item = usize> + '_ {
         let test = &self.tests[test];
-        self.said[test.first as usize..test.last as usize].iter().filter(move |said| said.when == answer)
+        (test.first as usize..test.last as usize).filter(move |number| self.said[*number].when == answer)
     }
 
     pub fn sources_of(&self, change: &Change) -> &[u32] {
@@ -187,12 +274,37 @@ impl Paths {
         self.loops.binary_search_by_key(&start, |one| one.start).ok().map(|at| &self.loops[at])
     }
 
-    /// Whether a run that is in the loop can leave it: at its condition, or with "break", "return" or an error.
-    pub fn can_leave(&self, one: &Loop) -> bool {
+    /// The loops in a function, but not those in functions inside it.
+    pub fn loops_of(&self, function: u32) -> impl Iterator<Item = &Loop> {
+        let route = &self.functions[function as usize];
+        let since = self.loops.partition_point(|one| one.start < route.start);
+        let inside = self.loops[since..].iter().take_while(|one| one.start < route.end);
+        inside.filter(move |one| one.function == function)
+    }
+
+    /// The ways that lead out of a loop, as numbers in [`Self::ways`]: its condition, "break", "return" and errors.
+    pub fn ways_out<'p>(&'p self, one: &Loop) -> impl Iterator<Item = usize> + 'p {
         let inside = one.first..one.last;
-        self.ways_of(one.function)
-            .iter()
-            .any(|way| inside.contains(&way.from) && !inside.contains(&way.to) && self.reached[way.from as usize])
+        let leaves = move |way: &Way| inside.contains(&way.from) && !inside.contains(&way.to) && !way.is_past();
+        self.numbered_ways(one.function).filter(move |(_, way)| leaves(way)).map(|(number, _)| number)
+    }
+
+    /// Whether a run that is in the loop can leave it.
+    pub fn can_leave(&self, one: &Loop) -> bool {
+        self.ways_out(one).any(|way| self.open[way])
+    }
+
+    /// Whether a variable can get another value after `from`, before a run comes to `to` further down.
+    pub fn is_changed(&self, variable: u32, from: u32, to: u32) -> bool {
+        let between = |from: u32, to: u32| {
+            let since = self.changes.partition_point(|change| change.end <= from);
+            let mut changes = self.changes[since..].iter().take_while(|change| change.end <= to);
+            changes.any(|change| change.variable == variable)
+        };
+        // In a loop that begins in between, what is below was there in the round before.
+        let since = self.loops.partition_point(|one| one.start < from);
+        let around = self.loops[since..].iter().take_while(|one| one.start < to).find(|one| to < one.end);
+        between(from, around.map_or(to, |one| one.end))
     }
 }
 
@@ -206,6 +318,7 @@ struct Builder<'t> {
     values: Vec<Option<&'t Expr>>,
     /// Globals that the script gives a new meaning.
     replaced: Vec<&'t str>,
+    code: Code<'t>,
 }
 
 /// The function that is being walked through.
@@ -250,7 +363,7 @@ const FAR: u32 = 10;
 impl<'t> Builder<'t> {
     fn function(&mut self, func: &'t Function, parent: u32, (start, end): (u32, u32), in_place: bool) {
         let number = self.all.functions.len() as u32;
-        self.all.functions.push(Route { start, end, parent, in_place, ..Route::default() });
+        self.all.functions.push(Route { start, end, id: func.id as u32, parent, in_place, ..Route::default() });
         let loops = self.all.loops.len();
         let mut walk = Walk { number, spots: vec![Spot { at: start }], ways: Vec::new(), loops: Vec::new() };
         self.block(&mut walk, &func.body);
@@ -262,7 +375,7 @@ impl<'t> Builder<'t> {
         reached[0] = true;
         for way in &walk.ways {
             // Sorted by goal, so whatever leads forward to a spot is known when its turn comes.
-            if way.to < FAILS && !way.is_back() && reached[way.from as usize] {
+            if way.to < FAILS && !way.is_back() && !way.is_past() && reached[way.from as usize] {
                 reached[way.to as usize] = true;
             }
         }
@@ -277,6 +390,7 @@ impl<'t> Builder<'t> {
         for one in self.all.loops[loops..].iter_mut().filter(|one| one.function == number) {
             (one.first, one.last) = (one.first + first, one.last + first);
         }
+        self.all.open.extend(walk.ways.iter().map(|way| reached[(way.from - first) as usize] && !way.is_past()));
         self.all.spots.append(&mut walk.spots);
         self.all.reached.append(&mut reached);
         self.all.ways.append(&mut walk.ways);
@@ -325,6 +439,7 @@ impl<'t> Builder<'t> {
                 self.close(walk, one, end, after);
             }
             StatKind::NumericFor { body, .. } | StatKind::GenericFor { body, .. } => {
+                let is_count = matches!(stat.kind, StatKind::NumericFor { .. });
                 let mut begins = start;
                 stat.parts(&mut |part| {
                     if let Part::Expr(value) = part {
@@ -337,7 +452,10 @@ impl<'t> Builder<'t> {
                 let mut values = Vec::new();
                 stat.parts(&mut |part| match part {
                     Part::Expr(value) => values.push(value),
-                    Part::Declares(id) => self.change(walk, Span { start, end: begins }, id, &values, false),
+                    Part::Declares(id) => {
+                        let given = if is_count { Given::Number } else { Given::Unknown };
+                        self.change(walk, Span { start, end: begins }, id, &values, given, false);
+                    }
                     _ => {}
                 });
                 let round = walk.on();
@@ -375,13 +493,15 @@ impl<'t> Builder<'t> {
     }
     fn close(&mut self, walk: &mut Walk, one: usize, at: u32, after: Loose) {
         walk.open(at, after);
-        self.all.loops[one].last = walk.here();
+        let here = walk.here();
+        walk.lead(vec![(self.all.loops[one].first, PAST)], here);
+        self.all.loops[one].last = here;
     }
 
     /// A statement that goes on with the next one.
     fn plain(&mut self, walk: &mut Walk, stat: &'t Stat) {
         // The value for each target. The last one can be a call that gives several.
-        let (values, count): (&[Expr], usize) = match &stat.kind {
+        let (values_of, count): (&[Expr], usize) = match &stat.kind {
             StatKind::Local { vars, values } => (values, vars.len()),
             StatKind::Assign { targets, values } => (values, targets.len()),
             StatKind::Compound { value, .. } => (std::slice::from_ref(value), 1),
@@ -410,15 +530,23 @@ impl<'t> Builder<'t> {
         });
         debug_assert!(count == 0 || given == count);
         for (id, place, is_new) in changed {
-            let value = values.get(place).or(values.last().filter(|last| last.is_multi()));
-            if let (true, Some(value), false) = (is_new, values.get(place), self.ast.locals[id].assigned()) {
+            let value = values_of.get(place).or(values_of.last().filter(|last| last.is_multi()));
+            if let (true, Some(value), false) = (is_new, values_of.get(place), self.ast.locals[id].assigned()) {
                 self.values[id] = Some(value);
             }
             let is_function = matches!(stat.kind, StatKind::LocalFunction { .. } | StatKind::Function { .. });
             let is_fixed = is_function || value.is_none_or(is_fixed);
             let adds = matches!(stat.kind, StatKind::Compound { .. });
             let values: Vec<&Expr> = value.into_iter().collect();
-            self.change(walk, stat.span, id, &values, is_fixed && !adds);
+            let given = match (values.first(), values_of.is_empty()) {
+                _ if is_function => Given::Function,
+                _ if adds => Given::Unknown,
+                (Some(value), _) if place < values_of.len() => Given::Value(value),
+                (Some(_), _) => Given::Unknown,
+                (None, true) => Given::Nothing,
+                (None, false) => Given::Missing,
+            };
+            self.change(walk, stat.span, id, &values, given, is_fixed && !adds);
             if adds {
                 // What was known about "x" still says something after "x += 1".
                 let change = self.all.changes.last_mut().expect("the one from above");
@@ -428,7 +556,8 @@ impl<'t> Builder<'t> {
         }
     }
 
-    fn change(&mut self, walk: &Walk, span: Span, id: LocalId, values: &[&'t Expr], is_fixed: bool) {
+    fn change(&mut self, walk: &Walk, span: Span, id: LocalId, values: &[&'t Expr], given: Given<'t>, is_fixed: bool) {
+        self.code.given.push(given);
         let first = self.all.sources.len();
         for value in values {
             sources(value, &mut |id| {
@@ -480,7 +609,7 @@ impl<'t> Builder<'t> {
             }
             ExprKind::Let(var, value) => {
                 self.value(walk, value);
-                self.change(walk, value.span, *var, &[value], is_fixed(value));
+                self.change(walk, value.span, *var, &[value], Given::Value(value), is_fixed(value));
             }
             ExprKind::Call(call) => self.call(walk, call, expr.span.end),
             _ => expr.parts(&mut |part| self.part(walk, part)),
@@ -544,6 +673,7 @@ impl<'t> Builder<'t> {
                 let test = self.all.tests.len() as u32 * 2;
                 let last = self.all.said.len() as u32;
                 self.all.tests.push(Test { start: span.start, end: span.end, first, last });
+                self.code.lets.push(if let ExprKind::Let(var, _) = &cond.kind { Some(*var) } else { None });
                 (vec![(here, test + 1)], vec![(here, test)])
             }
         }
@@ -563,6 +693,7 @@ impl<'t> Builder<'t> {
             }
             ExprKind::Let(_, value) => self.says(value, when, is, far),
             _ => {
+                self.code.said.push(cond);
                 self.all.said.push(Said { start: cond.span.start, end: cond.span.end, when, is });
                 if let (ExprKind::Local(id), true) = (&cond.kind, far < FAR) {
                     if let Some(value) = self.values[*id] {

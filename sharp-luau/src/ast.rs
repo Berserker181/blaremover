@@ -416,6 +416,11 @@ impl Expr {
         }
     }
 
+    /// Visits this and every expression in it, including those of nested functions.
+    pub fn walk<'t>(&'t self, visit: &mut dyn FnMut(&'t Expr)) {
+        Part::Expr(self).walk(&mut |_| {}, visit);
+    }
+
     /// What this names, if it is something that can be read and written.
     pub fn place(&self) -> Option<Place<'_>> {
         Some(match &self.kind {
@@ -425,6 +430,13 @@ impl Expr {
             ExprKind::Index(object, key) => Place::Index(object, key),
             _ => return None,
         })
+    }
+}
+
+impl Stat {
+    /// Visits every expression in it, including those of nested functions.
+    pub fn each_expr<'t>(&'t self, visit: &mut dyn FnMut(&'t Expr)) {
+        self.parts(&mut |part| part.walk(&mut |_| {}, visit));
     }
 }
 

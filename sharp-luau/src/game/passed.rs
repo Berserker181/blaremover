@@ -7,14 +7,15 @@
 //!
 //! It is only worked out for a function in which something dangerous has a check. When in doubt, a check counts.
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
 use super::checks::root_before;
 use super::facts::{At, Bits, HAS_LIMIT, HAS_SIGN};
 use super::parse::{Name, Parsed};
+use super::util::Map;
 use crate::budget::Steps;
-use crate::paths::{Change, Paths, ENDS};
+use crate::paths::{Change, Paths, Way, ENDS};
 
 /// A check of a variable. It is known by where it is.
 #[derive(Clone, Copy, Debug)]
@@ -53,11 +54,14 @@ const MOST: usize = 4_000_000;
 pub struct Passed {
     marks: Vec<Mark>,
     known: OnceCell<Option<Known>>,
+    asked: RefCell<Map<(u32, At), Bits>>,
 }
 
 struct Known {
     /// What is known where each spot begins, if a path leads there.
     states: Vec<Option<State>>,
+    /// The spot that the first of them is about.
+    from: u32,
     marks: Vec<Mark>,
 }
 
@@ -70,8 +74,18 @@ impl Passed {
 
     /// The checks of a variable that count for what happens to it at `index`.
     pub fn at(&self, p: &Parsed, name: Name, index: At) -> Bits {
+        // The same place is asked about again and again while values are followed.
+        if let Some(bits) = self.asked.borrow().get(&(name.variable, index)) {
+            return *bits;
+        }
+        let bits = self.look_up(p, name, index);
+        self.asked.borrow_mut().insert((name.variable, index), bits);
+        bits
+    }
+
+    fn look_up(&self, p: &Parsed, name: Name, index: At) -> Bits {
         let Some(known) = self.known.get_or_init(|| self.work_out(p)) else { return Bits::MAX };
-        let walk = Walk { paths: &p.flow, marks: &known.marks, steps: Steps::default() };
+        let walk = Walk::new(&p.flow, &known.marks, known.from);
         let mut found = walk.bits(&known.states, name, p.place_of(index));
         // In "coins += if count < 10 then count else 0" the check is between the sign and the value.
         let last = if p.code(index + 1) == "(" { p.end_of(index + 1) } else { p.value_end(index + 1, p.size()) };
@@ -109,15 +123,17 @@ impl Passed {
         variables.sort_unstable();
         variables.dedup();
         let route = &paths.functions[outer as usize];
+        // The spots of a function come right after those of the functions in it.
         let inside = paths.functions[outer as usize..].iter().take_while(|other| other.start < route.end);
-        let spots: usize = inside.map(|route| (route.last - route.first) as usize).sum();
+        let from = inside.map(|route| route.first).min()?;
+        let spots = (route.last - from) as usize;
         if spots * variables.len() > MOST {
             return None;
         }
-        let walk = Walk { paths, marks: &marks, steps: Steps::default() };
-        let mut states = vec![None; paths.spots.len()];
+        let walk = Walk::new(paths, &marks, from);
+        let mut states = vec![None; spots];
         walk.function(outer, State::default(), &mut states)?;
-        Some(Known { states, marks })
+        Some(Known { states, from, marks })
     }
 }
 
@@ -148,6 +164,7 @@ fn good_answer(p: &Parsed, mark: &Mark) -> Option<bool> {
 struct Walk<'p> {
     paths: &'p Paths,
     marks: &'p [Mark],
+    from: u32,
     steps: Steps,
 }
 
@@ -194,10 +211,16 @@ fn meet(one: &[Gone], other: &[Gone]) -> Vec<Gone> {
 }
 
 impl<'p> Walk<'p> {
-    /// Follows one function and those inside it. Gives what holds after it, wherever it returns, or nothing if it takes too long.
+    fn new(paths: &'p Paths, marks: &'p [Mark], from: u32) -> Self {
+        Self { paths, marks, from, steps: Steps::default() }
+    }
+
+    /// Follows one function and those inside it. Gives what holds after it, wherever it returns, or nothing if it
+    /// takes too long.
     fn function(&self, number: u32, start: State, states: &mut Vec<Option<State>>) -> Option<Option<State>> {
         let route = &self.paths.functions[number as usize];
-        let ways = self.paths.ways_of(number);
+        let ways: Vec<Way> =
+            self.paths.numbered_ways(number).filter(|(way, _)| self.paths.open[*way]).map(|(_, way)| *way).collect();
         // For each spot, what holds at its end.
         let mut ends: Vec<Option<State>> = vec![None; (route.last - route.first) as usize];
         let has_loop = ways.iter().any(|way| way.is_back());
@@ -216,7 +239,7 @@ impl<'p> Walk<'p> {
                     });
                 }
                 if let Some(end) = &mut state {
-                    states[spot as usize] = Some(end.clone());
+                    states[(spot - self.from) as usize] = Some(end.clone());
                     let (first, last) = (self.paths.spots[spot as usize].at, self.paths.end_of(spot, number));
                     self.go(number, end, (first, last), Some(states))?;
                 }
@@ -272,14 +295,8 @@ impl<'p> Walk<'p> {
                 if mark.is_key {
                     continue;
                 }
-                let changes = &self.paths.changes;
                 // "local ok = count < 10", then another count, and then "if ok".
-                let since = changes.partition_point(|change| change.end <= said.end);
-                let is_other = changes[since..]
-                    .iter()
-                    .take_while(|change| change.end <= asked)
-                    .any(|change| change.variable == mark.variable);
-                if is_other {
+                if self.paths.is_changed(mark.variable, said.end, asked) {
                     continue;
                 }
                 let mut gone = get(&state, mark.variable).to_vec();
@@ -365,9 +382,15 @@ impl<'p> Walk<'p> {
 
     fn pass(&self, state: &mut State, number: u32) {
         let mark = &self.marks[number as usize];
-        let mut gone = get(state, mark.variable).to_vec();
+        let one = Gone { mark: number, answer: None, bits: mark.bits };
+        let before = get(state, mark.variable);
+        // Around a loop it is there already.
+        if before.iter().filter(|gone| gone.mark == number).eq([&one]) {
+            return;
+        }
+        let mut gone = before.to_vec();
         gone.retain(|gone| gone.mark != number);
-        gone.push(Gone { mark: number, answer: None, bits: mark.bits });
+        gone.push(one);
         gone.sort_unstable_by_key(|gone| (gone.mark, gone.answer, gone.bits));
         set(state, mark.variable, gone);
     }
@@ -402,23 +425,16 @@ impl<'p> Walk<'p> {
         if route.in_place {
             return state.clone();
         }
-        let later = self.paths.changes.partition_point(|change| change.end < route.start);
-        let mut known = state.clone();
-        for change in &self.paths.changes[later..] {
-            if known.is_empty() {
-                break;
-            }
-            self.steps.tick();
-            set(&mut known, change.variable, Vec::new());
-        }
-        known
+        let stays = |(variable, _): &&(u32, Rc<[Gone]>)| self.paths.lasts[*variable as usize] < route.start;
+        Rc::new(state.iter().filter(stays).cloned().collect())
     }
 
     fn bits(&self, states: &[Option<State>], name: Name, at: u32) -> Bits {
         let function = self.paths.function_at(at);
         let spot = self.paths.spot_at(at, function);
         // Nobody comes here, so nothing dangerous happens. Whatever was said about such code before stays.
-        let Some(mut state) = states[spot as usize].clone() else { return Bits::MAX };
+        let known = spot.checked_sub(self.from).and_then(|at| states.get(at as usize));
+        let Some(mut state) = known.cloned().flatten() else { return Bits::MAX };
         let first = self.paths.spots[spot as usize].at;
         self.go(function, &mut state, (first, at.max(first)), None);
         all_bits(get(&state, name.variable - 1))

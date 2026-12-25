@@ -39,7 +39,7 @@ local function b()
 end
 a() b()
 === a condition that never changes, next to a variable of the same name that does
-by word: nothing
+by word: freezing-loop Main:3
 by meaning: freezing-loop Main:3
 --- Main
 local function a()

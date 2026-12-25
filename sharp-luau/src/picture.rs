@@ -94,7 +94,7 @@ pub struct Picture {
 }
 
 impl Picture {
-    pub fn new(ast: &Ast) -> Self {
+    pub fn new(ast: &Ast, paths: Arc<Paths>) -> Self {
         let mut mentions = Vec::with_capacity(ast.locals.iter().map(|local| 1 + local.reads.len()).sum());
         for (id, local) in ast.locals.iter().enumerate() {
             let mut add = |at: u32| mentions.push(Mention { at, variable: number(id) });
@@ -120,7 +120,7 @@ impl Picture {
             calls.into_iter().map(|call| Called { at: call.name_at(), root: roots.of_function(call) }).collect();
         calls.sort_unstable_by_key(|call| call.at);
         let all = (0..of.len()).map(|id| roots.of_variable(id)).collect();
-        Self { mentions, roots: all, calls, paths: Arc::new(Paths::new(ast)) }
+        Self { mentions, roots: all, calls, paths }
     }
 }
 
