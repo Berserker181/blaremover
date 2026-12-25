@@ -212,6 +212,14 @@ fn survives_code_that_nests_deeply() {
 }
 
 #[test]
+fn shows_an_unfinished_script_where_its_code_ends() {
+    let unfinished = "if x then\n\tprint(1)";
+    for rest in ["", "\n", "\n\n\n", " -- a note", "\n-- a note\n\n", "\n--[[ a longer\nnote ]]"] {
+        assert_eq!(rules(&format!("{unfinished}{rest}")), "broken-script@2", "{rest:?}");
+    }
+}
+
+#[test]
 fn makes_room_for_a_newer_version() {
     let listeners = listen(0).expect("a free port");
     let port = listeners[0].local_addr().expect("an address").port();

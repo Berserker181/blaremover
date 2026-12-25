@@ -26,6 +26,7 @@ mod whole;
 #[doc(hidden)]
 pub mod work;
 
+use std::cell::OnceCell;
 use std::num::NonZero;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -41,6 +42,7 @@ use util::{Map, Set};
 use whole::{Asker, Game, CHECK};
 
 use crate::diag::{LineMap, Severity};
+use crate::lexer;
 use crate::lint;
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -184,15 +186,31 @@ struct Mistake {
     message: String,
 }
 
+/// Where the code of a script ends: its last sign, and where nothing but empty lines and notes are left.
+fn end_of_code(source: &str) -> Option<(u32, u32)> {
+    match &lexer::lex(source.as_bytes()).tokens[..] {
+        [.., last, end] if end.tok == lexer::Tok::Eof => Some((last.span.end.saturating_sub(1), last.span.end)),
+        _ => None,
+    }
+}
+
 fn mistakes(source: &str) -> Vec<Mistake> {
     let lines = LineMap::new(source.as_bytes());
     let mut found: Vec<Mistake> = Vec::new();
+    // Read once, and only for a script with a mistake: there can be thousands of them.
+    let end = OnceCell::new();
     for error in lint::check(source.as_bytes()) {
-        let line = lines.line(error.span.start);
         if error.severity != Severity::Error {
             continue;
         }
         let unreadable = error.rule == "Syntax";
+        // A script that stops in the middle of something is shown where its code ends. Otherwise one more empty line
+        // or note at the end would look like another problem.
+        let start = match end.get_or_init(|| end_of_code(source)) {
+            Some((last, rest)) if unreadable && error.span.start >= *rest => *last,
+            _ => error.span.start,
+        };
+        let line = lines.line(start);
         let rule = if unreadable { "broken-script" } else { "failing-line" };
         found.push(Mistake { line, rule, message: error.message });
     }
