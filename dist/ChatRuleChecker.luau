@@ -1,5 +1,5 @@
 --!optimize 2
--- Chat Rule Checker. Free and open source (MIT). It only changes a script when you press Apply.
+-- Chat Rule Checker. Free and open source (MIT OR Apache-2.0). It only changes a script when you press Apply.
 
 local TokenizerModule = (function()
 -- Splits Luau source into tokens so the checks never react to comments or to words inside strings.
