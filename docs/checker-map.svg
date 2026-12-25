@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 960 520" width="960" height="520" role="img" aria-label="Three layers. The plugin in Roblox Studio reads your game, shows the list of problems and changes a script after your OK. It talks to the checker program on your computer through a local server. The program learns every script, follows player input, checks for problems and finds errors. It uses your scripts, the rules and Roblox&apos;s own names.">
+  <title>How Chat Rule Checker is built</title>
+  <!-- README diagram. Animated with SMIL and CSS only, no script. Colours follow
+       prefers-color-scheme; prefers-reduced-motion stops the motion. -->
+  <style>
+    svg {
+      --bg: #ffffff; --panel: #f6f8fa; --line: #d1d9e0; --text: #1f2328; --muted: #59636e;
+      --hub: #fff4ee; --hub-line: #e2441b; --hi: #ffd6c4;
+      --a: #2563eb; --b: #0f766e; --ok: #16a34a;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      svg {
+        --bg: #0d1117; --panel: #161b22; --line: #30363d; --text: #e6edf3; --muted: #9198a1;
+        --hub: #26150f; --hub-line: #ff8a5c; --hi: #5c2b19;
+        --a: #60a5fa; --b: #2dd4bf; --ok: #4ade80;
+      }
+    }
+    .bg { fill: var(--bg); stroke: var(--line); }
+    .node { fill: var(--panel); stroke: var(--line); stroke-width: 1.2; }
+    .hub { fill: var(--hub); stroke: var(--hub-line); stroke-width: 1.6; }
+    .row { fill: var(--bg); stroke: var(--line); }
+    .t { fill: var(--text); font-size: 13px; }
+    .title { fill: var(--text); font-size: 15px; font-weight: 600; }
+    .m { fill: var(--muted); font-size: 12px; }
+    .cap { fill: var(--muted); font-size: 11.5px; letter-spacing: 1.2px; }
+    .pilltext { font-size: 12px; font-weight: 600; }
+    .pill { fill: var(--bg); stroke-width: 1.2; }
+    .flow { fill: none; stroke-width: 1.6; stroke-dasharray: 5 7; animation: dash 1.2s linear infinite; }
+    .seg { fill: none; stroke-width: 1.8; }
+    .sa { stroke: var(--a); } .sb { stroke: var(--b); } .sh { stroke: var(--hub-line); }
+    .fa { fill: var(--a); } .fb { fill: var(--b); } .fh { fill: var(--hub-line); }
+    .scan { animation: scan 2.4s linear infinite; }
+    @keyframes dash { to { stroke-dashoffset: -24; } }
+    @keyframes scan { 0%, 60%, 100% { fill: var(--bg); } 20% { fill: var(--hi); } }
+    @media (prefers-reduced-motion: reduce) {
+      .dot { display: none; }
+      .flow, .scan { animation: none; }
+    }
+  </style>
+  <rect class="bg" x="0.5" y="0.5" width="959" height="519" rx="14"/>
+  <defs>
+    <marker id="arrow-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="fa" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="arrow-h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="fh" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="arrow-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="fb" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+  <rect class="node" x="24" y="24" width="912" height="104" rx="12"/>
+  <circle class="fa" cx="42" cy="42" r="3.5"/>
+  <text class="cap" x="53" y="46">PLUGIN, IN ROBLOX STUDIO</text>
+  <rect class="hub" x="24" y="184" width="912" height="160" rx="12"/>
+  <circle class="fh" cx="42" cy="202" r="3.5"/>
+  <text class="cap" x="53" y="206">CHECKER PROGRAM, IN RUST</text>
+  <rect class="node" x="24" y="400" width="912" height="96" rx="12"/>
+  <circle class="fb" cx="42" cy="478" r="3.5"/>
+  <text class="cap" x="53" y="482">WHAT IT KNOWS</text>
+  <path id="l0" class="flow sa" d="M290,114 L290,215" marker-end="url(#arrow-a)"/>
+  <path id="l1" class="flow sh" d="M480,218 L480,117" marker-end="url(#arrow-h)"/>
+  <path id="l2" class="flow sh" d="M780,218 L780,117" marker-end="url(#arrow-h)"/>
+  <path id="s0" class="flow sh" d="M142,250 L142,275" marker-end="url(#arrow-h)"/>
+  <path id="s1" class="flow sh" d="M817,278 L817,253" marker-end="url(#arrow-h)"/>
+  <path id="k0" class="flow sb" d="M180,412 C180,371 142,371 142,333" marker-end="url(#arrow-b)"/>
+  <path id="k1" class="flow sb" d="M480,412 C480,371 592,371 592,333" marker-end="url(#arrow-b)"/>
+  <path id="k2" class="flow sb" d="M780,412 C780,371 817,371 817,333" marker-end="url(#arrow-b)"/>
+  <path class="seg sh" d="M241,304 L267,304" marker-end="url(#arrow-h)"/>
+  <path class="seg sh" d="M466,304 L492,304" marker-end="url(#arrow-h)"/>
+  <path class="seg sh" d="M691,304 L717,304" marker-end="url(#arrow-h)"/>
+  <rect class="row" x="44" y="60" width="272" height="54" rx="8"/>
+  <text class="title" x="180" y="82" text-anchor="middle">Reads your game</text>
+  <text class="m" x="180" y="101" text-anchor="middle">scripts, text boxes, chat settings</text>
+  <rect class="row" x="344" y="60" width="272" height="54" rx="8"/>
+  <text class="title" x="480" y="82" text-anchor="middle">Shows the list</text>
+  <text class="m" x="480" y="101" text-anchor="middle">click a problem to open its line</text>
+  <rect class="row" x="644" y="60" width="272" height="54" rx="8"/>
+  <text class="title" x="780" y="82" text-anchor="middle">Changes a script</text>
+  <text class="m" x="780" y="101" text-anchor="middle">only after your OK, with undo</text>
+  <rect class="row" x="44" y="218" width="872" height="32" rx="8"/>
+  <text class="t" x="480" y="238.5" text-anchor="middle"><tspan font-weight="600">Local server</tspan> · localhost:34910 · only this computer can reach it</text>
+  <rect class="row scan" x="44" y="278" width="197" height="52" rx="8" style="animation-delay: 0s"/>
+  <text class="title" x="142.5" y="299" text-anchor="middle">Learn</text>
+  <text class="m" x="142.5" y="318" text-anchor="middle">what each function does</text>
+  <rect class="row scan" x="269" y="278" width="197" height="52" rx="8" style="animation-delay: 0.6s"/>
+  <text class="title" x="367.5" y="299" text-anchor="middle">Follow</text>
+  <text class="m" x="367.5" y="318" text-anchor="middle">player input between scripts</text>
+  <rect class="row scan" x="494" y="278" width="197" height="52" rx="8" style="animation-delay: 1.2s"/>
+  <text class="title" x="592.5" y="299" text-anchor="middle">Check</text>
+  <text class="m" x="592.5" y="318" text-anchor="middle">chat, hacks, hidden code, bugs</text>
+  <rect class="row scan" x="719" y="278" width="197" height="52" rx="8" style="animation-delay: 1.8s"/>
+  <text class="title" x="817.5" y="299" text-anchor="middle">Find errors</text>
+  <text class="m" x="817.5" y="318" text-anchor="middle">code that can&apos;t run</text>
+  <rect class="row" x="44" y="412" width="272" height="52" rx="8"/>
+  <text class="title" x="180" y="433" text-anchor="middle">Your scripts</text>
+  <text class="m" x="180" y="452" text-anchor="middle">kept in memory, never uploaded</text>
+  <rect class="row" x="344" y="412" width="272" height="52" rx="8"/>
+  <text class="title" x="480" y="433" text-anchor="middle">The rules</text>
+  <text class="m" x="480" y="452" text-anchor="middle">what is wrong, why, what to do</text>
+  <rect class="row" x="644" y="412" width="272" height="52" rx="8"/>
+  <text class="title" x="780" y="433" text-anchor="middle">Roblox&apos;s own names</text>
+  <text class="m" x="780" y="452" text-anchor="middle">to spot misspelled ones</text>
+  <circle class="dot fa" r="4" opacity="0"><animateMotion dur="6s" begin="0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;1;1" keyTimes="0;0.2;1"><mpath xlink:href="#l0"/></animateMotion><animate attributeName="opacity" dur="6s" begin="0s" repeatCount="indefinite" values="0;1;1;0;0" keyTimes="0;0.03;0.17;0.2;1"/></circle>
+  <circle class="dot fh" r="4" opacity="0"><animateMotion dur="6s" begin="1.1s" repeatCount="indefinite" calcMode="linear" keyPoints="0;1;1" keyTimes="0;0.1;1"><mpath xlink:href="#s0"/></animateMotion><animate attributeName="opacity" dur="6s" begin="1.1s" repeatCount="indefinite" values="0;1;1;0;0" keyTimes="0;0.03;0.07;0.1;1"/></circle>
+  <circle class="dot fh" r="4" opacity="0"><animateMotion dur="6s" begin="2.2s" repeatCount="indefinite" calcMode="linear" keyPoints="0;1;1" keyTimes="0;0.1;1"><mpath xlink:href="#s1"/></animateMotion><animate attributeName="opacity" dur="6s" begin="2.2s" repeatCount="indefinite" values="0;1;1;0;0" keyTimes="0;0.03;0.07;0.1;1"/></circle>
+  <circle class="dot fh" r="4" opacity="0"><animateMotion dur="6s" begin="3.3s" repeatCount="indefinite" calcMode="linear" keyPoints="0;1;1" keyTimes="0;0.2;1"><mpath xlink:href="#l1"/></animateMotion><animate attributeName="opacity" dur="6s" begin="3.3s" repeatCount="indefinite" values="0;1;1;0;0" keyTimes="0;0.03;0.17;0.2;1"/></circle>
+  <circle class="dot fh" r="4" opacity="0"><animateMotion dur="6s" begin="3.9s" repeatCount="indefinite" calcMode="linear" keyPoints="0;1;1" keyTimes="0;0.2;1"><mpath xlink:href="#l2"/></animateMotion><animate attributeName="opacity" dur="6s" begin="3.9s" repeatCount="indefinite" values="0;1;1;0;0" keyTimes="0;0.03;0.17;0.2;1"/></circle>
+  <rect class="pill sa" x="258.0" y="146" width="64" height="20" rx="10"/>
+  <text class="pilltext fa" x="290" y="160" text-anchor="middle">scripts</text>
+  <rect class="pill sh" x="442.0" y="146" width="76" height="20" rx="10"/>
+  <text class="pilltext fh" x="480" y="160" text-anchor="middle">problems</text>
+  <rect class="pill sh" x="734.0" y="146" width="92" height="20" rx="10"/>
+  <text class="pilltext fh" x="780" y="160" text-anchor="middle">fixed script</text>
+</svg>

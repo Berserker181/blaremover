@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 960 348" width="960" height="348" role="img" aria-label="1: click Check my game in Roblox Studio. 2: the plugin reads scripts, text boxes and chat settings. 3: it sends them to the checker program; your code never leaves your computer. 4: the program learns every script, follows player input, and finds problems and errors. 5: read the list. 6: fix the problems. 7: playtest, then check again.">
+  <title>Checking a game, step by step</title>
+  <!-- README diagram. Animated with SMIL and CSS only, no script. Colours follow
+       prefers-color-scheme; prefers-reduced-motion stops the motion. -->
+  <style>
+    svg {
+      --bg: #ffffff; --panel: #f6f8fa; --line: #d1d9e0; --text: #1f2328; --muted: #59636e;
+      --hub: #fff4ee; --hub-line: #e2441b; --hi: #ffd6c4;
+      --a: #2563eb; --b: #0f766e; --ok: #16a34a;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      svg {
+        --bg: #0d1117; --panel: #161b22; --line: #30363d; --text: #e6edf3; --muted: #9198a1;
+        --hub: #26150f; --hub-line: #ff8a5c; --hi: #5c2b19;
+        --a: #60a5fa; --b: #2dd4bf; --ok: #4ade80;
+      }
+    }
+    .bg { fill: var(--bg); stroke: var(--line); }
+    .node { fill: var(--panel); stroke: var(--line); stroke-width: 1.2; }
+    .row { fill: var(--bg); stroke: var(--line); }
+    .t { fill: var(--text); font-size: 13px; }
+    .title { fill: var(--text); font-size: 15px; font-weight: 600; }
+    .m { fill: var(--muted); font-size: 12px; }
+    .cap { fill: var(--muted); font-size: 11.5px; letter-spacing: 1.2px; }
+    .wire { fill: none; stroke: var(--line); stroke-width: 1.6; }
+    .seg { fill: none; stroke-width: 1.8; }
+    .sa { stroke: var(--a); } .sk { stroke: var(--ok); }
+    .fa { fill: var(--a); } .fk { fill: var(--ok); }
+    .num { fill: var(--bg); font-size: 12px; font-weight: 700; }
+    .scan { animation: scan 2.4s linear infinite; }
+    @keyframes scan { 0%, 60%, 100% { fill: var(--bg); } 20% { fill: var(--hi); } }
+    .go { animation: go 8s linear infinite; }
+    .back { animation: back 8s linear infinite; }
+    @keyframes go { 0%, 14%, 100% { stroke: var(--line); stroke-width: 1.2; } 4% { stroke: var(--a); stroke-width: 2.4; } }
+    @keyframes back { 0%, 14%, 100% { stroke: var(--line); stroke-width: 1.2; } 4% { stroke: var(--ok); stroke-width: 2.4; } }
+    @media (prefers-reduced-motion: reduce) {
+      .dot { display: none; }
+      .scan, .go, .back { animation: none; }
+    }
+  </style>
+  <rect class="bg" x="0.5" y="0.5" width="959" height="347" rx="14"/>
+  <defs>
+    <marker id="arrow-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="fa" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="arrow-k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="fk" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+  <path id="go" d="M188,104 L772,104" fill="none"/>
+  <path id="back" d="M772,256 L188,256" fill="none"/>
+  <path class="seg sa" d="M188,104 L242,104" marker-end="url(#arrow-a)"/>
+  <path class="seg sa" d="M444,104 L514,104" marker-end="url(#arrow-a)"/>
+  <path class="seg sa" d="M716,104 L770,104" marker-end="url(#arrow-a)"/>
+  <path class="seg sk" d="M772,256 L718,256" marker-end="url(#arrow-k)"/>
+  <path class="seg sk" d="M516,256 L446,256" marker-end="url(#arrow-k)"/>
+  <path class="seg sk" d="M244,256 L190,256" marker-end="url(#arrow-k)"/>
+  <circle class="dot fa" r="5" opacity="0"><animateMotion dur="8s" begin="0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;1;1" keyTimes="0;0.4;1"><mpath xlink:href="#go"/></animateMotion><animate attributeName="opacity" dur="8s" begin="0s" repeatCount="indefinite" values="0;1;1;0;0" keyTimes="0;0.03;0.37;0.4;1"/></circle>
+  <circle class="dot fk" r="5" opacity="0"><animateMotion dur="8s" begin="0s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.5;0.9;1"><mpath xlink:href="#back"/></animateMotion><animate attributeName="opacity" dur="8s" begin="0s" repeatCount="indefinite" values="0;0;1;1;0;0" keyTimes="0;0.5;0.53;0.87;0.9;1"/></circle>
+  <rect class="node back" x="24" y="60" width="164" height="240" rx="14" style="animation-delay: 6.88s"/>
+  <circle class="fa" cx="48" cy="88" r="10"/>
+  <text class="num" x="48" y="92.3" text-anchor="middle">1</text>
+  <text class="title" x="66" y="93">Click</text>
+  <text class="m" x="38" y="118">Check my game, in</text>
+  <text class="m" x="38" y="135">Roblox Studio</text>
+  <path class="wire" d="M38,180 L174,180"/>
+  <circle class="fk" cx="48" cy="226" r="10"/>
+  <text class="num" x="48" y="230.3" text-anchor="middle">7</text>
+  <text class="title" x="66" y="231">Playtest</text>
+  <text class="m" x="38" y="256">then check again,</text>
+  <text class="m" x="38" y="273">after every fix</text>
+  <rect class="node go" x="244" y="60" width="200" height="88" rx="12" style="animation-delay: 0.53s"/>
+  <circle class="fa" cx="268" cy="88" r="10"/>
+  <text class="num" x="268" y="92.3" text-anchor="middle">2</text>
+  <text class="title" x="286" y="93">Read</text>
+  <text class="m" x="258" y="122">scripts, text boxes, chat</text>
+  <rect class="node go" x="516" y="60" width="200" height="88" rx="12" style="animation-delay: 2.03s"/>
+  <circle class="fa" cx="540" cy="88" r="10"/>
+  <text class="num" x="540" y="92.3" text-anchor="middle">3</text>
+  <text class="title" x="558" y="93">Send</text>
+  <text class="m" x="530" y="122">never leaves your computer</text>
+  <rect class="node go" x="772" y="60" width="164" height="240" rx="14" style="animation-delay: 2.88s"/>
+  <circle class="fa" cx="796" cy="88" r="10"/>
+  <text class="num" x="796" y="92.3" text-anchor="middle">4</text>
+  <text class="title" x="814" y="93">Check</text>
+  <rect class="row scan" x="784" y="112" width="140" height="32" rx="6" style="animation-delay: 0s"/>
+  <text class="t" x="854" y="132.5" text-anchor="middle">Learn every script</text>
+  <rect class="row scan" x="784" y="156" width="140" height="32" rx="6" style="animation-delay: 0.6s"/>
+  <text class="t" x="854" y="176.5" text-anchor="middle">Follow player input</text>
+  <rect class="row scan" x="784" y="200" width="140" height="32" rx="6" style="animation-delay: 1.2s"/>
+  <text class="t" x="854" y="220.5" text-anchor="middle">Find problems</text>
+  <rect class="row scan" x="784" y="244" width="140" height="32" rx="6" style="animation-delay: 1.8s"/>
+  <text class="t" x="854" y="264.5" text-anchor="middle">Find errors</text>
+  <rect class="node back" x="516" y="212" width="200" height="88" rx="12" style="animation-delay: 4.53s"/>
+  <circle class="fk" cx="540" cy="240" r="10"/>
+  <text class="num" x="540" y="244.3" text-anchor="middle">5</text>
+  <text class="title" x="558" y="245">Read the list</text>
+  <text class="m" x="530" y="274">what, where, why, what to do</text>
+  <rect class="node back" x="244" y="212" width="200" height="88" rx="12" style="animation-delay: 6.03s"/>
+  <circle class="fk" cx="268" cy="240" r="10"/>
+  <text class="num" x="268" y="244.3" text-anchor="middle">6</text>
+  <text class="title" x="286" y="245">Fix</text>
+  <text class="m" x="258" y="274">see it first, or ask your AI</text>
+  <text class="cap fa" x="216" y="40">YOUR GAME  →</text>
+  <text class="cap fk" x="744" y="328" text-anchor="end">←  THE RESULTS</text>
+  <text class="m" x="480" y="184" text-anchor="middle">A fix is only applied if the problem is really gone and nothing new appears.</text>
+</svg>
