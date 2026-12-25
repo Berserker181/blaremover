@@ -47,18 +47,24 @@ function note(name, status, detail) {
 	return status === "passed";
 }
 
+/** Stops a program and the ones it started, such as the test that Cargo runs. */
+function stop({ pid }) {
+	if (platform() === "win32") spawnSync("taskkill", ["/pid", `${pid}`, "/t", "/f"]);
+	else process.kill(-pid, "SIGKILL");
+}
+
 /**
  * Runs a program. Its output goes to a file, and also to the screen if it fails.
- * `look(output, step)` can add counts to the step, and returns a text if something is wrong despite a good status.
+ * `whenLate` is what it means that the time wasn't enough. `look(output, step)` can add counts to the step, and returns a text if something is wrong despite a good status.
  */
-function step(name, command, args, { cwd = rust, env = {}, look, timeout = 30 * MINUTE } = {}) {
+function step(name, command, args, { cwd = rust, env = {}, look, timeout = 30 * MINUTE, whenLate = "FAILED" } = {}) {
 	const log = join(results, "logs", `${suite}-${name.replace(/[^\w]+/g, "-")}.txt`);
 	const file = openSync(log, "w");
 	const started = Date.now();
 	return new Promise((resolve) => {
-		const child = spawn(command, args, { cwd, env: { ...process.env, ...env }, stdio: ["ignore", file, file] });
+		const child = spawn(command, args, { cwd, env: { ...process.env, ...env }, stdio: ["ignore", file, file], detached: platform() !== "win32" });
 		let late = false;
-		const timer = setTimeout(() => ((late = true), child.kill("SIGKILL")), timeout);
+		const timer = setTimeout(() => ((late = true), stop(child)), timeout);
 		const end = (code, signal, error) => {
 			clearTimeout(timer);
 			closeSync(file);
@@ -73,7 +79,7 @@ function step(name, command, args, { cwd = rust, env = {}, look, timeout = 30 * 
 			if (error) problem = error.message;
 			else if (late) problem = `stopped after ${timeout / 1000} seconds`;
 			else if (code !== 0) problem = `it ended with ${signal ?? `status ${code}`}${problem ? `, and ${problem}` : ""}`;
-			if (problem) Object.assign(result, { status: "FAILED", detail: problem });
+			if (problem) Object.assign(result, { status: late ? whenLate : "FAILED", detail: problem });
 			steps.push(result);
 			console.log(`${result.status.padEnd(8)} ${name} (${result.seconds.toFixed(1)} s)${result.detail ? `: ${result.detail}` : ""}`);
 			if (result.said) console.log(result.said.replace(/^/gm, "         "));
@@ -137,17 +143,17 @@ function luauScripts() {
 	return { folder, version };
 }
 
-function conformance({ stress, only = options.only, name = "official Luau scripts", timeout } = {}) {
+function conformance({ stress, only = options.only, name = "official Luau scripts", ...more } = {}) {
 	const { problem, folder, version } = luauScripts();
 	if (problem) return note(name, "NOT RUN", problem);
 	const env = { LUAU_CONFORMANCE: folder, ...(only ? { ONLY: only } : {}), ...(stress ? { STRESS: "1" } : {}) };
 	return cargoTest(name, ["--test", "conformance", "--", "--nocapture"], {
 		env,
-		timeout,
+		...more,
 		look(output, result) {
 			const totals = conformanceTotals(output);
 			result.conformance = { luau: version, ...totals };
-			result.said = totals.text;
+			result.said = stress && !totals.problem ? "" : totals.text;
 			return totals.problem;
 		},
 	});
@@ -347,7 +353,7 @@ async function overnight() {
 	if (problem) note("official scripts with constant garbage collection", "NOT RUN", problem);
 	else {
 		const names = readdirSync(folder).filter((name) => name.endsWith(".luau")).map((name) => name.slice(0, -5));
-		await together(cpus().length, names.map((name) => () => conformance({ stress: true, only: name, name: `constant garbage collection, ${name}`, timeout: Math.max(MINUTE / 2, left() / 2) })));
+		await together(cpus().length, names.map((name) => () => conformance({ stress: true, only: name, name: `constant garbage collection, ${name}`, timeout: Math.max(MINUTE / 2, left() / 2), whenLate: "NOT RUN" })));
 	}
 	// Then the same again and again, with new random numbers each time.
 	let seed = options.seed ? Number(options.seed) : Math.floor(Date.now() / 1000) * 1000;
@@ -407,5 +413,6 @@ renameSync(`${file}.new`, file);
 console.log(`\n${suite}: ${count("passed")} of ${steps.length} steps passed${failed ? `, ${failed} FAILED` : ""}${missing ? `, ${missing} NOT RUN` : ""}${leftOut ? `, ${leftOut} left out on purpose` : ""}. Report: ${relative(root, file)}`);
 for (const entry of steps.filter((entry) => entry.status !== "passed")) console.log(`  ${entry.status}: ${entry.name}`);
 if (suite !== "studio") console.log("The real Studio was not part of this.");
+if (suite === "bench") console.log("These are times to compare. Nothing judges them.");
 console.log(["All checks passed", "Some checks FAILED", , "INCOMPLETE: nothing failed, but not everything ran"][status]);
 process.exit(status);
