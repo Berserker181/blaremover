@@ -7,6 +7,9 @@
 //! say instead. A difference from `now` fails, also a good one, so that the file always tells the truth.
 
 mod lab;
+mod pairs;
+mod saved;
+mod unchanged;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -94,31 +97,71 @@ fn shares_have_an_interval() {
     assert_eq!(percent(lab::interval(30, 30)), (89.0, 100.0));
 }
 
+const HEAD: &str = "What the checks say about the labelled games. Tabs between the fields.
+The holdout games are not in here on purpose: see README.md.";
+
+/// Counts every set of labelled games, and compares each finding and each difference with the saved ones.
 #[test]
-fn tmp_dump() {
-    let set = std::env::var("SET").unwrap();
-    let mut all = lab::Scores::new();
-    for game in lab::games(&set) {
-        let (scores, differences) = lab::judge(&game, &lab::find(&game));
-        for (rule, score) in scores {
-            all.entry(rule).or_default().add(&score);
-        }
-        if set != "holdout" {
-            for d in differences {
-                println!("{} {} {} {}", if d.missed { "MISS " } else { "FALSE" }, d.game, d.place, d.rule);
+fn labelled_games() {
+    let (mut picture, mut gaps) = (Vec::new(), Vec::new());
+    for set in ["regressions", "clean", "unclear", "validation", "holdout"] {
+        let mut scores = lab::Scores::new();
+        let (mut games, mut uncovered) = (0, 0);
+        for game in lab::games(set) {
+            let found = lab::find(&game);
+            let (of_game, differences) = lab::judge(&game, &found);
+            for (rule, score) in of_game {
+                scores.entry(rule).or_default().add(&score);
+            }
+            games += 1;
+            uncovered += game.uncovered.len();
+            if set == "holdout" {
+                continue; // Whoever sees the cases starts to write checks for them.
+            }
+            for finding in &found {
+                let place = format!("{}:{}", game.scripts[finding.place.script].0, finding.place.line);
+                picture.push(format!("{}\t{}\t{place}\t{}", game.name, finding.rule.name, finding.place.code));
+            }
+            for lab::Difference { game, place, rule, missed } in differences {
+                gaps.push(format!("{game}\t{rule}\t{place}\t{}", if missed { "missed" } else { "false alarm" }));
             }
         }
+        println!("ACCURACY\tset\t{set}\t{games}\t{uncovered}");
+        if set == "holdout" {
+            // Only the totals: a rule with a mistake would say where to look.
+            let mut total = lab::Score::default();
+            scores.values().for_each(|score| total.add(score));
+            scores = lab::Scores::from([("every rule".to_owned(), total)]);
+        }
+        for (rule, score) in &scores {
+            let numbers = [
+                score.right,
+                score.false_alarms,
+                score.missed,
+                score.missed_probable,
+                score.left_alone,
+                score.unclear,
+                score.unclear_shown,
+                score.families.len(),
+            ];
+            println!("ACCURACY\tgames\t{set}\t{rule}\t{}", numbers.map(|number| number.to_string()).join("\t"));
+        }
     }
-    let mut sum = lab::Score::default();
-    for (rule, s) in &all {
-        sum.add(s);
-        println!(
-            "{rule:20} right {} false {} missed {} alone {} unclear {}/{}",
-            s.right, s.false_alarms, s.missed, s.left_alone, s.unclear_shown, s.unclear
-        );
+    for rule in rules::RULES {
+        let promise = rule.sure.promise().map_or(String::new(), |share| share.to_string());
+        println!("ACCURACY\tpromise\t{}\t{}\t{promise}\t{}\t{}", rule.name, rule.sure.name(), rule.since, rule.on);
     }
-    println!(
-        "TOTAL right {} false {} missed {} (probable {}) alone {} unclear {}/{}",
-        sum.right, sum.false_alarms, sum.missed, sum.missed_probable, sum.left_alone, sum.unclear_shown, sum.unclear
-    );
+    saved::compare("picture.tsv", HEAD, &picture);
+    saved::compare("gaps.tsv", "Where the checks and the labels differ. Each line is work that is left.", &gaps);
+}
+
+/// What the regression games are about stays solved, and good games stay quiet.
+#[test]
+fn solved_problems_stay_solved() {
+    for set in ["regressions", "clean"] {
+        for game in lab::games(set) {
+            let (_, differences) = lab::judge(&game, &lab::find(&game));
+            assert!(differences.is_empty(), "{differences:#?}");
+        }
+    }
 }

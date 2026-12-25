@@ -1,0 +1,17 @@
+# Where the checks and the labels differ. Each line is work that is left.
+validation/beginner-simulator	ignored-load-error	ServerScriptService.Stats:14	missed
+validation/character-parkour	stacking-loop	ServerScriptService.Trail:3	missed
+validation/components-ecs	client-hit	ServerScriptService.Loop.Systems.Hurt:10	missed
+validation/components-ecs	missing-function	ServerScriptService.Loop:16	missed
+validation/events-bindables	unfiltered-text	ServerScriptService.Flags:16	missed
+validation/framework-roact-shop	missing-function	StarterGui.App.Main:25	missed
+validation/gui-chat-filter	no-minute-limit	ServerScriptService.Houses:10	missed
+validation/gui-chat-filter	unfiltered-text	ServerScriptService.Houses:13	missed
+validation/gui-chat-filter	unfiltered-text	ServerScriptService.Houses:16	missed
+validation/modular-farming	unfiltered-text	ServerScriptService.Data:15	missed
+validation/oop-inventory	wrong-call	ServerScriptService.Backpacks:25	missed
+validation/oop-inventory	missing-function	ServerScriptService.Backpacks:34	missed
+validation/procedural-terrain	failing-line	ServerScriptService.Terrain.Count:2	missed
+validation/procedural-terrain	failing-line	ServerScriptService.Terrain.Count:3	missed
+validation/procedural-terrain	freezing-loop	ServerScriptService.Terrain.Smooth:2	missed
+validation/shop-marketplace	client-amount	ServerScriptService.Market:36	false alarm

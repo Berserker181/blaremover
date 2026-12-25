@@ -1,0 +1,85 @@
+# What the checks say about the labelled games. Tabs between the fields.
+# The holdout games are not in here on purpose: see README.md.
+regressions/checks-with-names	client-amount	ServerScriptService.Market:18	player.leaderstats.Coins.Value += amount
+regressions/checks-with-names	client-delete	ServerScriptService.Market:32	item:Destroy()
+regressions/checks-with-names	client-delete	ServerScriptService.Market:37	item:Destroy()
+regressions/closing-saves	no-shutdown-save	ServerScriptService.Players:4	Players.PlayerRemoving:Connect(function(player)
+regressions/dead-branches	failing-line	StarterPlayer.StarterPlayerScripts.Real:2	target:Destroy()
+regressions/dead-branches	failing-line	StarterPlayer.StarterPlayerScripts.Other:3	first.Name = "x"
+regressions/dead-branches	failing-line	StarterPlayer.StarterPlayerScripts.NotReturned:5	call()
+regressions/formatting-numbers	scrambled-code	ReplicatedStorage.Format:12	Format.secret = ("eriuqer"):reverse()
+regressions/formatting-numbers	scrambled-code	ReplicatedStorage.Format:13	Format.other = string.reverse("gnirtsdaol")
+regressions/formatting-numbers	scrambled-code	ServerScriptService.Codes:2	108, 111, 99, 97, 108, 32, 120, 32, 61, 32, 49, 32, 112, 114, 105, 110, 116, 40, 120, 41, ...
+regressions/formatting-numbers	scrambled-code	ServerScriptService.CodesAtOnce:2	108, 111, 99, 97, 108, 32, 120, 32, 61, 32, 49, 32, 112, 114, 105, 110, 116, 40, 120, 41, ...
+regressions/library-environments	hidden-code	ServerScriptService.Computed:1	local names = getfenv()
+regressions/library-environments	hidden-code	ServerScriptService.Direct:1	getfenv()["require"](6677889911)
+regressions/library-environments	hidden-code	ServerScriptService.Plain:1	getfenv(0).loadstring("print(1)")()
+regressions/library-environments	hidden-code	ServerScriptService.OfFunction:2	getfenv(function() end)[key](1234567)
+regressions/library-environments	hidden-code	ServerScriptService.Renamed:1	local look = getfenv
+regressions/library-environments	hidden-code	ServerScriptService.OwnNames:1	setfenv(1, { a = require, b = 99118822 })
+regressions/library-environments	hidden-code	ServerScriptService.OwnNames:2	a(b)
+regressions/library-environments	hidden-code	ServerScriptService.Handed:1	local names = getfenv()
+regressions/library-environments	hidden-code	ServerScriptService.Loads:1	local run = loadstring
+regressions/library-environments	hidden-code	ServerScriptService.LoadsSafely:1	local ok, fn = pcall(loadstring, "return 1")
+regressions/library-environments	failing-line	ReplicatedStorage.Spec.Vectors:9	return Vector3.new(1, 2, 3) * nil
+regressions/loops-that-end	freezing-loop	ServerScriptService.Stuck:2	while always do
+regressions/loops-that-end	freezing-loop	ServerScriptService.Same:1	while 1 == 1 do
+regressions/loops-that-end	freezing-loop	ServerScriptService.NotFalse:1	while not false do
+regressions/loops-that-end	stacking-loop	ServerScriptService.Glow:3	game:GetService("RunService").Heartbeat:Connect(function()
+regressions/names-that-fool	old-chat-call	ServerScriptService.RealChat:1	game:GetService("Chat"):Chat(workspace.Npc.Head, "Hello")
+regressions/names-that-fool	old-chat-call	ServerScriptService.RealChat:3	chat:Chat(workspace.Npc.Head, "Hello")
+regressions/names-that-fool	may-2027	StarterGui.RealSend:2	channel:SendAsync("hi")
+regressions/names-that-fool	feb-2027	ReplicatedStorage.Joints:6	return thing:IsA("Motor6D")
+regressions/names-that-fool	feb-2027	ReplicatedStorage.OnlyOld:2	return thing:IsA("Motor6D")
+regressions/packages-and-paths	load-loop	ReplicatedStorage.Selfish:1	local again = require(script)
+regressions/packages-and-paths	missing-function	StarterGui.ChatBar:6	Whisper.Stop()
+unclear/half-checks	client-hit	ServerScriptService.Combat:8	target.Humanoid:TakeDamage(10)
+unclear/half-checks	unfiltered-text	ServerScriptService.Names:4	workspace.Board.Gui.Label.Text = short
+unclear/judgement-calls	client-delete	ServerScriptService.Sandbox:10	block:Destroy()
+unclear/judgement-calls	client-hit	ServerScriptService.Sandbox:14	target.Humanoid.Health = 100
+unclear/judgement-calls	unfiltered-text	ServerScriptService.Sandbox:17	player:SetAttribute("Note", text)
+unclear/judgement-calls	freezing-loop	ServerScriptService.Slow:1	while true do
+unclear/judgement-calls	sends-data	ServerScriptService.OwnStats:1	game:GetService("HttpService"):PostAsync("https://stats.example.com", "joined")
+unclear/judgement-calls	hidden-code	ServerScriptService.Loader:2	require(id)
+validation/beginner-simulator	unheard-remote	StarterGui.ScreenGui.Click.LocalScript:11	game.ReplicatedStorage.OpenSettngs:FireServer()
+validation/beginner-simulator	client-amount	ServerScriptService.ClickServer:2	plr.leaderstats.Clicks.Value = plr.leaderstats.Clicks.Value + amount
+validation/beginner-simulator	freezing-loop	Workspace.Fire.Script:2	while running do
+validation/character-parkour	client-amount	ServerScriptService.Grapple:13	victim.Humanoid.Health = victim.Humanoid.Health - damage
+validation/character-parkour	feb-2027	ServerScriptService.Ragdoll:3	if joint.ClassName == "Motor6D" then
+validation/components-ecs	stacking-loop	StarterPlayer.StarterPlayerScripts.Hit:8	game:GetService("RunService").RenderStepped:Connect(function()
+validation/events-bindables	client-amount	ServerScriptService.Flags:13	captured:Fire(player, points)
+validation/events-bindables	client-kick	ServerScriptService.Flags:26	target:Kick()
+validation/events-bindables	may-2027	ServerScriptService.Commands:2	player.Chatted:Connect(function(message)
+validation/events-bindables	old-chat-call	StarterGui.Flags.Client:8	game:GetService("StarterGui"):SetCore("ChatMakeSystemMessage", { Text = "Welcome!" })
+validation/framework-roact-shop	client-amount	ServerScriptService.Economy:24	player.leaderstats.Donated.Value += amount
+validation/gui-chat-filter	short-limit	ServerScriptService.Billboard:3	local COOLDOWN = 5
+validation/gui-chat-filter	blank-filter	ServerScriptService.Billboard:14	workspace.Billboard.Gui.Label.Text = result:GetChatForUserAsync(player.UserId)
+validation/gui-chat-filter	may-2027	StarterPlayer.StarterPlayerScripts.ChatWindow:4	script.Log.Text ..= "\n" .. message.Text
+validation/gui-chat-filter	may-2027	StarterPlayer.StarterPlayerScripts.ChatWindow:6	channel:SendAsync("Hello!")
+validation/gui-chat-filter	broken-script	StarterGui.House.Client:21	end
+validation/modular-farming	missing-function	ServerScriptService.Farming:17	Data.addCoins(player, Crops.value(plant.crop))
+validation/modular-farming	client-amount	ServerScriptService.Farming:21	Data.addCoins(player, amount)
+validation/modular-farming	wrong-call	StarterPlayer.StarterPlayerScripts.Farm:10	Network:send("Tip", 5)
+validation/npc-shopkeepers	unfiltered-text	ServerScriptService.Shopkeeper:12	workspace.Shopkeeper.Humanoid.DisplayName = name
+validation/npc-shopkeepers	client-amount	ServerScriptService.Boss:4	boss.Humanoid:TakeDamage(damage)
+validation/npc-shopkeepers	hidden-code	Workspace.FreeLamp.Lamp.Script:2	lamp.Light.Enabled = true                                                                 ...
+validation/npc-shopkeepers	off-screen-code	Workspace.FreeLamp.Lamp.Script:2	lamp.Light.Enabled = true                                                                 ...
+validation/npc-shopkeepers	self-copy	Workspace.FreeCar.Main.Spread:3	local twin = me:Clone()
+validation/npc-shopkeepers	feb-2027	ServerScriptService.Joints:5	if thing:IsA("Motor6D") then
+validation/oop-inventory	free-item	ServerScriptService.Backpacks:24	item.Parent = player.Backpack
+validation/oop-inventory	client-delete	ServerScriptService.Backpacks:38	item:Destroy()
+validation/promise-http	sends-data	ServerScriptService.Analytics:5	return HttpService:RequestAsync({
+validation/promise-http	hidden-code	ServerScriptService.Loader:5	loadstring(code)()
+validation/promise-http	no-shutdown-save	ServerScriptService.Save:13	store:SetAsync(player.UserId, cache[player])
+validation/promise-http	unprotected-save	ServerScriptService.Save:13	store:SetAsync(player.UserId, cache[player])
+validation/promise-http	invoke-client	ServerScriptService.AskClients:8	local device = remote:InvokeClient(player, "device")
+validation/saves-profile	no-shutdown-save	ServerScriptService.Profiles:12	Players.PlayerRemoving:Connect(function(player)
+validation/saves-profile	unprotected-save	ServerScriptService.Visits:2	local count = store:IncrementAsync("visits", 1)
+validation/saves-profile	ignored-load-error	ServerScriptService.Quit:5	local _, before = pcall(store.GetAsync, store, player.UserId)
+validation/saves-profile	no-shutdown-save	ServerScriptService.Quit:9	pcall(store.SetAsync, store, player.UserId, player:GetAttribute("Played") + os.time() - st...
+validation/shared-codec	missing-function	ServerScriptService.UseCodec:4	print(Lzw.decompress({ 1, 2 }))
+validation/shared-codec	hidden-code	ServerScriptService.Theme:2	getfenv()[s](7718293345)
+validation/shop-marketplace	client-amount	ServerScriptService.Market:28	player.leaderstats.Cash.Value -= price
+validation/shop-marketplace	client-amount	ServerScriptService.Market:36	player.leaderstats.Cash.Value -= amount
+validation/shop-marketplace	wrong-receipt	ServerScriptService.OldProducts:2	ms.PromptProductPurchaseFinished:Connect(function(id, product, purchased)
+validation/shop-marketplace	unheard-remote	StarterGui.Market.Client:6	remotes.Cancel:FireServer(1)

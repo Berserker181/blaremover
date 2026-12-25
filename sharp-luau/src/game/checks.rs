@@ -254,6 +254,11 @@ fn starts_lower_can(name: &str) -> bool {
 
 /// `world:Get(entity, Components.Owner).userId == player.UserId` is about the owner of entity.
 fn names_of_owner<'a>(p: &Parsed<'a>, func: &Func, index: At) -> Vec<&'a str> {
+    // item.Parent == player.Backpack
+    let is_theirs = p.code(index + 1) == func.param(1) && matches!(p.code(index + 3), "Backpack" | "Character");
+    if is_theirs && p.code(index - 1) == "Parent" && p.is_name(index - 3) && !p.is_part(index - 3) {
+        return vec![p.code(index - 3)];
+    }
     let other = if p.code(index + 3).is_empty() { index + 1 } else { index + 3 };
     let mut is_about = p.is_name(index + 1) && word_at(p, other, OWNER);
     let (mut first, mut names) = (index - 1, Vec::new());

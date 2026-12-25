@@ -170,6 +170,13 @@ fn errors(scripts: &[Script], index: usize, known: &[Finding]) -> Vec<Finding> {
 
 /// Checks a whole game. The findings are in the order of the scripts.
 pub fn check(scripts: &[Script], numbers: &[&str]) -> Vec<Finding> {
+    let mut found = check_with_all(scripts, numbers);
+    found.retain(|finding| finding.rule.on);
+    found
+}
+
+/// The same with the rules that are still being tried out, to measure them.
+pub fn check_with_all(scripts: &[Script], numbers: &[&str]) -> Vec<Finding> {
     let (reads, game) = learn(scripts, numbers);
     let checked = on_all_cores(reads.into_iter().enumerate().collect(), |(index, (parsed, file))| {
         let problems = checker::check(&parsed, file, Some(&game));

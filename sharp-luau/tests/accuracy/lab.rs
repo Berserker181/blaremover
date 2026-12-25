@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use sharp_luau::game::{check, rules, Finding, Script};
+use sharp_luau::game::{check_with_all, rules, Finding, Script};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Truth {
@@ -174,7 +174,7 @@ pub fn find(game: &Game) -> Vec<Finding> {
         .iter()
         .map(|(path, source)| Script { name: path.rsplit('.').next(), path: Some(path), source })
         .collect();
-    check(&scripts, &[])
+    check_with_all(&scripts, &[])
 }
 
 /// Compares the findings of a game with its labels.

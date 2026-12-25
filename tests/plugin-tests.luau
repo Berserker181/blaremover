@@ -219,6 +219,36 @@ do
 		equal({ studio.sees("ServerScriptService.Off"), studio.sees("ReplicatedStorage.Copied") }, { false, false })
 	end)
 
+	-- Every rule about things, and one that is almost the same and fine. The accuracy test looks for the names here.
+	local THINGS: { [string]: { any } } = {
+		["text-box"] = { { "TextBox", "Name" }, { "TextLabel", "Name" } },
+		["odd-name"] = { { "Script", "Vaccine" }, { "Script", "Vaccines for pets" } },
+		["tool-handle"] = { { "Tool", "Sword", { RequiresHandle = true } }, { "Tool", "Sword", { RequiresHandle = false } } },
+		["admin-tool"] = { { "Folder", "HD Admin" }, { "Folder", "Administration" } },
+		["unread-script"] = { { "Script", "Main", { unreadable = true } }, { "Script", "Main", { Source = "print(1)" } } },
+		["wrong-place-script"] = { { "LocalScript", "Never", { Source = "print(1)" } }, { "Script", "Never", { Source = "print(1)" } } },
+	}
+	for rule, pair in THINGS do
+		test("accuracy", `{rule} speaks up for the one, and not for the other`, function()
+			for index, thing in pair do
+				local studio = start(nil, function(studio, s) studio.new(thing[1], thing[2], s.ServerScriptService, thing[3] or {}) end)
+				local found = {}
+				check(studio)
+				for _, finding in studio.modules.session.findings do found[finding.rule] = true end
+				equal(found[rule] == true, index == 1, `{thing[1]} {thing[2]}`)
+			end
+		end)
+	end
+	test("accuracy", "old-chat-system speaks up for the old chat only", function()
+		for _, isOld in { true, false } do
+			local studio = start({ legacyChat = isOld }, onlyScript("print(1)"))
+			check(studio)
+			local found = false
+			for _, finding in studio.modules.session.findings do found = found or finding.rule == "old-chat-system" end
+			equal(found, isOld)
+		end
+	end)
+
 	-- Fix, undo, redo ------------------------------------------------------------------------
 
 	local function applyFix(studio: any)
@@ -1002,6 +1032,7 @@ do
 		finish(edit)
 	end)
 	test("end to end", "players who appear far from a spawn, or fall, are reported", function()
+		-- "test-far-spawn" and "test-fell"
 		local edit = start(nil, onlyScript("print(1)"))
 		check(edit)
 		play(edit, function(studio)

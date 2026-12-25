@@ -29,8 +29,42 @@ impl Label {
     }
 }
 
+/// How often a rule should be right. `tests/accuracy/` compares this with what was counted.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Certainty {
+    /// At least 9 of 10 findings are real problems.
+    Sure,
+    /// At least 7 of 10 are.
+    Likely,
+    /// Only a reason to look: many of them are fine.
+    Look,
+}
+
+impl Certainty {
+    /// The share of findings that should be real problems, if the rule promises one.
+    pub fn promise(self) -> Option<f64> {
+        match self {
+            Self::Sure => Some(0.9),
+            Self::Likely => Some(0.7),
+            Self::Look => None,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Sure => "sure",
+            Self::Likely => "likely",
+            Self::Look => "look",
+        }
+    }
+}
+
 pub struct Rule {
     pub name: &'static str,
+    pub sure: Certainty,
+    /// The first version that has it.
+    pub since: &'static str,
+    /// A new rule starts switched off, until enough findings were judged: see `tests/accuracy/README.md`.
+    pub on: bool,
     pub label: Label,
     pub title: &'static str,
     pub why: &'static str,
@@ -67,6 +101,9 @@ pub fn later_todo(name: &str) -> &'static str {
 pub const RULES: &[Rule] = &[
     Rule {
         name: "unfiltered-text",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Fix,
         title: "Player text is shown without a filter",
         why: "Text a player typed reaches other players here, and this code doesn't filter it first. Roblox's rules require a filter.",
@@ -74,6 +111,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "old-chat-system",
+        sure: Certainty::Sure,
+        since: "0.1.0",
+        on: true,
         label: Label::Fix,
         title: "The game uses the old chat system",
         why: "Roblox's rules require chat between players to go through TextChatService.",
@@ -81,6 +121,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "client-amount",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Hack,
         title: "The player decides the amount",
         why: "The amount comes from the player's device. A hacker can change it and give themselves any amount they like.",
@@ -88,6 +131,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "client-delete",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Hack,
         title: "Players can delete anything in your game",
         why: "The player's device chooses what gets deleted, and nothing here checks that it's theirs. A hacker can use this to wipe your whole map.",
@@ -95,6 +141,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "hidden-code",
+        sure: Certainty::Look,
+        since: "0.1.0",
+        on: true,
         label: Label::Hidden,
         title: "Runs code you can't see here",
         why: "This line can load or run code that isn't in your game's scripts. Free models use this to hide back doors. Some admin tools also do it on purpose.",
@@ -102,6 +151,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "self-copy",
+        sure: Certainty::Look,
+        since: "0.1.0",
+        on: true,
         label: Label::Hidden,
         title: "This script copies itself",
         why: "Roblox viruses spread by copying themselves into other parts of a game. Normal scripts almost never do this.",
@@ -109,6 +161,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "off-screen-code",
+        sure: Certainty::Look,
+        since: "0.1.0",
+        on: true,
         label: Label::Hidden,
         title: "Code pushed out of sight",
         why: "There's a very long empty gap before this code, so you wouldn't see it unless you scrolled a long way. Harmful scripts hide this way.",
@@ -116,6 +171,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "scrambled-code",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Hidden,
         title: "Scrambled code or text",
         why: "This is written so that people can't read it. Harmful scripts often do this.",
@@ -123,6 +181,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "odd-name",
+        sure: Certainty::Look,
+        since: "0.1.0",
+        on: true,
         label: Label::Hidden,
         title: "Script with a suspicious name",
         why: "Its name is blank or is one that known Roblox viruses use, which makes it easy to miss.",
@@ -130,6 +191,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "free-item",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Hack,
         title: "Players may be able to take any item",
         why: "The player's device chooses which item to get, and no price or ownership check was found. A hacker can take everything.",
@@ -137,6 +201,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "client-hit",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Hack,
         title: "Players may be able to hit anyone, anywhere",
         why: "The player's device chooses who gets hurt, and no distance check was found. A hacker can hit everyone in the server at once.",
@@ -144,6 +211,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "client-kick",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Hack,
         title: "Any player may be able to kick others",
         why: "The player's device chooses who gets removed, and no admin check was found.",
@@ -151,6 +221,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "wrong-receipt",
+        sure: Certainty::Sure,
+        since: "0.1.0",
+        on: true,
         label: Label::Hack,
         title: "Paid items are given out in the wrong place",
         why: "Hackers can fake PromptProductPurchaseFinished and get paid items for free. Real buyers can also miss out if they leave.",
@@ -158,6 +231,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "missing-function",
+        sure: Certainty::Sure,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "Calls a function that doesn't exist",
         why: "The other script has no function with this name, so this line stops the script with an error.",
@@ -165,6 +241,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "wrong-call",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "Mixes up \".\" and \":\"",
         why: "The function was written for the other one, so every value lands in the wrong place. The script may stop with an error or do the wrong thing.",
@@ -172,6 +251,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "load-loop",
+        sure: Certainty::Sure,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "These scripts wait for each other to load",
         why: "Each one needs the next before it can finish loading, and it goes round in a circle. Roblox stops them with an error.",
@@ -179,6 +261,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "unheard-remote",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "Nothing listens to this message",
         why: "This sends a message to the server, but no script was found that receives it, so nothing will happen.",
@@ -186,6 +271,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "player-sent-twice",
+        sure: Certainty::Sure,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "The player is sent twice",
         why: "Roblox already tells the server which player sent a message. Sending the player too pushes every other value into the wrong place.",
@@ -193,6 +281,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "unprotected-save",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "Saving or loading can stop this script",
         why: "Roblox's save system sometimes fails. Without pcall, one failure stops the rest of this code, and players can lose progress.",
@@ -200,6 +291,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "ignored-load-error",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "A failed load looks like a new player",
         why: "This code never checks whether loading worked. If Roblox's save system fails, the player starts from zero, and saving then wipes their real progress.",
@@ -207,6 +301,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "no-shutdown-save",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "Progress may be lost when a server closes",
         why: "Players' data is saved when they leave, but nothing was found that saves it when the whole server shuts down.",
@@ -214,6 +311,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "client-stats",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "Only this player will see the change",
         why: "This changes a player's stats on their own device. The server and other players won't see it, and it won't be saved.",
@@ -221,6 +321,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "stacking-loop",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "Starts a new loop every time",
         why: "Each time a player joins or respawns, another copy of this loop starts and the old ones keep running. The game gets slower and slower.",
@@ -228,6 +331,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "invoke-client",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "The server can get stuck waiting",
         why: "InvokeClient waits for the player's device to answer. A hacker can never answer, and if the player leaves you get an error.",
@@ -235,6 +341,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "blank-filter",
+        sure: Certainty::Sure,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "This text filter now returns nothing",
         why: "Roblox turned off GetChatForUserAsync. It returns empty text, so players see a blank sign or name.",
@@ -242,6 +351,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "freezing-loop",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "Loop that never pauses",
         why: "This loop runs forever and no pause was found in it, so it can freeze the game or be stopped by Roblox.",
@@ -249,6 +361,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "no-minute-limit",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Check,
         title: "No one-minute limit found",
         why: "Signs, pet names and other typed text may only change once a minute per player. This code filters the text, but no time limit was found.",
@@ -256,6 +371,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "short-limit",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Check,
         title: "The wait may be shorter than a minute",
         why: "Text that other players can see may only change once a minute per player. This limit looks shorter than 60 seconds.",
@@ -263,6 +381,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "sends-data",
+        sure: Certainty::Sure,
+        since: "0.1.0",
+        on: true,
         label: Label::Check,
         title: "Sends information outside Roblox",
         why: "This sends data from your game to a website. That's normal for things like your own Discord logs, but harmful scripts use it to steal information.",
@@ -270,6 +391,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "old-chat-call",
+        sure: Certainty::Sure,
+        since: "0.1.0",
+        on: true,
         label: Label::Check,
         title: "Uses an old chat feature",
         why: "Some developers suspect old chat calls lead to takedowns. Roblox hasn't confirmed this.",
@@ -277,6 +401,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "admin-tool",
+        sure: Certainty::Look,
+        since: "0.1.0",
+        on: true,
         label: Label::Check,
         title: "Admin tool that may let people message each other",
         why: "Roblox counts messages between players or admins as chat. Older versions of admin tools may send them outside TextChatService.",
@@ -284,6 +411,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "unread-script",
+        sure: Certainty::Sure,
+        since: "0.1.0",
+        on: true,
         label: Label::Check,
         title: "This script couldn't be read",
         why: "Studio didn't let the plugin read it, or the check failed on it, so nothing in it was checked.",
@@ -291,6 +421,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "text-box",
+        sure: Certainty::Look,
+        since: "0.1.0",
+        on: true,
         label: Label::Check,
         title: "Players can type here",
         why: "If other players can see this text, it needs a filter and a one-minute limit.",
@@ -298,6 +431,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "feb-2027",
+        sure: Certainty::Sure,
+        since: "0.1.0",
+        on: true,
         label: Label::Soon,
         title: "May break when avatars change",
         why: "On February 18, 2027, all R15 avatars switch from Motor6D joints to AnimationConstraint joints. Code that looks for Motor6D won't find them, and changing C0 or C1 on them gives an error.",
@@ -305,6 +441,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "may-2027",
+        sure: Certainty::Sure,
+        since: "0.1.0",
+        on: true,
         label: Label::Later,
         title: "Stops working with the new chat system",
         why: "Roblox lists this as unsupported in the chat system that becomes mandatory in May 2027.",
@@ -312,6 +451,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "broken-script",
+        sure: Certainty::Sure,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "This script is broken",
         why: "Roblox can't read this script, so none of it runs.",
@@ -319,6 +461,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "failing-line",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "The script stops with an error here",
         why: "This line can't work. When the game reaches it, the rest of the script doesn't run.",
@@ -326,6 +471,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "no-spawn",
+        sure: Certainty::Sure,
+        since: "0.1.0",
+        on: true,
         label: Label::Check,
         title: "There is no working spawn",
         why: "No enabled SpawnLocation was found in Workspace, so Roblox puts players near the middle of the world, at (0, 100, 0). They may fall or land in the wrong place.",
@@ -333,6 +481,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "spawn-blocked",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "Something is in the way of this spawn",
         why: "A solid part fills the space above this spawn. Roblox then puts players on top of it, which can be a roof or the wrong floor.",
@@ -340,6 +491,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "spawn-in-void",
+        sure: Certainty::Sure,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "Players fall out of the world here",
         why: "This spawn is below the height where Roblox removes things that fell off the map, so players who appear here can't play.",
@@ -347,6 +501,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "spawn-without-team",
+        sure: Certainty::Sure,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "Nobody can use this spawn",
         why: "This spawn is only for one team colour, but no team in the game has that colour.",
@@ -354,6 +511,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "spawn-loose",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "This spawn can fall or be pushed away",
         why: "The spawn isn't anchored or attached to anything, so it moves when the game starts.",
@@ -361,6 +521,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "tool-handle",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "This tool can't be held",
         why: "The tool needs a part called Handle, but there is none directly inside it, so it doesn't work when a player equips it.",
@@ -368,6 +531,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "wrong-place-script",
+        sure: Certainty::Sure,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "This script never runs",
         why: "A LocalScript only runs for a player: in StarterPlayerScripts, StarterCharacterScripts, StarterGui, StarterPack or ReplicatedFirst. Here nothing happens.",
@@ -375,6 +541,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "test-error",
+        sure: Certainty::Sure,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "Stopped with an error during your playtest",
         why: "This isn't a guess: it happened while the game was running. Everything after this line in that part of the script didn't run.",
@@ -382,6 +551,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "test-far-spawn",
+        sure: Certainty::Look,
+        since: "0.1.0",
+        on: true,
         label: Label::Check,
         title: "A player didn't appear at a spawn",
         why: "During your playtest a player started far away from every spawn they can use.",
@@ -389,6 +561,9 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "test-fell",
+        sure: Certainty::Likely,
+        since: "0.1.0",
+        on: true,
         label: Label::Bug,
         title: "A player died or fell right after appearing",
         why: "During your playtest a player died or fell out of the world within a few seconds of appearing, before they could do much.",
