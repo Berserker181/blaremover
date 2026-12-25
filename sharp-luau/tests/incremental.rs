@@ -290,6 +290,64 @@ fn without_room_everything_is_done_again() {
     }
 }
 
+/// What follows from the whole game is kept by the position of each function, so the order of the functions counts too.
+#[test]
+fn functions_that_change_places() {
+    const TOP: &str = "local Saves = {}\nlocal store = game:GetService(\"DataStoreService\"):GetDataStore(\"Coins\")\n";
+    let save = |name: &str| format!("function Saves.{name}(player)\n\tstore:SetAsync(player.UserId, 5)\nend\n");
+    let (one, two) = (save("one"), save("two"));
+    let caller = "local Saves = require(script.Parent.Saves)\npcall(function()\n\tSaves.one(game.Players:GetPlayers()[1])\nend)";
+    let mut game = Followed::new(&[
+        ("Saves", &format!("{TOP}{one}{two}return Saves")),
+        ("Caller", caller),
+        ("Other", OTHER),
+        ("Sign", SIGN),
+    ]);
+    let line = |answer: &Answer| -> Vec<u32> {
+        let found = answer.findings.iter().filter(|found| found.rule.name == "unprotected-save");
+        found.map(|found| found.place.line).collect()
+    };
+    assert_eq!(line(&game.compare("the first check")), [7]);
+    game.change("Saves", &format!("{TOP}{two}{one}return Saves"));
+    assert_eq!(line(&game.compare("the other way round")), [4]);
+}
+
+/// Functions without a name have only their position.
+#[test]
+fn functions_without_a_name_that_change_places() {
+    const HUB: &str = "local Hub = {}\nlocal handlers, before = {}, {}\nfunction Hub.on(name, handler)\n\thandlers[name] = handler\nend\nfunction Hub.use(first)\n\ttable.insert(before, first)\nend\nscript.Hub.OnServerEvent:Connect(function(player, name, ...)\n\thandlers[name](player, ...)\nend)\nreturn Hub";
+    let first = "local Hub = require(script.Parent.Hub)\nHub.on(\"Say\", function(player, words)\n\tlocal clean = game.TextService:FilterStringAsync(words, player.UserId)\n\tworkspace.Sign.Label.Text = clean:GetNonChatStringForBroadcastAsync()\nend)";
+    let top = "local Hub = require(script.Parent.Hub)\nlocal last = 0\n";
+    let limit = "Hub.use(function(player)\n\tif os.clock() - last < 60 then return false end\n\tlast = os.clock()\nend)\n";
+    let other = "local all = { function()\n\tprint(1)\nend }\n";
+    let mut game = Followed::new(&[
+        ("First", first),
+        ("Hub", HUB),
+        ("Limits", &format!("{top}{limit}{other}")),
+        ("Other", OTHER),
+        ("Sign", SIGN),
+    ]);
+    assert_eq!(rules(&game.compare("the first check")), []);
+    game.change("Limits", &format!("{top}{other}{limit}"));
+    assert_eq!(rules(&game.compare("the other way round")), []);
+    // Only now somebody asks about the function at its new place.
+    game.change("First", &format!("{first}\n-- a note"));
+    assert_eq!(rules(&game.compare("a note in the script that asks")), []);
+}
+
+/// A way that goes from one script to another one shows both places, also if they have the same line and full name.
+#[test]
+fn a_way_between_two_scripts_with_one_name() {
+    let say = "script.Say.OnServerEvent:Connect(function(player, words) workspace.Said:Fire(words) end)";
+    let show = "workspace.Said.Event:Connect(function(words) workspace.Sign.Label.Text = words end)";
+    let mut game = Followed::new(&[("Main", say), ("Folder.Main", show), ("Other", OTHER), ("Sign", SIGN)]);
+    assert_eq!(game.compare("in two places").findings[0].path.len(), 2);
+    for path in ["Folder.Main", "Away.Main", "Folder.Main"] {
+        game.items[0].path = path.into();
+        assert_eq!(game.compare(path).findings[0].path.len(), 2, "{path}");
+    }
+}
+
 /// Old texts are thrown away from time to time, and that must not be noticed.
 #[test]
 fn thousands_of_edits_in_one_session() {

@@ -23,7 +23,7 @@ use super::facts::{Call, End, Pass, Record, Store};
 use super::learn::{learn, Learned};
 use super::side::Runs;
 use super::util::Set;
-use super::whole::{changed, number_cell, text_cell, Asker, Cell, Game, CHECK};
+use super::whole::{changed, has_same_functions, number_cell, text_cell, Asker, Cell, Game, CHECK};
 use super::{check_fix, check_one, mistakes, on_all_cores, parse, read, Finding, Mistake, Read, Script, STACK};
 use crate::budget::{within, Budget, Over};
 
@@ -434,7 +434,15 @@ impl<'a> Index<'a> {
                 changed(was, Some((is, &marks[..is.file.records.len()])), *number, &mut own);
             }
             let has_same_scripts = gone.is_empty() && was_at.iter().all(Option::is_some);
-            if own.is_empty() && has_same_scripts {
+            // What follows from the game is kept by the position of each function.
+            let has_same_functions = || {
+                let is_same = |told: &Told| {
+                    let was = told.was.as_ref().map(|(_, was)| was);
+                    was.is_some_and(|was| has_same_functions(was, &self.entries[told.is].learned))
+                };
+                told.iter().all(is_same)
+            };
+            if own.is_empty() && has_same_scripts && has_same_functions() {
                 make(Some(old.into_derived()))
             } else {
                 let solved = old.solved();

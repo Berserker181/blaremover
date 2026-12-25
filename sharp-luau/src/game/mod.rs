@@ -134,12 +134,11 @@ fn finding(scripts: &[Script], lines: &mut Lines, script: usize, problem: Proble
         Place { script, line, code: shorten(lines.text(source, line)) }
     };
     let rule = rule(problem.rule);
-    let name = |script: usize| scripts[script].path.or(scripts[script].name);
     let mut path: Vec<Place> = Vec::new();
     for step in &problem.trail {
         let from = if step.file == OWN { script } else { step.file as usize };
         // The same line twice says nothing new.
-        if path.last().is_none_or(|before| before.line != step.line || name(before.script) != name(from)) {
+        if path.last().is_none_or(|before| before.line != step.line || before.script != from) {
             path.push(place(from, step.line));
         }
     }

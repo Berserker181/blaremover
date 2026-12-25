@@ -817,6 +817,12 @@ pub fn changed(old: Option<(&Learned, &[u32])>, new: Option<(&Learned, &[u32])>,
     }
 }
 
+/// Do two versions of a script have the same functions in the same order, apart from the lines?
+pub fn has_same_functions(old: &Learned, new: &Learned) -> bool {
+    let (old, new) = (&old.file.records, &new.file.records);
+    old.len() == new.len() && old.iter().zip(new).all(|(old, new)| print(old) == print(new))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
