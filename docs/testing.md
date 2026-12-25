@@ -15,8 +15,8 @@ builds the plugin and runs every test that doesn't need Studio. It is the same a
 | `studio` | Makes the self-test for the real Studio, waits for you to open it, and counts its steps. Windows only | 3 min |
 | `conformance` | Luau's official scripts. `--only "calls gc"` runs some of them | 2 s |
 | `random` | Random clicks and edits in the plugin, 60,000 damaged scripts, and 15,000 damaged official ones. `--rounds N --seed N` | 1 min |
-| `accuracy` | The labelled examples in `tests/accuracy/`: right, false alarms and missed, for each rule | 1 s |
-| `bench` | Times and memory. `--large` goes up to 20,000 scripts, `--compare FILE` compares with an earlier `bench.json` | 1 min |
+| `accuracy` | How often each rule is right and what it misses: labelled examples and games, and 28 public projects that are downloaded once. See [tests/accuracy](../tests/accuracy/README.md) | 10 s, the first time some minutes |
+| `bench` | Times and memory. `--large` goes up to 20,000 scripts, `--compare FILE` compares with an earlier `bench.json`, and fails if something takes more than double | 1 min |
 | `overnight` | Constant garbage collection, new random numbers and edits, again and again. `--hours 8` | as long as you say |
 | `ci` | `full`, and also formatting, warnings of the compiler, and whether `dist/` is committed | 2 min |
 
@@ -67,7 +67,9 @@ Studio's. It refuses to run while another checker runs.
 | `tests/shared-tests.luau` | Parts of the plugin that need no window. They run in the stand-in and in the real Studio |
 | `tests/plugin-tests.luau` | The finished plugin in a stand-in for Studio (`tests/fake-studio.luau`), against the real checker: press this, expect that on screen |
 | `tests/studio-check.luau` | The finished plugin in the real Studio |
-| `tests/accuracy/` | Labelled examples: what should be found, and what the checks don't do yet |
+| `tests/accuracy/` | The accuracy lab: labelled examples, games and public projects. Its README explains it |
+| `sharp-luau/tests/work.rs` | How much a check does: scripts read, functions followed, and steps. The numbers have to be exactly the same |
+| `sharp-luau/tests/names.rs` | The names that saved settings and other programs depend on, in `tests/stable-names.json` |
 | `tests/tools-test.mjs` | The programs that count and judge the other tests |
 
 A new test goes next to its likes: `test(kind, name, body)`. Write it first, and see it fail.
@@ -153,5 +155,6 @@ pictures too: Studio can leave something out and still report it as shown. Remov
     node tests/run.mjs bench --compare OLD/bench.json
 
 The numbers are good to compare two versions on one computer. Times differ by some tens of percent on their own, so
-nothing fails because of them. `sharp-luau/benches/checker.rs` measures the checker, `tests/benchmark.luau` the plugin in
+`--compare` only fails when something takes more than double. `sharp-luau/tests/work.rs` counts the work instead, and
+notices any change. `sharp-luau/benches/checker.rs` measures the checker, `tests/benchmark.luau` the plugin in
 the stand-in, and the self-test prints times from the real Studio.

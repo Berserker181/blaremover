@@ -2,7 +2,7 @@
 // Run: node tests/tools-test.mjs
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -180,4 +180,12 @@ test("comparing a version with itself shows no difference, and an unknown one is
 	const none = run(["tests/compare.mjs", "no-such-version"]);
 	assert.notEqual(none.status, 0, none.stdout);
 	assert.notEqual(run(["tests/compare.mjs"]).status, 0);
+});
+
+test("nobody changed the unseen games or their labels", () => {
+	const holdout = join(root, "tests/accuracy/holdout");
+	const sums = readFileSync(join(holdout, "SHA256SUMS"), "utf8").trim().split(/\r?\n/).map((line) => line.split(/ +/).reverse());
+	const games = readdirSync(holdout).filter((name) => name.endsWith(".luau")).sort();
+	assert.deepEqual(games, sums.map(([name]) => name));
+	for (const [name, sum] of sums) assert.equal(sha256(readFileSync(join(holdout, name), "latin1").replaceAll("\r\n", "\n")), sum, name);
 });
