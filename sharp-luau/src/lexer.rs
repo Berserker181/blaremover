@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use crate::budget::Steps;
 use crate::diag::{Diagnostic, Severity, Span};
 use crate::number::parse_literal;
 
@@ -58,9 +59,9 @@ pub fn lex(source: &[u8]) -> Lexed {
     if source[lexer.pos..].starts_with(b"#!") {
         lexer.skip_line();
     }
-    let mut tokens = Vec::new();
+    let (mut tokens, steps) = (Vec::new(), Steps::default());
     loop {
-        crate::budget::tick();
+        steps.tick();
         lexer.skip_trivia();
         let start = lexer.pos;
         let tok = lexer.next();

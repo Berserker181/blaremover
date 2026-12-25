@@ -169,6 +169,27 @@ fn edit(n: usize, kind: &str) {
     );
 }
 
+/// Many scripts with the same text come into a small game that was checked before, as a pasted model full of copies.
+fn copies(n: usize) {
+    let text = "local part = script.Parent\npart.Touched:Connect(function(hit)\n\tprint(hit.Name)\nend)\n".repeat(10);
+    let copies: Game = (1..=n).map(|number| (format!("S{number}"), text.clone())).collect();
+    let few = game(25);
+    let (mut times, mut found) = (Vec::new(), 0);
+    for _ in 0..3 {
+        let server = Server::default();
+        let name = open(&server, &few);
+        answer(&server, &name);
+        for (index, part) in copies.chunks(60).enumerate() {
+            send(&server, &name, part, 100 + index * 60);
+        }
+        let (ms, last) = measure(1, |_| answer(&server, &name));
+        times.push(ms);
+        found = last;
+    }
+    times.sort_by(f64::total_cmp);
+    say("copies come in", n, times[1], found);
+}
+
 /// A fix in a game that was checked just now, as the plugin asks for it.
 fn fix_now(n: usize) {
     let mut game = game(n);
@@ -268,12 +289,15 @@ fn main() {
         match args.first().map(String::as_str) {
             Some("size") => size(number()),
             Some("edit") => edit(number(), args.get(2).map_or("edit", String::as_str)),
+            Some("copies") => copies(number()),
             Some("fix-now") => fix_now(number()),
             Some("fix") => fix(number()),
             Some("growth") => growth(number(), args.get(2).expect("of what")),
             Some("soak") => soak(number() as u64),
             _ => {
-                eprintln!("Usage: size N | edit N [KIND] | fix N | fix-now N | growth N WHAT | soak SECONDS");
+                eprintln!(
+                    "Usage: size N | edit N [KIND] | copies N | fix N | fix-now N | growth N WHAT | soak SECONDS"
+                );
                 std::process::exit(2);
             }
         }

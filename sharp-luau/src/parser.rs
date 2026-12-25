@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use crate::ast::*;
+use crate::budget::Steps;
 use crate::diag::{Diagnostic, LineMap, Severity, Span};
 use crate::lexer::{lex, Tok, Token};
 
@@ -22,6 +23,7 @@ const MAX_LOCALS: usize = 200;
 pub fn parse(source: &[u8]) -> Parsed {
     let lexed = lex(source);
     let mut parser = Parser {
+        steps: Steps::default(),
         tokens: lexed.tokens,
         index: 0,
         errors: lexed.errors,
@@ -75,6 +77,7 @@ struct Opener {
 }
 
 struct Parser {
+    steps: Steps,
     tokens: Vec<Token>,
     index: usize,
     errors: Vec<Diagnostic>,
@@ -108,7 +111,7 @@ impl Parser {
     }
 
     fn advance(&mut self) {
-        crate::budget::tick();
+        self.steps.tick();
         if self.index + 1 < self.tokens.len() {
             self.index += 1;
         }

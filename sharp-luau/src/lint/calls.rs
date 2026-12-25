@@ -108,7 +108,7 @@ fn literal(expr: Option<&Expr>) -> Option<&Rc<[u8]>> {
 
 impl Linter<'_> {
     pub(super) fn expr(&mut self, expr: &Expr) {
-        crate::budget::tick();
+        self.steps.tick();
         match &expr.kind {
             ExprKind::Global(name) => self.use_global(name, expr.span, Use::Read),
             ExprKind::Field(object, name, span) => {

@@ -585,6 +585,8 @@ elseif marker then
 				base = longest
 				connection:Disconnect()
 				print(string.format("CRC SIZE %d things, %d scripts: check %d ms, longest frame %d ms; quiet look %d ms, longest frame %d ms; doing nothing, longest frame %d ms", size[1], session.scripts, took * 1000, frame * 1000, quiet * 1000, quietFrame * 1000, base * 1000))
+				-- It takes 0.2 and 0.6 s. A version that needed 7 s passed every other test.
+				assert(took < size[2] / 2000 + 1, `checking {session.scripts} scripts took {took} s`)
 				folder:Destroy()
 				task.wait(1)
 				settingsStore.values.watch = true

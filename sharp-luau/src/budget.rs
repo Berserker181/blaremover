@@ -48,6 +48,9 @@ pub enum Over {
 /// How many steps may pass between two looks at the clock.
 const LOOK: u64 = 128;
 
+/// How many small steps are told at once. They take some nanoseconds each.
+const TOGETHER: u32 = 1024;
+
 thread_local! {
     static BUDGET: RefCell<Option<Arc<Budget>>> = const { RefCell::new(None) };
     static STEPS: Cell<u64> = const { Cell::new(0) };
@@ -77,11 +80,35 @@ pub fn shared<R>(work: impl FnOnce() -> R) -> R {
     result
 }
 
-/// One small step of a check.
+/// One step of a check. For what happens thousands of times in a script, use [`Steps`].
 pub fn tick() {
-    let steps = STEPS.get() + 1;
-    STEPS.set(steps);
-    if steps.is_multiple_of(LOOK) {
+    add(1);
+}
+
+/// Counts the small steps of one reader or walker, and tells the check about many at once: a value that belongs to a
+/// thread is slow to reach in the program for Windows.
+#[derive(Clone, Debug, Default)]
+pub struct Steps(Cell<u32>);
+
+impl Steps {
+    #[inline]
+    pub fn tick(&self) {
+        let steps = self.0.get() + 1;
+        if steps == TOGETHER {
+            self.0.set(0);
+            add(TOGETHER.into());
+        } else {
+            self.0.set(steps);
+        }
+    }
+}
+
+fn add(more: u64) {
+    #[cfg(test)]
+    tests::TOUCHED.set(tests::TOUCHED.get() + 1);
+    let before = STEPS.get();
+    STEPS.set(before + more);
+    if before / LOOK != (before + more) / LOOK {
         look();
     }
 }
@@ -100,5 +127,27 @@ fn look() {
     if let Some(over) = over {
         // This isn't a mistake, so nothing is printed.
         resume_unwind(Box::new(over));
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::cell::Cell;
+
+    thread_local!(pub static TOUCHED: Cell<u64> = const { Cell::new(0) });
+
+    /// In the program for Windows, each look at a value of a thread takes so long that a check took 12 times as long
+    /// when every small step did it. On Linux nobody would notice.
+    #[test]
+    fn small_steps_are_counted_together() {
+        let lines = 2000;
+        let source = "local part = script.Parent\npart.Touched:Connect(function(hit)\n\tprint(hit.Name)\nend)\n"
+            .repeat(lines / 4);
+        let script = crate::game::Script { name: Some("A"), path: Some("A"), source: &source, ..Default::default() };
+        TOUCHED.set(0);
+        crate::game::check(&[script], &[]);
+        let touched = TOUCHED.get();
+        assert!(touched > 0, "nothing was counted");
+        assert!(touched < 10 * lines as u64, "{touched} times for {lines} lines");
     }
 }

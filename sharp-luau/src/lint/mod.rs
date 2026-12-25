@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::ast::*;
+use crate::budget::Steps;
 use crate::diag::{Diagnostic, LineMap, Severity, Span};
 use infer::Type;
 use roblox::{api, closest, Api};
@@ -187,6 +188,7 @@ impl LocalFacts {
 }
 
 struct Linter<'a> {
+    steps: Steps,
     ast: &'a Ast,
     api: &'static Api,
     lines: LineMap,
@@ -215,6 +217,7 @@ struct Linter<'a> {
 impl<'a> Linter<'a> {
     fn new(source: &[u8], ast: &'a Ast) -> Self {
         let mut linter = Self {
+            steps: Steps::default(),
             ast,
             api: api(),
             lines: LineMap::new(source),
@@ -432,7 +435,7 @@ impl<'a> Linter<'a> {
     }
 
     fn stat(&mut self, stat: &Stat) {
-        crate::budget::tick();
+        self.steps.tick();
         match &stat.kind {
             StatKind::Local { vars, values } => {
                 values.iter().for_each(|value| self.expr(value));

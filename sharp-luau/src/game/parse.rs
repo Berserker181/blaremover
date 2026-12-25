@@ -6,6 +6,7 @@ use std::sync::Arc;
 use super::facts::{self, At, Call, File, Key, Listener, Need, Record};
 use super::token::{tokenize, Kind, Token};
 use super::util::{self, has_any, is_money, is_player_name, starts_can, starts_has, Map, Set, Words};
+use crate::budget::Steps;
 
 /// The first and last token of a value.
 #[derive(Clone, Copy, Debug)]
@@ -57,6 +58,7 @@ pub struct Parsed<'a> {
     pub module: Option<&'a str>,
     /// Its code was left out, because nobody writes code like that and it would take for ever.
     pub too_deep: bool,
+    steps: Steps,
     tokens: Vec<Token<'a>>,
     words: Vec<Words>,
     ends: Vec<u32>,
@@ -368,7 +370,7 @@ impl<'a> Parsed<'a> {
     #[inline]
     pub fn code(&self, index: At) -> &'a str {
         // Everything that walks through code comes by here.
-        crate::budget::tick();
+        self.steps.tick();
         match self.token(index) {
             Some(token) if token.kind != Kind::Text => token.value,
             _ => "",
@@ -467,6 +469,7 @@ impl<'a> Parsed<'a> {
         }
         let size = tokens.len() + 1;
         let mut parsed = Self {
+            steps: Steps::default(),
             source,
             module,
             too_deep: false,

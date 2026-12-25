@@ -247,3 +247,12 @@ The numbers are good to compare two versions on one computer. Times differ by so
 `--compare` only fails when something takes more than double. `sharp-luau/tests/work.rs` counts the work instead, and
 notices any change. `sharp-luau/benches/checker.rs` measures the checker, `tests/benchmark.luau` the plugin in
 the stand-in, and the self-test prints times from the real Studio.
+
+**Measure the program for Windows too.** Something that is quick on Linux can be slow there: a value that belongs to a
+thread (`thread_local!`) made every check many times slower, and no test on Linux saw it. With Wine and mingw-w64:
+
+    cargo build --release --target x86_64-pc-windows-gnu --bench checker
+    env -i PATH="$PATH" HOME=/tmp/wine WINEDEBUG=-all wine target/x86_64-pc-windows-gnu/release/**/checker-*.exe copies 5000
+
+Compare with an older version in the same Wine. It isn't Windows, so the real Studio has the last word: its self-test fails
+if checking 5,000 scripts takes more than 3.5 seconds.

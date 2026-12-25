@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+use crate::budget::Steps;
+
 type Names<T> = HashMap<&'static str, T>;
 
 /// A deprecated name holds what replaces it, or an empty text.
@@ -156,10 +158,11 @@ pub fn closest<'a>(name: &str, candidates: impl IntoIterator<Item = &'a str>) ->
         3..=7 => 1,
         _ => 2,
     };
+    let steps = Steps::default();
     candidates
         .into_iter()
         .filter_map(|candidate| {
-            crate::budget::tick();
+            steps.tick();
             let distance = if candidate.eq_ignore_ascii_case(name) { 0 } else { distance(name, candidate) };
             (candidate != name && distance <= limit).then_some((distance, candidate))
         })

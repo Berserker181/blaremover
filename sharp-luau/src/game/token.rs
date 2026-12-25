@@ -1,6 +1,8 @@
 //! Splits Luau source into tokens, so that the checks never react to comments
 //! or to words inside strings. It reads damaged code too, and never fails.
 
+use crate::budget::Steps;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Name,
@@ -38,8 +40,9 @@ struct Reader<'a> {
 pub fn tokenize(source: &str) -> Vec<Token<'_>> {
     let mut reader =
         Reader { source, bytes: source.as_bytes(), at: 0, line: 1, tokens: Vec::new(), braces: Vec::new() };
+    let steps = Steps::default();
     while reader.at < source.len() {
-        crate::budget::tick();
+        steps.tick();
         reader.next();
     }
     reader.tokens
