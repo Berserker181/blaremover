@@ -81,7 +81,7 @@ local Random = { new = function(seed: number): any
 end }
 local Vector3 = { new = newVector }
 
--- `options`: files (what settings are saved in), game (its number), name, legacyChat, running, server.
+-- `options`: files (what settings are saved in), game (its number), name, legacyChat, running, server, startsAt (what the clock shows).
 local function newStudio(options: any?): any
 	local set = options or {}
 	local studio: any = { files = set.files or {}, writes = 0, connections = 0, requests = {}, latency = 0.01, programRuns = true, clockCost = 0, errors = {}, colors = 0 }
@@ -373,6 +373,27 @@ local function newStudio(options: any?): any
 	studio.setRunning = function(on) set.running = on end
 	services.TextService = { GetTextBoundsAsync = function() return { X = 7, Y = 14 } end }
 	services.ScriptContext = { Error = signal() }
+	-- Studio keeps the newest 512 lines of the output.
+	local output: { any } = {}
+	function studio.log(message: string, kind: string)
+		table.insert(output, { message = message, messageType = fakeEnum.MessageType[kind], timestamp = studio.globals.os.time() })
+		if #output > 512 then table.remove(output, 1) end
+	end
+	services.LogService = { GetLogHistory = function() return table.clone(output) end }
+	-- A script of the game stops with an error, at one or more lines: `{ { where, line } }`. The output gets it too.
+	function studio.scriptFails(message: string, places: { any }?, source: any?)
+		studio.log(message, "MessageError")
+		local trace = ""
+		if places then
+			studio.log("Stack Begin", "MessageInfo")
+			for _, place in places do
+				studio.log(`Script '{place[1]}', Line {place[2]}`, "MessageInfo")
+				trace ..= `{place[1]}, line {place[2]}\n`
+			end
+			studio.log("Stack End", "MessageInfo")
+		end
+		services.ScriptContext.Error.fire(message, trace, source)
+	end
 	local activeChanged, active = signal(), nil
 	services.StudioService = setmetatable({ GetPropertyChangedSignal = function(_, name)
 		assert(name == "ActiveScript")
@@ -543,7 +564,7 @@ local function newStudio(options: any?): any
 		os = { clock = function()
 			now += studio.clockCost
 			return if studio.realTime then realClock() else now
-		end },
+		end, time = function() return math.floor(1_800_000_000 + (set.startsAt or 0) + now) end },
 		Instance = { new = function(name) return new(name) end },
 		Vector3 = Vector3,
 		CFrame = { new = function(position) return { Position = position } end },

@@ -1,6 +1,7 @@
 -- The part that runs inside a playtest: it notes errors, and players who appear in the wrong place.
 -- It only looks. The checker program carries the news to the plugin in the window where the game is made.
 
+local LogService = game:GetService("LogService")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local ScriptContext = game:GetService("ScriptContext")
@@ -18,6 +19,7 @@ local SEND_EVERY = 0.5
 local SETTLE, NEAR, NEAR_HEIGHT = 0.5, 12, 30
 local EARLY = 5
 local LONGEST_NOTE = 300
+local ROOM = 10
 
 -- The same name in the playtest and in the window where the game is made.
 function Playtest.place(): string
@@ -42,6 +44,27 @@ function Playtest.readError(message: string, trace: string, source: Instance?): 
 		return nil
 	end
 	return { rule = "test-error", where = where, line = tonumber(line), note = string.sub(note, 1, LONGEST_NOTE) }
+end
+
+-- The game's scripts start before the plugins, so their first errors have no listener yet. The output still has them:
+-- the error, then "Stack Begin", a line for each place, and "Stack End". Studio keeps the newest 512 lines.
+local function readOutput(tell: (string, string) -> ())
+	local lines = LogService:GetLogHistory()
+	for index, line in lines do
+		if line.messageType == Enum.MessageType.MessageError then
+			local trace = {}
+			if lines[index + 1] and lines[index + 1].message == "Stack Begin" then
+				for next = index + 2, #lines do
+					local where, number = string.match(lines[next].message, "^Script '(.*)', Line (%d+)")
+					if not where then
+						break
+					end
+					table.insert(trace, `{where}, line {number}`)
+				end
+			end
+			tell(line.message, table.concat(trace, "\n"))
+		end
+	end
 end
 
 -- The nearest spawn this player can use, and how far away it is on the ground and in height.
@@ -92,6 +115,18 @@ local function watchCharacter(player: Player, character: Model, tell: (any) -> (
 	end
 end
 
+-- Which of these events are from the playtest that started at this time. Older ones can be left over when nobody
+-- fetched them. Studio says a little late that a playtest started, so there is room before it.
+function Playtest.since(events: { any }, started: number): { any }
+	local new = {}
+	for _, event in events do
+		if type(event) == "table" and (tonumber(event.at) or started) >= started - ROOM then
+			table.insert(new, event)
+		end
+	end
+	return new
+end
+
 function Playtest.watch(cleaner: Cleaner.Cleaner)
 	local place = Playtest.place()
 	local waiting: { any } = {}
@@ -106,16 +141,20 @@ function Playtest.watch(cleaner: Cleaner.Cleaner)
 		if not seen[key] and count < MOST_EVENTS then
 			seen[key] = true
 			count += 1
+			event.at = os.time()
 			table.insert(waiting, event)
 		end
 	end
 
-	cleaner:listen(ScriptContext.Error, function(message, trace, source)
+	local function tellError(message: string, trace: string, source: Instance?)
 		local event = Playtest.readError(message, trace, source)
 		if event then
 			tell(event)
 		end
-	end)
+	end
+	-- First listen, then look back, so that nothing is missed in between. An error that is in both is told once.
+	cleaner:listen(ScriptContext.Error, tellError)
+	pcall(readOutput, tellError)
 	-- The game's own copy of the players is on the server. Looking at them twice would tell everything twice.
 	if RunService:IsServer() then
 		local function watchPlayer(player: any)

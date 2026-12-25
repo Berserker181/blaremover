@@ -535,16 +535,19 @@ else
 		return game:GetService("StudioTestService" :: any) :: any
 	end)
 	if found then
+		local started = os.time()
 		cleaner:listen(StudioTestService:GetPropertyChangedSignal("EditModeActive"), function()
 			if not settingsStore:get("playtest") then
 				return
 			end
-			if StudioTestService.EditModeActive then
-				task.wait(1) -- The last news may still be on its way.
+			if not StudioTestService.EditModeActive then
+				started = os.time()
+				return
 			end
-			local ok, events = pcall(Program.reports, Playtest.place())
-			-- At the start this only throws away what is left of an older playtest.
-			if not ok or not StudioTestService.EditModeActive or #events == 0 then
+			task.wait(1) -- The last news may still be on its way.
+			local ok, answer = pcall(Program.reports, Playtest.place())
+			local events = if ok then Playtest.since(answer, started) else {}
+			if #events == 0 then
 				return
 			end
 			while busy do
