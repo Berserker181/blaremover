@@ -18,8 +18,8 @@ function Paths.of(object: Instance): string
 	return table.concat(names, ".")
 end
 
--- The same for many objects at once: what is in one folder shares the name of it. Only good for as long as nothing gets
--- another name or place.
+-- The same for many objects at once: what is in one folder shares the name of it. It doesn't see a folder that gets
+-- another name or place later on, so make a new one for each look.
 function Paths.finder(): (Instance) -> string
 	local known: { [Instance]: string } = {}
 	local function find(object: Instance): string

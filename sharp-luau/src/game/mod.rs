@@ -30,6 +30,7 @@ pub mod work;
 
 use std::cell::OnceCell;
 use std::num::NonZero;
+use std::panic::resume_unwind;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -102,13 +103,20 @@ fn on_all_cores<T: Send, R: Send>(items: Vec<T>, work: impl Fn(T) -> R + Sync) -
         work::hand_in();
     };
     std::thread::scope(|scope| {
-        for _ in 1..threads {
+        let start = |_| {
             // Deeply nested code needs a deep stack.
             let thread = std::thread::Builder::new().stack_size(STACK);
             // With fewer threads the rest of them do the work.
-            let _ = thread.spawn_scoped(scope, run);
-        }
+            thread.spawn_scoped(scope, run).ok()
+        };
+        let helpers: Vec<_> = (1..threads).filter_map(start).collect();
         run();
+        // Letting go of a thread in the moment in which it ends can crash in the C library of Linux, so wait for each.
+        for helper in helpers {
+            if let Err(mistake) = helper.join() {
+                resume_unwind(mistake);
+            }
+        }
     });
     let result = |slot: Mutex<(Option<T>, Option<R>)>| slot.into_inner().expect("no thread stopped").1;
     slots.into_iter().map(|slot| result(slot).expect("every item was done")).collect()

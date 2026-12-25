@@ -208,8 +208,10 @@ struct Index<'a> {
     entries: Vec<Entry<'a>>,
     game: Option<Game<'a>>,
     asset_numbers: Arc<Set<String>>,
-    /// More is kept than was allowed.
+    /// More is kept than was allowed, and more than a new start would need.
     is_over: bool,
+    /// How much was kept after the first check. A new start can't do with less.
+    least: Option<usize>,
     /// What the last change was, for the tests.
     #[cfg(test)]
     last: each_kind::Last,
@@ -229,6 +231,7 @@ impl<'a> Index<'a> {
             game: None,
             asset_numbers: Arc::default(),
             is_over: false,
+            least: None,
             #[cfg(test)]
             last: each_kind::Last::default(),
         }
@@ -275,7 +278,10 @@ impl<'a> Index<'a> {
         let reads = self.update(items, numbers.into_iter().collect(), budget, &mut counts)?;
         self.check_due(reads, budget, &mut counts)?;
         counts.memory = self.memory();
-        self.is_over = counts.memory > budget.memory;
+        // A game that is too large for the limit is as large after a new start. Without this, each edit in such a game
+        // would be a complete check.
+        let least = *self.least.get_or_insert(counts.memory);
+        self.is_over = counts.memory > budget.memory.max(least + least / 4);
         counts.took = started.elapsed();
         if timings::is_on() {
             timings::stores(self.stores());

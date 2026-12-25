@@ -392,6 +392,8 @@ function Session.update(self: Session, changed: { [Instance]: boolean }, step: (
 	for target in changed do
 		self.changed[target] = true
 	end
+	-- A folder can get another name during a pause. Like any script that this loop has already passed, what is in it
+	-- then follows with the next look.
 	local pathOf = Paths.finder()
 	for _, item in self.known do
 		pause()

@@ -59,8 +59,8 @@ function Paths.of(object: Instance): string
 	return table.concat(names, ".")
 end
 
--- The same for many objects at once: what is in one folder shares the name of it. Only good for as long as nothing gets
--- another name or place.
+-- The same for many objects at once: what is in one folder shares the name of it. It doesn't see a folder that gets
+-- another name or place later on, so make a new one for each look.
 function Paths.finder(): (Instance) -> string
 	local known: { [Instance]: string } = {}
 	local function find(object: Instance): string
@@ -1759,6 +1759,8 @@ function Session.update(self: Session, changed: { [Instance]: boolean }, step: (
 	for target in changed do
 		self.changed[target] = true
 	end
+	-- A folder can get another name during a pause. Like any script that this loop has already passed, what is in it
+	-- then follows with the next look.
 	local pathOf = Paths.finder()
 	for _, item in self.known do
 		pause()

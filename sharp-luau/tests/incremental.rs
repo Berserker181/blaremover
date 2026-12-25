@@ -277,17 +277,32 @@ fn game_of_handlers(count: usize) -> String {
     (0..count).map(|n| format!("r{n}.OnServerEvent:Connect(function(p, a) one.two(a) t[a](p) end)\n")).collect()
 }
 
+/// Starting again only helps against what piled up. A game that is too large on its own is as large afterwards, and each
+/// edit in it would take as long as the first check.
 #[test]
-fn without_room_everything_is_done_again() {
+fn without_room_everything_is_done_again_if_that_helps() {
     let mut game = signs();
-    for round in 0..3 {
-        game.change("Other", &format!("return {round}"));
+    let mut check = |source: &str| {
+        game.change("Other", source);
         let mut budget = Budget::default();
         budget.memory = 1;
         let answer = game.session.check(game.items.clone(), Vec::new(), budget.into()).expect("not cancelled");
-        assert!(answer.counts.is_complete);
         assert_eq!(rules(&answer), [(3, "unfiltered-text")]);
+        (answer.counts.is_complete, answer.counts.memory)
+    };
+    let (is_complete, small) = check("return 0");
+    assert!(is_complete, "the first check");
+    for round in 1..4 {
+        let (is_complete, now) = check(&format!("return {round}"));
+        assert!(!is_complete && now < small + small / 4, "a small edit, {now} after {small}");
     }
+    // Much more than at the start: the next check starts again, and that is the new measure.
+    let function = |n| format!("function t.f{n}(a) return print(a) end\n");
+    let much = |count: usize| format!("local t = {{}}\n{}return t", (0..count).map(function).collect::<String>());
+    let (is_complete, large) = check(&much(200));
+    assert!(!is_complete && large > 2 * small, "{large} after {small}");
+    assert!(check(&much(201)).0, "it grew");
+    assert!(!check(&much(202)).0, "it didn't grow since then");
 }
 
 /// What follows from the whole game is kept by the position of each function, so the order of the functions counts too.
