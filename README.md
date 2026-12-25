@@ -19,12 +19,12 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Windows-one%20download-0078d4?style=flat" alt="Windows: one download">
   <img src="https://img.shields.io/badge/price-free-16a34a?style=flat" alt="Free">
-  <a href="https://github.com/Berserker181/blaremover/stargazers"><img src="https://img.shields.io/github/stars/Berserker181/blaremover?style=flat&amp;logo=github" alt="Stars on GitHub"></a>
-  <a href="https://github.com/Berserker181/blaremover/commits/main"><img src="https://img.shields.io/github/last-commit/Berserker181/blaremover?style=flat" alt="Last update"></a>
+  <a href="https://github.com/Berserker181/chat-rule-checker/stargazers"><img src="https://img.shields.io/github/stars/Berserker181/chat-rule-checker?style=flat&amp;logo=github" alt="Stars on GitHub"></a>
+  <a href="https://github.com/Berserker181/chat-rule-checker/commits/main"><img src="https://img.shields.io/github/last-commit/Berserker181/chat-rule-checker?style=flat" alt="Last update"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Berserker181/blaremover/raw/main/dist/ChatRuleChecker.exe"><b>⬇ Download for Windows</b></a>
+  <a href="https://github.com/Berserker181/chat-rule-checker/raw/main/dist/ChatRuleChecker.exe"><b>⬇ Download for Windows</b></a>
 </p>
 
 - **Fast.** A program written in Rust does the checking: 2,000 scripts in about a second.
@@ -126,11 +126,11 @@ These are real results for a small example game, shortened to fit. In Studio you
 
 ## Download
 
-1. Click [**Download ChatRuleChecker.exe**](https://github.com/Berserker181/blaremover/raw/main/dist/ChatRuleChecker.exe). It is one file, for Windows. On a Mac, [see below](#on-a-mac).
+1. Click [**Download ChatRuleChecker.exe**](https://github.com/Berserker181/chat-rule-checker/raw/main/dist/ChatRuleChecker.exe). It is one file, for Windows. On a Mac, [see below](#on-a-mac).
 2. Open the file. It puts the plugin into Roblox Studio for you.
 3. Click **OK** in the message. The checker keeps running in the background, without a window.
 
-Windows may warn that it doesn't know who made the program, because it isn't signed. If a warning names a virus or a threat, don't run the file, and [tell us](https://github.com/Berserker181/blaremover/issues).
+Windows may warn that it doesn't know who made the program, because it isn't signed. If a warning names a virus or a threat, don't run the file, and [tell us](https://github.com/Berserker181/chat-rule-checker/issues).
 
 ## Tutorial: check your first game
 
