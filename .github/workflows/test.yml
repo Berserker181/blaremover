@@ -7,8 +7,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# The commit is part of the name, so that starting an older run again never stops the run of a newer commit.
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 env:
   RUST: 1.100.1
