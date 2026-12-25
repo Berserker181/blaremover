@@ -86,6 +86,7 @@ local function service(name) services[name] = new(name, name, game) return servi
 for _, name in { "Workspace", "ReplicatedFirst", "ReplicatedStorage", "ServerScriptService", "ServerStorage", "StarterGui", "StarterPack", "StarterPlayer", "Chat", "TextChatService", "Lighting", "SoundService", "Teams" } do service(name) end
 services.TextChatService.ChatVersion = Enum.ChatVersion.LegacyChatService
 services.RunService = { IsRunning = function() return running end }
+services.TextService = { GetTextBoundsAsync = function() return { X = 7, Y = 14 } end }
 services.Selection = { Set = function(_, list) selected = list[1] end }
 -- Requests go to the real checker program: tests/plugin.rs answers every yield.
 local Json = require("./Json")

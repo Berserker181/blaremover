@@ -280,6 +280,7 @@ end)()
 
 local ScriptEditorService = game:GetService("ScriptEditorService")
 local TextChatService = game:GetService("TextChatService")
+local TextService = game:GetService("TextService")
 local RunService = game:GetService("RunService")
 
 local Program = ProgramModule
@@ -337,10 +338,6 @@ local function newText(className: string, text: string, size: number, parent: In
 	label.TextYAlignment = Enum.TextYAlignment.Top
 	label.LayoutOrder = order
 	label.Text = text
-	-- Studio picks the height before it takes the card's padding off the width, which can be a line too few.
-	label:GetPropertyChangedSignal("TextBounds"):Connect(function()
-		label.Size = UDim2.new(1, 0, 0, label.TextBounds.Y)
-	end)
 	label.Parent = parent
 	useTheme(label, "TextColor3", Enum.StudioStyleGuideColor.MainText)
 	return label
@@ -734,7 +731,20 @@ local function isSuspiciousName(name: string): boolean
 	return not string.find(name, "%S") or table.find(VIRUS_NAMES, string.lower(name)) ~= nil
 end
 
+-- Studio loads a font when it's first used, and doesn't measure a text again when the font arrives, so
+-- the first results could be cut off.
+local function loadFonts()
+	for _, font in { Enum.Font.SourceSans, Enum.Font.SourceSansBold, Enum.Font.Code } do
+		pcall(function()
+			local params = Instance.new("GetTextBoundsParams")
+			params.Text, params.Font, params.Size, params.Width = "a", Font.fromEnum(font), 14, 100
+			TextService:GetTextBoundsAsync(params)
+		end)
+	end
+end
+
 local function scan()
+	loadFonts()
 	ignored = plugin:GetSetting(IGNORED) or {}
 	-- Ask this first, so that nobody waits for the reading if the program isn't there.
 	local name = Program.start()
