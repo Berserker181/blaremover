@@ -44,4 +44,32 @@ const plugin = own(read("dist/ChatRuleChecker.luau"));
 const modules = [...plugin.matchAll(/^local (\w+)Module = /gm)].map(([, name]) => `${name} = ${name}Module`);
 const parts = [plugin, read("tests/runner.luau"), `local P = { ${modules.join(", ")}, session = session }`, own(read("tests/shared-tests.luau")), read("tests/studio-check.luau")];
 writeFileSync(join(out, "SelfTest.rbxmx"), file([item("Script", "ChatRuleCheckerSelfTest", parts.join("\n"))]));
+
+// A second game and plugin that only look at the window. See studio-look.luau.
+const change = (text, from, to) => {
+	if (!(typeof from === "string" ? text.includes(from) : from.test(text))) throw new Error(`The plugin no longer has ${from}`);
+	return text.replaceAll(from, to);
+};
+let look = plugin.replaceAll('"ChatRuleCheckerSelfTest_', '"ChatRuleCheckerLook_').replaceAll('"ChatRuleChecker"', '"ChatRuleCheckerLook"');
+// In a window of its own, with room for a small, a normal and a wide panel.
+look = change(look, "Enum.InitialDockState.Right, false, false, 380, 560,", "Enum.InitialDockState.Float, true, true, 740, 720,");
+look = change(look, 'widget.Title = "Chat Rule Checker"', 'widget.Title = "Chat Rule Checker look"');
+look = change(look, "settings().Studio.ThemeChanged", "lookThemeChanged.Event");
+look = change(look, "settings().Studio.Theme", "lookTheme");
+// A script can't press a button, so what a press does is noted down.
+look = change(look, /(\w+)\.Activated:Connect\(/g, "noteDown(lookPressable, $1, $1.Activated, ");
+look = change(look, /(\w+)\.MouseEnter:Connect\(/g, "noteDown(lookHoverable, $1, $1.MouseEnter, ");
+const helpers = `local lookTheme, lookThemeChanged = settings().Studio.Theme, Instance.new("BindableEvent")
+local lookPressable: any, lookHoverable: any = setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
+local function noteDown(list: any, object: any, event: any, work: any)
+	list[object] = list[object] or {}
+	table.insert(list[object], work)
+	return event:Connect(work)
+end
+local function setLookTheme(theme: any)
+	lookTheme = theme
+	lookThemeChanged:Fire()
+end`;
+writeFileSync(join(out, "LookTest.rbxmx"), file([item("Script", "ChatRuleCheckerLookTest", [helpers, look, read("tests/studio-look.luau")].join("\n"))]));
+writeFileSync(join(out, "LookGame.rbxlx"), file([item("ServerScriptService", "ServerScriptService", "", items.join("\n")), item("ServerStorage", "ServerStorage", "", item("Folder", "ChatRuleCheckerLookPlace"))]));
 console.log(`Wrote TestGame.rbxlx (${Object.keys(scripts).length} scripts) and SelfTest.rbxmx to ${out}`);

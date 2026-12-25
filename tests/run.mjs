@@ -110,8 +110,8 @@ function cargoTest(name, args, { ignored = [], look, ...more } = {}) {
 	});
 }
 
-// These need files or time, and have their own steps.
-const HAVE_THEIR_OWN_STEP = ["the_self_test_passes_in_the_stand_in", "benchmark"];
+// These need files or time. They have their own steps, or, for "pictures", a program of their own: tests/panel-pictures.mjs.
+const HAVE_THEIR_OWN_STEP = ["the_self_test_passes_in_the_stand_in", "benchmark", "pictures"];
 
 // What the kinds of tests are made of ---------------------------------------------------------------------------------
 
@@ -233,7 +233,17 @@ function damaged(name, rounds, seed, more = {}) {
 	});
 }
 
+/** Random work with the plugin, four games at a time, compared with a fresh check. */
+async function clicks(rounds, seed) {
+	for (let round = 0; round < rounds; round++) {
+		const first = (seed + round * 4) % 2 ** 31;
+		const passed = await cargoTest(`random work with the plugin, from seed ${first}`, ["--test", "plugin", "the_plugin_passes_its_tests", "--", "--nocapture"], { env: { CRC_SEED: `${first}`, CRC_ONLY: "random actions" } });
+		if (!passed) console.log(`         Repeat it with CRC_SEED=${first} CRC_ONLY="random actions"`);
+	}
+}
+
 async function random(rounds, seed) {
+	await clicks(Math.ceil(rounds / 10_000), seed);
 	await damaged("damaged scripts", rounds, seed);
 	const { problem, folder } = luauScripts();
 	if (problem) note("damaged official scripts", "NOT RUN", problem);

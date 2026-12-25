@@ -21,8 +21,6 @@ local VERSION = "2.0"
 local SECONDS_PER_STEP, SECONDS_PER_QUIET_STEP = 0.03, 0.005
 -- How often to look for what Studio doesn't tell, such as a new name. Looking may take a tenth of the time at most.
 local LOOK_EVERY, LOOK_SHARE = 3, 10
--- How long the answer to a click stays, when the list is updated right after it.
-local SECONDS_TO_READ = 10
 -- What makes a model that was just added worth a warning.
 local MODEL_LABELS = { ["Hidden code"] = true, ["Hackable"] = true }
 local MOST_MODELS = 5
@@ -52,6 +50,8 @@ local window
 -- One thing at a time ----------------------------------------------------------
 
 local busy, isQuiet, isWaiting, cancelled = false, false, false, false
+local STOPPED = "Stopped."
+local check
 local lastProblem = "none" -- For the details that somebody can send when asking for help.
 
 -- Runs something that takes a while. An error ends up on screen. Returns false if something else is running.
@@ -75,14 +75,20 @@ local function run(work: () -> (), quiet: boolean?): boolean
 	end
 	if not ok then
 		lastProblem = tostring(problem)
-		window.say(lastProblem)
+		if lastProblem == STOPPED then
+			window.say(lastProblem, "info")
+		elseif string.find(lastProblem, Program.NOT_RUNNING, 1, true) then
+			window.say(lastProblem, "error", { text = "Try again", onClick = check })
+		else
+			window.say(lastProblem, "error")
+		end
 	end
 	return true
 end
 
 local function stopIfCancelled()
 	if cancelled then
-		error("Stopped.", 0)
+		error(STOPPED, 0)
 	end
 end
 
@@ -114,13 +120,9 @@ local function visible(): ({ any }, number)
 	return shown, ignored
 end
 
-local answer: { first: string?, last: string?, till: number } = { till = 0 }
-local function show(first: string?, last: string?)
-	if not isQuiet then
-		answer = { first = first, last = last, till = os.clock() + SECONDS_TO_READ }
-	elseif os.clock() < answer.till then
-		first, last = answer.first or first, answer.last
-	end
+-- Shows the list as it is now. `text` is the answer to what the person clicked, and `offer` something to do about it.
+-- An update that nobody asked for has only a note, so that it doesn't wipe an answer.
+local function show(text: string?, kind: string?, offer: any?, note: string?)
 	local shown, ignored = visible()
 	local titles, off = {}, {}
 	for _, finding in session.findings do
@@ -132,12 +134,12 @@ local function show(first: string?, last: string?)
 	table.sort(off, function(one, other)
 		return one.rule < other.rule
 	end)
-	local arrived = window.show({ shown = shown, ignored = ignored, undo = #session.done, redo = #session.undone, off = off, views = settingsStore.views })
-	if isQuiet and #arrived > 0 and os.clock() >= answer.till then
-		first = `Updated. {if #arrived == 1 then "1 new problem" else `{#arrived} new problems`}: {arrived[1].title}{if #arrived == 1 then "." else ", and more."}`
+	window.show({ shown = shown, ignored = ignored, undo = #session.done, redo = #session.undone, off = off, views = settingsStore.views, scripts = session.scripts, unread = session.unread, note = note, tellsNew = isQuiet })
+	if text then
+		window.say(text, kind, offer)
+	elseif not isQuiet then
+		window.hush()
 	end
-	local summary = if session:isEmpty() then "" else Report.summary(shown, session.scripts, session.unread)
-	window.say((if first then first .. " " else "") .. (last or summary))
 end
 
 -- Checking ---------------------------------------------------------------------
@@ -145,18 +147,17 @@ end
 local function scan()
 	Window.loadFonts()
 	settingsStore:load()
-	window.setBusy(true, 0)
-	window.say("Checking...")
+	window.goToTop()
+	window.setBusy(true, nil, "Reading...")
 	local breathe = newBreather(SECONDS_PER_STEP)
 	local ok, problem = pcall(session.scan, session, function(count)
 		if breathe() then
-			window.say(`Reading... {count} scripts so far`)
+			window.setBusy(true, nil, `Reading... {count} scripts so far`)
 			stopIfCancelled()
 		end
 	end, function(sent, all)
 		stopIfCancelled()
-		window.setBusy(true, sent / math.max(all, 1))
-		window.say(`Checking... {sent} of {all} scripts sent`)
+		window.setBusy(true, sent / math.max(all, 1), `Checking... {sent} of {all} scripts sent`)
 	end)
 	if not ok then
 		error(tostring(problem) .. (if session:isEmpty() then "" else " The results below are from the check before."), 0)
@@ -167,13 +168,13 @@ end
 -- In a playtest the scripts are copies, and what is changed in them is gone afterwards.
 local function isPlaying(): boolean
 	if RunService:IsRunning() then
-		window.say("Stop the playtest first, then try again.")
+		window.say("Stop the playtest first, then try again.", "warning")
 		return true
 	end
 	return false
 end
 
-local function check()
+function check()
 	run(function()
 		if not isPlaying() then
 			scan()
@@ -181,23 +182,27 @@ local function check()
 	end)
 end
 
-local function openPlace(place: any)
+-- Returns whether it worked.
+local function openPlace(place: any): boolean
 	local target = place.target
 	if not target or (target ~= workspace and not target.Parent) then
-		window.say("That item isn't in the game any more. Check again to refresh the list.")
-		return
+		window.say("That item isn't in the game any more. Check again to refresh the list.", "warning")
+		return false
 	end
+	window.hush()
 	if target:IsA("LuaSourceContainer") and place.line then
 		local options = { HighlightRange = { Start = { Line = place.line, Character = 1 }, End = { Line = place.line, Character = 1 } } }
 		local ok, opened, problem = pcall(function()
 			return ScriptEditorService:OpenScriptDocumentAsync(target, options)
 		end)
 		if not ok or not opened then
-			window.say("Studio couldn't open that script: " .. tostring(if ok then problem else opened))
+			window.say("Studio couldn't open that script: " .. tostring(if ok then problem else opened), "error")
+			return false
 		end
 	else
 		Selection:Set({ target })
 	end
+	return true
 end
 
 -- Says how it went to move changes back or forward.
@@ -205,9 +210,9 @@ local function tellMoved(back: boolean, moved: number, all: number, problem: any
 	local word = if moved == 0 then nil elseif back then "Undone." else "Done again."
 	if moved < all then
 		local left = all - moved
-		show(word, `Couldn't change {left} {if left == 1 then "script" else "scripts"} back: edited after the fix, or locked. Your edits are still there.`)
+		show((if word then word .. " " else "") .. `Couldn't change {left} {if left == 1 then "script" else "scripts"} back: edited after the fix, or locked. Your edits are still there.`, "warning")
 	else
-		show(word, if problem then `The list below is older. {problem}` else nil)
+		show(if problem then `{word} The list below is older. {problem}` else word, if problem then "warning" else "success")
 	end
 end
 
@@ -237,19 +242,18 @@ local function fix(findings: { any })
 		end
 		local fixed, problem = session:fix(findings, function(done)
 			if #findings > 1 then
-				window.setBusy(true, done / #findings)
-				window.say(`Fixing... {done} of {#findings}`)
+				window.setBusy(true, done / #findings, `Fixing... {done} of {#findings}`)
 				task.wait()
 				stopIfCancelled()
 			end
 		end)
 		if problem then
 			lastProblem = tostring(problem)
-			show(nil, lastProblem .. (if fixed > 0 then ` {fixed} of {#findings} {if fixed == 1 then "is" else "are"} fixed. You can undo that.` else ""))
+			show(lastProblem .. (if fixed > 0 then ` {fixed} of {#findings} {if fixed == 1 then "is" else "are"} fixed. You can undo that.` else ""), if lastProblem == STOPPED then "info" else "error")
 		elseif fixed == 0 then
-			show(nil, "Nothing was changed: the script may have changed since the check. Check your game again.")
+			show("Nothing was changed: the script may have changed since the check. Check your game again.", "warning")
 		else
-			show(if #findings == 1 then "Fixed. Playtest it to make sure it works." else `Fixed {fixed} of {#findings}. Playtest your game to make sure it works.`)
+			show(if #findings == 1 then "Fixed. Playtest it to make sure it works." else `Fixed {fixed} of {#findings}. Playtest your game to make sure it works.`, "success")
 		end
 	end)
 end
@@ -274,7 +278,7 @@ local function details(): string
 		`Last check: {session.scripts} {if session.scripts == 1 then "script" else "scripts"}, {session.unread} not read, {#session.findings} problems, {fixes} with a fix`,
 		`List is up to date: {if session:isBehind() then "no" else "yes"}`,
 		`Settings: watch {settingsStore:get("watch")}, models {settingsStore:get("models")}, playtest {settingsStore:get("playtest")}`,
-		`Last message: {if string.find(lastProblem, "^The checker program") or lastProblem == "Stopped." or lastProblem == "none" then lastProblem else "another error"}`,
+		`Last message: {if string.find(lastProblem, "^The checker program") or lastProblem == STOPPED or lastProblem == "none" then lastProblem else "another error"}`,
 	}, "\n")
 end
 
@@ -287,7 +291,7 @@ window = Window.new(widget, cleaner, {
 	check = check,
 	cancel = function()
 		cancelled = true
-		window.say("Stopping...")
+		window.setBusy(true, nil, "Stopping...")
 	end,
 	undo = function()
 		move(true)
@@ -300,7 +304,7 @@ window = Window.new(widget, cleaner, {
 	askAI = function(place)
 		local source = Scanner.read(place.target)
 		if not source then
-			window.say("That script can't be read any more. Check your game again.")
+			window.say("That script can't be read any more. Check your game again.", "warning")
 			return nil
 		end
 		return Report.askAI(source, place.finding, function(step)
@@ -313,7 +317,10 @@ window = Window.new(widget, cleaner, {
 			table.insert(keys, Report.key(finding))
 		end
 		settingsStore:ignore(keys)
-		show()
+		show(if #keys == 1 then "Ignored." else `Ignored {#keys} problems.`, "success", { text = "Undo", onClick = function()
+			settingsStore:stopIgnoring(keys)
+			show()
+		end })
 	end,
 	showIgnored = function()
 		settingsStore:showIgnored()
@@ -327,11 +334,14 @@ window = Window.new(widget, cleaner, {
 			end
 		end
 		Selection:Set(objects)
-		window.say(`Selected {#objects} in the Explorer.`)
+		window.say(`Selected {#objects} in the Explorer.`, "success")
 	end,
 	turnOff = function(rule, title, off)
 		settingsStore:turnOff(rule, off)
-		show(if off then `"{title}" is turned off. Settings has a link to turn it on again.` else nil)
+		show(if off then `"{title}" is turned off. You can turn it on again in Settings.` else `"{title}" is turned on again.`, "success", if off then { text = "Undo", onClick = function()
+			settingsStore:turnOff(rule, false)
+			show()
+		end } else nil)
 	end,
 	report = function(findings)
 		return Report.toText(findings, session.scripts, session.unread)
@@ -339,20 +349,28 @@ window = Window.new(widget, cleaner, {
 	details = details,
 	saveView = function(view)
 		settingsStore:saveView(view)
-		show("Saved.")
+		show("Saved. It is under More filters.", "success")
 	end,
 	removeView = function(name)
+		local removed
+		for _, view in settingsStore.views do
+			removed = if view.name == name then view else removed
+		end
 		settingsStore:removeView(name)
-		show("Removed.")
+		show("Removed the saved search.", "success", if removed then { text = "Undo", onClick = function()
+			settingsStore:saveView(removed)
+			show()
+		end } else nil)
 	end,
 	exportSettings = function()
 		return settingsStore:export()
 	end,
 	importSettings = function(text)
 		if settingsStore:import(text) then
-			show("These settings are used now.")
+			window.applySettings()
+			show("These settings are used now.", "success")
 		else
-			window.say("These aren't settings of this plugin. Copy the whole text on the other computer, and paste it again.")
+			window.say("These aren't settings of this plugin. Copy the whole text on the other computer, and paste it again.", "error")
 		end
 	end,
 	getSetting = function(name)
@@ -448,9 +466,9 @@ local function inspectModel(root: Instance)
 			{ text = "Show me", onClick = function()
 				openPlace(first)
 			end },
-			{ text = "Remove it", onClick = function()
+			{ text = "Remove it", ask = `Remove "{root.Name}" from your game?`, onClick = function()
 				if root.Parent and Session.remove(root) then
-					window.say(`Removed "{root.Name}". Press Ctrl+Z in Studio to bring it back.`)
+					window.say(`Removed "{root.Name}". Press Ctrl+Z in Studio to bring it back.`, "success")
 				end
 			end },
 			{ text = "Keep it" },
@@ -477,17 +495,17 @@ else
 		run(function()
 			-- The session keeps what it couldn't tell the program.
 			ok, updated = pcall(session.update, session, changed, breathe)
-			if isAway then
-				answer.till = 0 -- It says that the program is gone, but the program is back.
+			if ok and isAway then
+				window.hush() -- It says that the program is gone, but the program is back.
 			end
 			if ok and (updated or isAway) then
-				show("Updated.")
+				show(nil, nil, nil, "Updated.")
 			end
 		end, true)
 		nextLook = os.clock() + (os.clock() - started) * LOOK_SHARE
 		if not ok and not isAway then
 			lastProblem = tostring(updated)
-			window.say(`{lastProblem} The list below is older than your game.`)
+			window.say(`{lastProblem} The list below is older than your game.`, "error")
 		end
 		isAway = not ok
 	end
@@ -587,7 +605,7 @@ else
 				end
 				session:setEvents(events)
 				widget.Enabled = true
-				show(`Your playtest had {#events} {if #events == 1 then "problem" else "problems"}.`)
+				show(`Your playtest had {#events} {if #events == 1 then "problem" else "problems"}.`, "warning")
 			end)
 		end)
 	end

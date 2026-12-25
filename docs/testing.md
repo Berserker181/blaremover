@@ -14,7 +14,7 @@ builds the plugin and runs every test that doesn't need Studio. It is the same a
 | `full` | Every test, the self-test in the stand-in, Luau's official scripts, and whether the Windows program is up to date | 1 min |
 | `studio` | Makes the self-test for the real Studio, waits for you to open it, and counts its steps. Windows only | 3 min |
 | `conformance` | Luau's official scripts. `--only "calls gc"` runs some of them | 2 s |
-| `random` | 60,000 damaged scripts, and 15,000 damaged official ones. `--rounds N --seed N` | 1 min |
+| `random` | Random clicks and edits in the plugin, 60,000 damaged scripts, and 15,000 damaged official ones. `--rounds N --seed N` | 1 min |
 | `accuracy` | The labelled examples in `tests/accuracy/`: right, false alarms and missed, for each rule | 1 s |
 | `bench` | Times and memory. `--large` goes up to 20,000 scripts, `--compare FILE` compares with an earlier `bench.json` | 1 min |
 | `overnight` | Constant garbage collection, new random numbers and edits, again and again. `--hours 8` | as long as you say |
@@ -124,6 +124,21 @@ Playtests:
 - The server's output doesn't have the errors of the player's scripts.
 - `LogService:GetLogHistory` has them: the error, then `Stack Begin`, a line for each place, and `Stack End`. It keeps
   the newest 512 lines, so in a game that prints more than that at once, the first errors can be lost.
+
+## How the panel looks
+
+    node tests/panel-pictures.mjs OUTPUT_FOLDER
+
+draws the panel in a browser from the stand-in's objects: light and dark, narrow and wide, large text, messages and
+questions. It needs Playwright. The pictures are good for finding mistakes, but Studio draws text a little differently.
+
+The real thing: `studio-test.mjs` also writes `LookTest.rbxmx` and `LookGame.rbxlx`. Put the first into Studio's plugins
+folder, open the second, and run
+
+    node tests/studio-look.mjs PATH/TO/sharp-luau.exe STUDIO_PROCESS_ID OUTPUT_FOLDER
+
+on Windows. It saves a picture of each state, and `CRC` lines tell about text that is cut off or hard to read. Remove
+`LookTest.rbxmx` afterwards.
 
 ## Measuring
 

@@ -14,13 +14,19 @@ local DEFAULTS = {
 	watch = true, -- Check again by itself when a script changes.
 	models = true, -- Look at models as they are added.
 	playtest = true, -- Collect errors and wrong spawns during a playtest.
+	textSize = "Normal", -- One of CHOICES.
+	tips = true, -- Explain buttons when the mouse rests on them.
+	motion = true, -- Let things on the page move.
+	filters = false, -- Show all ways to filter.
 }
+-- What a setting that isn't yes or no can be.
+local CHOICES: { [string]: { string } } = { textSize = { "Normal", "Large", "Extra large" } }
 
 -- A saved search.
 export type View = { name: string, text: string, labels: { string }, new: boolean, fixable: boolean }
 export type Settings = typeof(setmetatable({} :: {
 	plugin: any,
-	values: { [string]: boolean },
+	values: { [string]: any },
 	off: { [string]: boolean }, -- Names of the rules that the person turned off, in every game.
 	views: { View },
 	ignoredKey: string,
@@ -50,6 +56,13 @@ local function unpack(text: string): string
 	end))
 end
 
+local function fits(name: string, value: any): boolean
+	local choices = CHOICES[name]
+	if choices then
+		return table.find(choices, value) ~= nil
+	end
+	return DEFAULTS[name] ~= nil and type(value) == "boolean"
+end
 local function isRule(name: any): boolean
 	return type(name) == "string" and string.find(name, "^[%w-]+$") ~= nil
 end
@@ -87,7 +100,7 @@ function Settings.load(self: Settings)
 	end
 	local values = read(KEY)
 	for name, default in DEFAULTS do
-		self.values[name] = if type(values[name]) == "boolean" then values[name] else default
+		self.values[name] = if fits(name, values[name]) then values[name] else default
 	end
 	self.off = {}
 	for rule, value in read(OFF_KEY) do
@@ -120,12 +133,12 @@ local function write(self: Settings, key: string, value: any)
 	end)
 end
 
-function Settings.get(self: Settings, name: string): boolean
+function Settings.get(self: Settings, name: string): any
 	return self.values[name]
 end
 
-function Settings.set(self: Settings, name: string, value: boolean)
-	assert(DEFAULTS[name] ~= nil and type(value) == "boolean", "unknown setting")
+function Settings.set(self: Settings, name: string, value: any)
+	assert(fits(name, value), "unknown setting")
 	self.values[name] = value
 	write(self, KEY, self.values)
 end
@@ -137,6 +150,14 @@ end
 function Settings.ignore(self: Settings, keys: string | { string })
 	for _, key in if type(keys) == "table" then keys else { keys } do
 		self.ignored[Settings.code(key)] = true
+	end
+	write(self, self.ignoredKey, self.ignored)
+end
+
+-- Takes back what `ignore` did with the same keys.
+function Settings.stopIgnoring(self: Settings, keys: { string })
+	for _, key in keys do
+		self.ignored[Settings.code(key)] = nil
 	end
 	write(self, self.ignoredKey, self.ignored)
 end
@@ -214,7 +235,7 @@ function Settings.import(self: Settings, text: string): boolean
 		return if type(data[name]) == "table" then data[name] else {}
 	end
 	for name in DEFAULTS do
-		if type(part("values")[name]) == "boolean" then
+		if fits(name, part("values")[name]) then
 			self:set(name, part("values")[name])
 		end
 	end

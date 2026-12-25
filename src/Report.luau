@@ -2,21 +2,26 @@
 
 local Report = {}
 
--- Most urgent first, with how the summary counts them.
+-- Most urgent first, with how the summary counts them, and what they mean.
 local LABELS = {
-	{ name = "Fix this", count = "to fix" },
-	{ name = "Hackable", count = "hackable" },
-	{ name = "Hidden code", count = "with hidden code" },
-	{ name = "Bug", count = "likely to cause bugs" },
-	{ name = "Check this", count = "to check" },
-	{ name = "February 2027", count = "to change by February 2027" },
-	{ name = "May 2027", count = "to change by May 2027" },
+	{ name = "Fix this", count = "to fix", meaning = "Looks like something Roblox's written chat rules don't allow." },
+	{ name = "Hackable", count = "hackable", meaning = "A cheater could probably abuse this." },
+	{ name = "Hidden code", count = "with hidden code", meaning = "Code that is hard to see or loads from somewhere else, which back doors often do." },
+	{ name = "Bug", count = "likely to cause bugs", meaning = "Likely to break your game or lose players' progress." },
+	{ name = "Check this", count = "to check", meaning = "Might be a problem. You need to look." },
+	{ name = "February 2027", count = "to change by February 2027", meaning = "May break when Roblox changes R15 avatars on February 18, 2027." },
+	{ name = "May 2027", count = "to change by May 2027", meaning = "Roblox lists it as unsupported in the new chat system." },
 }
 local MANY = 3
 local LINES_AROUND, STEP_LINES_AROUND = 15, 8
 local ORDER = {}
 for index, label in LABELS do
 	ORDER[label.name] = index
+end
+
+Report.LABELS = LABELS
+function Report.meaning(label: string): string
+	return LABELS[ORDER[label]].meaning
 end
 
 export type Place = { where: string?, line: number?, target: any, finding: any }
@@ -218,8 +223,25 @@ function Report.count(findings): { { label: string, count: number } }
 	return list
 end
 
+-- How many problems there are, in a few words.
+function Report.headline(findings): string
+	return if #findings == 0 then "No problems found" else `{#findings} {if #findings == 1 then "problem" else "problems"}`
+end
+
+local function checked(scripts: number): string
+	return `Checked {scripts} {if scripts == 1 then "script" else "scripts"}. `
+end
+local function notRead(unread: number): string
+	return if unread > 0 then ` {unread} {if unread == 1 then "script" else "scripts"} couldn't be read.` else ""
+end
+
+-- What was checked. The window shows how many problems of each kind there are on its buttons.
+function Report.coverage(findings, scripts: number, unread: number): string
+	return if #findings == 0 then Report.summary(findings, scripts, unread) else checked(scripts) .. string.gsub(notRead(unread), "^ ", "")
+end
+
 function Report.summary(findings, scripts: number, unread: number): string
-	local text = `Checked {scripts} {if scripts == 1 then "script" else "scripts"}. `
+	local text = checked(scripts)
 	if #findings == 0 then
 		text ..= "Nothing found by these checks. That doesn't mean Roblox will agree."
 	else
@@ -229,10 +251,7 @@ function Report.summary(findings, scripts: number, unread: number): string
 		end
 		text ..= table.concat(parts, ", ") .. "."
 	end
-	if unread > 0 then
-		text ..= ` {unread} {if unread == 1 then "script" else "scripts"} couldn't be read.`
-	end
-	return text
+	return text .. notRead(unread)
 end
 
 function Report.placeText(place: Place): string

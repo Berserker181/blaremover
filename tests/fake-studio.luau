@@ -29,11 +29,33 @@ end
 local function record(kind: string): any
 	return function(...) return { kind = kind, ... } end
 end
+local colorMeta: any = {}
+local function newColor(r: number, g: number, b: number): any
+	return setmetatable({ kind = "Color3", R = r, G = g, B = b }, colorMeta)
+end
+local function fromRGB(r: number, g: number, b: number): any return newColor(r / 255, g / 255, b / 255) end
+colorMeta.__index = { Lerp = function(self, other, part)
+	return newColor(self.R + (other.R - self.R) * part, self.G + (other.G - self.G) * part, self.B + (other.B - self.B) * part)
+end }
+local flatMeta: any = {}
+local function newFlat(x: number, y: number): any return setmetatable({ kind = "Vector2", X = x, Y = y }, flatMeta) end
+flatMeta.__sub = function(a, b) return newFlat(a.X - b.X, a.Y - b.Y) end
+-- What Studio's themes look like, roughly. tests/studio-check.luau looks at the real ones.
+local THEMES = {
+	Dark = {
+		MainBackground = fromRGB(25, 26, 31), MainText = fromRGB(188, 190, 200), InputFieldBackground = fromRGB(40, 41, 49), DimmedText = fromRGB(106, 111, 129),
+		LinkText = fromRGB(82, 139, 255), DialogMainButton = fromRGB(51, 95, 255), DialogMainButtonText = fromRGB(255, 255, 255),
+	},
+	Light = {
+		MainBackground = fromRGB(255, 255, 255), MainText = fromRGB(0, 0, 0), InputFieldBackground = fromRGB(255, 255, 255), DimmedText = fromRGB(106, 111, 129),
+		LinkText = fromRGB(82, 139, 255), DialogMainButton = fromRGB(51, 95, 255), DialogMainButtonText = fromRGB(255, 255, 255),
+	},
+}
 
 -- Classes ------------------------------------------------------------------------
 
-local GUI = { Size = "", Position = "", AutomaticSize = "", BackgroundColor3 = "", BackgroundTransparency = 0, BorderSizePixel = 1, LayoutOrder = 0, Visible = true, AbsoluteSize = { X = 100, Y = 100 } }
-local TEXT = { Text = "", Font = "", TextSize = 14, TextWrapped = false, TextXAlignment = "", TextYAlignment = "", TextColor3 = "", TextBounds = { X = 50, Y = 14 } }
+local GUI = { Size = "", Position = "", AutomaticSize = "", BackgroundColor3 = "", BackgroundTransparency = 0, BorderSizePixel = 1, LayoutOrder = 0, Visible = true, ZIndex = 1, AnchorPoint = "", ClipsDescendants = false, AbsoluteSize = newFlat(380, 560), AbsolutePosition = newFlat(0, 0) }
+local TEXT = { Text = "", Font = "", TextSize = 14, TextWrapped = false, TextXAlignment = "", TextYAlignment = "", TextColor3 = "", TextBounds = newFlat(50, 14) }
 local PART = { Position = newVector(0, 0, 0), Size = newVector(4, 1, 2), Anchored = false, CanCollide = true }
 local SCRIPT = { Source = "", Enabled = true, RunContext = fakeEnum.RunContext.Legacy }
 local function class(...): any
@@ -52,13 +74,14 @@ local CLASSES: { [string]: any } = {
 	IntValue = class({ Value = 0 }), NumberValue = class({ Value = 0 }), StringValue = class({ Value = "" }), ObjectValue = class(),
 	Player = class({ Neutral = true, TeamColor = { Number = 194 }, Character = false }),
 	ScreenGui = class({ Enabled = true }), BillboardGui = class({ Enabled = true }),
-	Frame = class(GUI), ScrollingFrame = class(GUI, { ScrollBarThickness = 12, CanvasSize = "", AutomaticCanvasSize = "", ScrollingDirection = "" }),
+	Frame = class(GUI), ScrollingFrame = class(GUI, { Active = true, ScrollBarThickness = 12, CanvasSize = "", CanvasPosition = newFlat(0, 0), AutomaticCanvasSize = "", ScrollingDirection = "", ScrollBarImageColor3 = "" }),
 	TextLabel = class(GUI, TEXT), TextButton = class(GUI, TEXT, { AutoButtonColor = true }),
 	TextBox = class(GUI, TEXT, { ClearTextOnFocus = true, TextEditable = true, MultiLine = false, PlaceholderText = "", PlaceholderColor3 = "", SelectionStart = -1, CursorPosition = 1 }),
-	UIListLayout = class({ SortOrder = "", Padding = "", FillDirection = "", Wraps = false }),
+	UIListLayout = class({ SortOrder = "", Padding = "", FillDirection = "", Wraps = false, ItemLineAlignment = "", HorizontalAlignment = "", VerticalAlignment = "" }),
+	UIStroke = class({ Color = "", Thickness = 1, ApplyStrokeMode = "" }), UIFlexItem = class({ FlexMode = "" }), UISizeConstraint = class({ MaxSize = "" }),
 	UIPadding = class({ PaddingTop = "", PaddingBottom = "", PaddingLeft = "", PaddingRight = "" }), UICorner = class({ CornerRadius = "" }),
 	GetTextBoundsParams = class({ Text = "", Font = "", Size = 0, Width = 0 }),
-	Game = class({ GameId = 0, PlaceId = 0 }), Widget = class({ Enabled = false, Title = "" }), Button = class({ ClickableWhenViewportHidden = false }),
+	Game = class({ GameId = 0, PlaceId = 0 }), Widget = class({ Enabled = false, Title = "", ZIndexBehavior = "" }), Button = class({ ClickableWhenViewportHidden = false }),
 	Workspace = class({ FallenPartsDestroyHeight = -500 }), TextChatService = class({ ChatVersion = fakeEnum.ChatVersion.TextChatService }), Players = class({ CharacterAutoLoads = true }),
 }
 for _, name in { "ReplicatedFirst", "ReplicatedStorage", "ServerScriptService", "ServerStorage", "StarterGui", "StarterPack", "StarterPlayer", "Chat", "Lighting", "SoundService", "Teams", "MaterialService", "JointsService", "LocalizationService", "TestService", "InsertService" } do
@@ -66,10 +89,10 @@ for _, name in { "ReplicatedFirst", "ReplicatedStorage", "ServerScriptService", 
 end
 local PARENTS = {
 	LuaSourceContainer = { Script = true, LocalScript = true, ModuleScript = true },
-	GuiObject = { Frame = true, ScrollingFrame = true, TextLabel = true, TextButton = true, TextBox = true },
 	BasePart = { Part = true, WedgePart = true, MeshPart = true, UnionOperation = true, Seat = true, SpawnLocation = true },
+	GuiObject = { Frame = true, ScrollingFrame = true, TextLabel = true, TextButton = true, TextBox = true },
 }
-local EVENTS = { DescendantAdded = true, DescendantRemoving = true, Activated = true, Click = true, CharacterAdded = true, PlayerAdded = true, OnServerEvent = true }
+local EVENTS = { DescendantAdded = true, DescendantRemoving = true, Activated = true, MouseEnter = true, MouseLeave = true, MouseButton1Down = true, MouseButton1Up = true, Focused = true, FocusLost = true, Click = true, CharacterAdded = true, PlayerAdded = true, OnServerEvent = true }
 
 -- Roblox's Random, but simple.
 local Random = { new = function(seed: number): any
@@ -82,7 +105,7 @@ end }
 local Vector3 = { new = newVector }
 
 -- `options`: files (what settings are saved in), game (its number), name, legacyChat, running, startsAt (what the clock shows),
--- server (the other studio, which is the server of the playtest in which this one is a player).
+-- theme, server (the other studio, which is the server of the playtest in which this one is a player).
 local function newStudio(options: any?): any
 	local set = options or {}
 	local studio: any = { files = set.files or {}, writes = 0, marks = 0, connections = 0, requests = {}, latency = 0.01, programRuns = true, clockCost = 0, errors = {}, colors = 0 }
@@ -280,7 +303,11 @@ local function newStudio(options: any?): any
 	end
 	function methods.GetAttribute(self, name) return inside[self].props["@" .. name] end
 	function methods.SetAttribute(self, name, value) studio.write(self, "@" .. name, value) end
-	function methods.CaptureFocus(self) assert(self.ClassName == "TextBox") studio.focus = self end
+	function methods.CaptureFocus(self)
+		assert(self.ClassName == "TextBox")
+		studio.focus = self
+		self.Focused.fire()
+	end
 	function methods.SetActive(_, on) studio.active = on end
 	function methods.GetConnectedParts(self) return if inside[self].attached then { self, inside[self].attached } else { self } end
 
@@ -409,6 +436,19 @@ local function newStudio(options: any?): any
 	end
 	studio.setRunning = function(on) set.running = on end
 	services.TextService = { GetTextBoundsAsync = function() return { X = 7, Y = 14 } end }
+	services.GuiService = { ReducedMotionEnabled = false }
+	-- Things are at their goal at once. `studio.moving` counts what would go on forever.
+	studio.moving = 0
+	services.TweenService = { Create = function(_, object, info, goal)
+		local isForever = info[4] == -1
+		return {
+			Play = function()
+				if isForever then studio.moving += 1 end
+				for key, value in goal do object[key] = value end
+			end,
+			Cancel = function() if isForever then studio.moving -= 1 end end,
+		}
+	end }
 	services.ScriptContext = { Error = signal() }
 	-- Studio keeps the newest 512 lines of the output.
 	local output: { any } = {}
@@ -641,7 +681,7 @@ local function newStudio(options: any?): any
 
 	-- The plugin's side ----------------------------------------------------------------------
 
-	studio.theme, studio.themeChanged = "Dark", signal()
+	studio.theme, studio.themeChanged = set.theme or "Dark", signal()
 	studio.button, studio.widget = new("Button"), new("Widget")
 	studio.actions = {}
 	studio.unloading = signal()
@@ -654,15 +694,15 @@ local function newStudio(options: any?): any
 		Instance = { new = function(name) return new(name) end },
 		Vector3 = Vector3,
 		CFrame = { new = function(position) return { Position = position } end },
-		Color3 = { new = record("Color3"), fromRGB = record("Color3") }, UDim = { new = record("UDim") },
-		UDim2 = { new = record("UDim2"), fromScale = record("UDim2") },
+		Color3 = { new = newColor, fromRGB = fromRGB }, UDim = { new = record("UDim") }, Vector2 = { new = newFlat, zero = newFlat(0, 0) }, TweenInfo = { new = record("TweenInfo") },
+		UDim2 = { new = record("UDim2"), fromScale = function(x, y) return { kind = "UDim2", x, 0, y, 0 } end, fromOffset = function(x, y) return { kind = "UDim2", 0, x, 0, y } end },
 		Font = { fromEnum = record("Font") }, DockWidgetPluginGuiInfo = { new = record("Info") },
 		version = function() return "0.751.0.1" end,
 		print = function(...) (studio.print or print)(...) end,
 		settings = function()
 			return { Studio = { ThemeChanged = studio.themeChanged, Theme = { GetColor = function(_, color)
 				studio.colors += 1
-				return { theme = studio.theme, color = color }
+				return assert(THEMES[studio.theme][color.Name], "no colour for " .. color.Name)
 			end } } }
 		end,
 		plugin = {
@@ -748,12 +788,32 @@ local function newStudio(options: any?): any
 	end
 	function studio.sees(text: string, after: string?): boolean return (pcall(studio.find, text, after)) end
 	function studio.press(text: string, after: string?, seconds: number?)
-		studio.find(text, after).Activated.fire()
+		studio.buttonOf(text, after).Activated.fire()
 		studio.wait(seconds or 5)
+	end
+	-- A click on a label goes to the button that it is on.
+	function studio.buttonOf(text: string, after: string?): any
+		local at = studio.find(text, after)
+		while at.ClassName ~= "TextButton" do
+			at = assert(at.Parent, "not on a button: " .. text)
+		end
+		return at
+	end
+	-- The mouse rests on something.
+	function studio.hover(text: string, after: string?)
+		studio.buttonOf(text, after).MouseEnter.fire()
+		studio.wait(1)
+	end
+	function studio.resize(width: number, height: number)
+		for _, object in studio.widget:GetChildren() do object.AbsoluteSize = newFlat(width, height) end
+	end
+	function studio.setTheme(name: string)
+		studio.theme = name
+		studio.themeChanged.fire()
 	end
 	-- Opens every group of problems.
 	function studio.openAll()
-		while studio.sees("▶ ") do studio.press("▶ ", nil, 0) end
+		while studio.sees("▶") do studio.press("▶", nil, 0) end
 	end
 	function studio.fill(target: any, text: string)
 		target.Text = text

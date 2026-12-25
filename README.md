@@ -164,11 +164,13 @@ Windows may warn that it doesn't know who made the program, because it isn't sig
 |---|---|
 | See only some problems | Click **Security**, **Roblox rules** or **Broken things**, a label, **New**, **Can be fixed** or **Open script** |
 | Search | Type words from a problem, a script's name or code. `-shop` leaves out everything with "shop", and `"wait for"` keeps words together |
-| Keep a search | Click **Save this search** |
+| Keep a search | Click **Save this search**. You find it again under **More filters** |
 | Check a part of the game | Select it in the Explorer, then tick **Only what is selected in the Explorer** |
 | Fix many problems at once | Click **Fix all**. You can stop halfway, and undo everything in one step |
 | Take a fix back | Click **Undo last fix**, or press Ctrl+Z in Studio |
 | Stop seeing a kind of problem | Click **Turn this check off** under it. **Settings** has a link to turn it on again |
+| Make the text bigger | **Settings > Text size**. The panel's colours follow Studio's own light or dark theme |
+| Know what a button does | Rest the mouse on it. **Help** explains the labels and the search |
 | Work with keys | Choose your own in **File > Customize Shortcuts**: check, search, next and previous problem, undo and redo |
 | Use the same settings on another computer | **Settings > Copy my settings**, then paste them there |
 
@@ -293,7 +295,7 @@ Open `ChatRuleChecker.exe` again. The list then updates by itself. If it can't s
 
 ### If something else goes wrong
 
-Open **Settings** in the panel, click **Copy details for help**, and paste the text in [a new issue](https://github.com/Berserker181/chat-rule-checker/issues). It has no code and no names from your game.
+Open **Help** in the panel, click **Copy details for help**, and paste the text in [a new issue](https://github.com/Berserker181/chat-rule-checker/issues). It has no code and no names from your game.
 
 ### Update, stop or remove it
 
