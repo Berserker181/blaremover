@@ -348,5 +348,55 @@
 		"about": "game: a tycoon",
 		"scripts": 8,
 		"sha256": "2b014242a1d30bfda8c4becd25d21fd98b5decc661013c583902710c283a6ab0"
+	},
+	{
+		"name": "survivor-core",
+		"repo": "TemujinCalidius/SurvivorCore",
+		"commit": "a0133473e3ce93fc805c9faf872cb750df1e11f5",
+		"licence": "MIT",
+		"set": "reserved",
+		"about": "framework: survival games",
+		"scripts": 91,
+		"sha256": "90f23eac18c136cf13a505050d9fee586efea7b2c146be5d15a2ce7f24d6f749"
+	},
+	{
+		"name": "jojo-stand-legacy",
+		"repo": "chillinturt/JoJoStandLegacy",
+		"commit": "08674adb62345aa849b16119f8fcd445b550c3d6",
+		"licence": "MIT",
+		"set": "reserved",
+		"about": "game: fights with abilities",
+		"scripts": 214,
+		"sha256": "4e53800c4a730324b7537959788505e142ed247ef6040a1edaf98eb1b908d773"
+	},
+	{
+		"name": "asura-hunt",
+		"repo": "kathishah/asura-hunt",
+		"commit": "1aa895835bd2afd69fbadecaedb191b89fecd1d0",
+		"licence": "MIT",
+		"set": "reserved",
+		"about": "game: an action role-playing game",
+		"scripts": 60,
+		"sha256": "e10c3379d9add719b73a2f6313741291056a4cd5ba9d3b4675948cebc3f3feed"
+	},
+	{
+		"name": "rice-simulator",
+		"repo": "phocodes/rice-simulator",
+		"commit": "73be294dcefb31c4d2165b70753a174f598aec73",
+		"licence": "Apache-2.0",
+		"set": "reserved",
+		"about": "game: a simulator",
+		"scripts": 121,
+		"sha256": "b0335996698c58024cf337f108c0e2a228e4887f81eca762cfd8d9fb9808c351"
+	},
+	{
+		"name": "quebec",
+		"repo": "baxoplenty/quebec",
+		"commit": "2a57cd7a8f464f46ee636ece0f16026258bed324",
+		"licence": "MIT",
+		"set": "reserved",
+		"about": "framework: services and controllers",
+		"scripts": 20,
+		"sha256": "71a4035b5d3161d1eb2249bf64a36abab8b65b10bac8ef819027cca5231cb62c"
 	}
 ]
