@@ -4,7 +4,9 @@
 //! when other changes or scripts are left out. That is what makes it possible to shorten a sequence that went wrong.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+
+use sharp_luau::json::Json;
 
 pub type Id = usize;
 
@@ -50,6 +52,8 @@ pub enum Kind {
     MoveFunction,
     /// A name in the text becomes another one, everywhere in the script.
     OtherWord,
+    /// A small change that matters to another script, or back again.
+    Link,
     /// The end is missing, so it can't be read.
     Cut,
     /// The text from the beginning, which can be read.
@@ -85,7 +89,7 @@ pub enum Kind {
 }
 use Kind::*;
 
-pub const KINDS: [Kind; 36] = [
+pub const KINDS: [Kind; 37] = [
     EmptyLine,
     Comment,
     Spaces,
@@ -97,6 +101,7 @@ pub const KINDS: [Kind; 36] = [
     TakeText,
     MoveFunction,
     OtherWord,
+    Link,
     Cut,
     Repair,
     Circle,
@@ -165,6 +170,36 @@ fn choose(pick: u32, among: impl IntoIterator<Item = usize>) -> Option<usize> {
 /// Only whole lines of plain code, so that a line more or less can't be inside a text.
 fn has_plain_lines(source: &str) -> bool {
     !source.contains("[[") && !source.contains("[=") && !source.lines().any(|line| line.ends_with(['\\', '`']))
+}
+
+/// A small game in which a change of the second script matters to another one.
+pub struct Link {
+    pub scripts: Vec<Start>,
+    /// What this part of its text becomes.
+    text: Option<(String, String)>,
+    name: Option<String>,
+}
+
+/// One for each kind of fact that a check can depend on, and for some mistakes that were there before.
+pub fn links() -> &'static [Link] {
+    static LINKS: LazyLock<Vec<Link>> = LazyLock::new(|| {
+        let file = Json::parse(include_str!("links.json")).expect("JSON");
+        file.list().expect("games").iter().map(link).collect()
+    });
+    &LINKS
+}
+
+fn link(game: &Json) -> Link {
+    let text = |name| game.get(name).and_then(Json::text).map(str::to_owned);
+    let folder = text("kind").expect("a kind").replace(' ', "");
+    let script = |script: &Json| {
+        let pair: Vec<&str> = script.list().expect("a script").iter().filter_map(Json::text).collect();
+        let gives = pair[1].lines().any(|line| line.starts_with("return"));
+        let class = if gives { "ModuleScript" } else { "Script" };
+        (format!("ServerScriptService.{folder}.{}", pair[0]), class.to_owned(), pair[1].to_owned())
+    };
+    let scripts = game.get("scripts").and_then(Json::list).expect("scripts").iter().map(script).collect();
+    Link { scripts, text: text("from").zip(text("to")), name: text("name") }
 }
 
 pub struct World {
@@ -288,7 +323,7 @@ impl World {
                     to.push(std::mem::replace(&mut self.things, things));
                 }
             }
-            Numbers => self.numbers = [&[][..], &["AssetId", "Id"], &["Setup", "Value"]][a as usize % 3].to_vec(),
+            Numbers => self.numbers = [&[][..], &["AssetId", "Id"], &["Setup", "id"]][a as usize % 3].to_vec(),
             RenameFolder => {
                 let folders = self.things.iter().filter(|(_, thing)| thing.source.is_none()).map(|(id, _)| *id);
                 let Some(id) = choose(a, folders) else { return };
@@ -296,6 +331,15 @@ impl World {
                 self.step(|world| world.rename(id, name));
             }
             AddModel => self.step(|world| world.add_model(op.numbers)),
+            Link => {
+                let links = links();
+                let link = |id: Id| {
+                    links.iter().find(|link| link.scripts.get(1).is_some_and(|script| *script.2 == *self.first[&id]))
+                };
+                let Some(id) = choose(a, self.scripts().filter(|id| link(*id).is_some())) else { return };
+                let link = link(id).expect("it was just found");
+                self.step(|world| world.follow(id, link));
+            }
             _ => {
                 let Some(id) = choose(a, self.scripts()) else { return };
                 self.step(|world| world.change_script(id, op.kind, b, c));
@@ -305,6 +349,21 @@ impl World {
 
     fn rename(&mut self, id: Id, name: &str) {
         self.things.get_mut(&id).expect("it is there").name = name.into();
+    }
+
+    /// Does what changes in this game, or takes it back if it was done already.
+    fn follow(&mut self, id: Id, link: &Link) {
+        let Thing { name, source, .. } = self.things[&id].clone();
+        let source = source.expect("only scripts get here");
+        if let Some((from, to)) = &link.text {
+            let is_done = !to.is_empty() && source.contains(to) && (to.contains(from) || !source.contains(from));
+            let (from, to) = if is_done { (to, from) } else { (from, to) };
+            self.write(id, &source.replacen(from, to, 1));
+        }
+        if let Some(other) = &link.name {
+            let own = link.scripts[1].0.rsplit('.').next().unwrap_or_default();
+            self.rename(id, if *name == **other { own } else { other });
+        }
     }
 
     fn add_model(&mut self, [a, b, c]: [u32; 3]) {
@@ -327,7 +386,7 @@ impl World {
             Rename => {
                 let (path, ..) = self.start(b);
                 let name = path.rsplit('.').next().unwrap_or_default().to_owned();
-                self.rename(id, &if c % 8 == 0 { name.to_lowercase() } else { name });
+                self.rename(id, &if c.is_multiple_of(8) { name.to_lowercase() } else { name });
             }
             OwnName => self.rename(id, &format!("Name{}", b % 5)),
             Move => {
@@ -348,7 +407,7 @@ impl World {
             Switch => self.things.get_mut(&id).expect("it is there").is_enabled ^= true,
             Remove => self.remove(id),
             RemoveMany => {
-                let scripts: Vec<Id> = self.scripts().filter(|other| mix(b, *other) % 3 == 0).collect();
+                let scripts: Vec<Id> = self.scripts().filter(|other| mix(b, *other).is_multiple_of(3)).collect();
                 for id in scripts {
                     if self.things.contains_key(&id) {
                         self.remove(id);

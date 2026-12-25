@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use play::{play, Seen, Sequence};
 use sharp_luau::json::Json;
-use world::{Kind, Op, Start, KINDS};
+use world::{links, Kind, Op, Start, KINDS};
 
 /// A small generator, so that a sequence can be repeated by its number.
 struct Random(u64);
@@ -73,10 +73,16 @@ fn make(seed: usize, games: &[Vec<Start>]) -> Sequence {
     // Two windows often have games with the same scripts, so that they would be easy to mix up.
     let count = [1, 1, 1, 2, 2, 3][random.below(6)];
     let same = random.below(games.len());
+    // In every second sequence, the scripts depend on each other in all the ways that there are.
+    let is_linked = seed % 2 == 1;
     let windows = (0..count).map(|_| {
         let mut scripts = Vec::new();
         // Small games most of the time, because a mistake shows best where scripts depend on each other.
         for part in 0..1 + random.below(3) {
+            if is_linked {
+                scripts.extend(links()[random.below(links().len())].scripts.iter().cloned());
+                continue;
+            }
             let game = if part == 0 && random.below(2) == 0 { same } else { random.below(games.len()) };
             scripts.extend(games[game].iter().take(40).cloned());
         }
@@ -100,7 +106,8 @@ fn make(seed: usize, games: &[Vec<Start>]) -> Sequence {
         // Some sequences are only made of changes that don't matter. Each finding keeps its key in them.
         let kind = match kind {
             Kind::Check => kind,
-            _ if seed % 10 == 0 => [Kind::EmptyLine, Kind::Comment, Kind::Spaces][random.below(3)],
+            _ if seed.is_multiple_of(10) => [Kind::EmptyLine, Kind::Comment, Kind::Spaces][random.below(3)],
+            _ if is_linked && random.below(2) == 0 => Kind::Link,
             _ => kind,
         };
         ops.push(Op { window, kind, numbers: [random.next(), random.next(), random.next()] });
