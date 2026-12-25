@@ -1351,13 +1351,16 @@ do
 			check(studio)
 			local s = studio.services
 			for _ = 1, 150 do
-				local scripts = s.ServerScriptService:GetChildren()
+				local scripts = {}
+				for _, object in s.ServerScriptService:GetDescendants() do
+					if object.ClassName == "Script" then table.insert(scripts, object) end
+				end
 				local one = scripts[random:NextInteger(1, math.max(1, #scripts))]
-				local action = random:NextInteger(1, 8)
+				local action = random:NextInteger(1, 13)
 				if action == 1 then
 					studio.new("Script", "New" .. random:NextInteger(1, 5), s.ServerScriptService, { Source = if random:NextInteger(1, 2) == 1 then PETS else LOOP })
 				elseif action == 2 and one and #scripts > 2 then
-					one:Destroy()
+					one.Parent = nil -- As when somebody presses Delete. After Destroy, undo could not move it.
 				elseif action == 3 and one then
 					studio.type(one, if random:NextInteger(1, 2) == 1 then "print(1)" else PETS)
 				elseif action <= 5 then
@@ -1370,6 +1373,21 @@ do
 					studio.press("Undo last fix", nil, 0.1)
 				elseif action == 7 and studio.sees("Redo") then
 					studio.press("Redo", nil, 0.1)
+				elseif action == 8 and one then
+					one.Name = "New" .. random:NextInteger(1, 5)
+				elseif action == 9 and one and #scripts > 2 then
+					one.Parent = s.ServerStorage
+				elseif action == 10 then
+					-- A model from the Toolbox, sometimes with the same names again.
+					local model = studio.new("Model", "Model", nil)
+					for index = 1, random:NextInteger(1, 3) do studio.new("Script", "New" .. index, model, { Source = if index == 2 then LOOP else PETS }) end
+					model.Parent = if random:NextInteger(1, 2) == 1 then s.ServerScriptService else s.Workspace
+				elseif action == 11 then
+					for _, model in s.Workspace:GetChildren() do
+						if model.Name == "Model" then model.Parent = nil end
+					end
+				elseif action == 12 and random:NextInteger(1, 3) == 1 then
+					studio.restartProgram()
 				else
 					studio.undo()
 				end
@@ -1389,6 +1407,57 @@ do
 			equal(before, problems(), "seed " .. seed)
 			finish(studio)
 		end
+	end)
+
+	test("randomized", "1,000 edits that don't matter make nothing new", function()
+		local random = Random.new(FIRST_SEED)
+		local studio = start(nil, sample)
+		check(studio)
+		local Report = studio.modules.Report
+		local function keys(): { string }
+			local all = {}
+			for _, finding in studio.modules.session.findings do
+				equal(finding.new or false, false, `{Report.key(finding)} is marked as new`)
+				table.insert(all, Report.key(finding))
+			end
+			table.sort(all)
+			return all
+		end
+		local before = keys()
+		equal(#before > 8, true, "there are problems to follow")
+		local scripts = {}
+		for _, service in { "ServerScriptService", "ServerStorage", "StarterPlayer", "Workspace" } do
+			for _, object in studio.services[service]:GetDescendants() do
+				if object:IsA("LuaSourceContainer") then table.insert(scripts, object) end
+			end
+		end
+		for edit = 1, 1000 do
+			local one = scripts[random:NextInteger(1, #scripts)]
+			local lines = string.split(one.Source, "\n")
+			local at, kind = random:NextInteger(1, #lines + 1), random:NextInteger(1, 4)
+			if kind == 1 then
+				table.insert(lines, at, "")
+			elseif kind == 2 then
+				table.insert(lines, at, "-- a note")
+			elseif kind == 3 and lines[at] then
+				lines[at] = `\t{lines[at]} `
+			elseif lines[at] and #lines > 1 and (lines[at] == "" or lines[at] == "-- a note") then
+				table.remove(lines, at)
+			end
+			studio.type(one, table.concat(lines, "\n"))
+			-- A few edits in a row are often checked together. While a script changes, its problems can be missing for a
+			-- moment, but there is never one that wasn't there before.
+			if edit % 4 == 0 then
+				studio.wait(random:NextNumber() * 3)
+				for _, key in keys() do equal(table.find(before, key) ~= nil, true, `{key} after {edit} edits, seed {FIRST_SEED}`) end
+			end
+			if edit % 40 == 0 then
+				studio.wait(10)
+				equal(keys(), before, `after {edit} edits, seed {FIRST_SEED}`)
+			end
+		end
+		equal(studio.sees("NEW: "), false, "something is marked as new")
+		finish(studio)
 	end)
 
 	-- Keeping up with the game --------------------------------------------------------------------------------------------------

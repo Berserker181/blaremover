@@ -583,10 +583,29 @@ elseif marker then
 				longest = 0
 				task.wait(1)
 				base = longest
+				-- One edit, as when somebody types: read it, send it, and hear what is wrong now.
+				local one = assert(folder:FindFirstChildWhichIsA("Script", true), "no script") :: any
+				local ask, work = Program.check, nil :: any
+				Program.check = function(...)
+					local answer = ask(...)
+					work = (answer :: any).work
+					return answer
+				end
+				one.Source ..= "\nprint(1)"
+				longest = 0
+				started = os.clock()
+				local fine, problem = pcall(session.update, session, { [one] = true }, newBreather(SECONDS_PER_QUIET_STEP))
+				local edit, editFrame = os.clock() - started, longest
+				Program.check = ask
 				connection:Disconnect()
+				assert(fine, problem)
+				assert(work, "the edit wasn't checked")
+				print(string.format("CRC EDIT %d scripts: one edit %d ms, of these %.1f ms in the program, longest frame %d ms; %d changed, %d checked, %d kept", session.scripts, edit * 1000, work.milliseconds, editFrame * 1000, work.changed, work.checked, work.reused))
+				assert(work.changed == 1 and not work.complete and work.reused >= session.scripts - 10, `after one edit, {work.checked} of {session.scripts} scripts were checked`)
 				print(string.format("CRC SIZE %d things, %d scripts: check %d ms, longest frame %d ms; quiet look %d ms, longest frame %d ms; doing nothing, longest frame %d ms", size[1], session.scripts, took * 1000, frame * 1000, quiet * 1000, quietFrame * 1000, base * 1000))
 				-- It takes 0.2 and 0.6 s. A version that needed 7 s passed every other test.
 				assert(took < size[2] / 2000 + 1, `checking {session.scripts} scripts took {took} s`)
+				assert(work.milliseconds < size[2] / 20 + 50, `the program took {work.milliseconds} ms for one edit`)
 				folder:Destroy()
 				task.wait(1)
 				settingsStore.values.watch = true
