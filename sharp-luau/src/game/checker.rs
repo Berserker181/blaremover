@@ -680,6 +680,32 @@ impl<'a> Checking<'_, 'a> {
 
     // Old features and the 2027 changes --------------------------------------------------------
 
+    /// Is the joint in `joint:IsA("Motor6D")` one that only this game has, going by its name? Those stay as they are.
+    fn is_own_joint(&self, joint: At) -> bool {
+        let p = self.p;
+        if !p.is_name(joint) || p.is_part(joint) {
+            return false;
+        }
+        let is_own = |name: &str| {
+            let part = name.trim_start_matches("Left").trim_start_matches("Right").trim_start();
+            !matches!(
+                part,
+                "Neck" | "Waist" | "Root" | "RootJoint" | "Shoulder" | "Elbow" | "Wrist" | "Hip" | "Knee" | "Ankle"
+            )
+        };
+        // joint:IsA("Motor6D") and joint.Name == "SwordJoint"
+        let after = joint + 6;
+        let is_compared = p.code(after) == "and"
+            && p.name(after + 1) == p.name(joint)
+            && (p.code(after + 2), p.code(after + 3), p.code(after + 4)) == (".", "Name", "==");
+        if is_compared {
+            return p.text(after + 5).is_some_and(is_own);
+        }
+        // local joint = rig:FindFirstChild("SwordJoint", true)
+        let Some(open) = p.assigned.get(p.name(joint)).and_then(|value| p.open_of(value.last)) else { return false };
+        matches!(p.code(open - 1), "FindFirstChild" | "WaitForChild") && p.text(open + 1).is_some_and(is_own)
+    }
+
     fn check_old(&mut self) {
         let _timer = timings::part(Part::Old);
         let p = self.p;
@@ -696,7 +722,10 @@ impl<'a> Checking<'_, 'a> {
                     let finder = p.code(index - 2);
                     // "IsA("Motor6D") or IsA("AnimationConstraint")" is ready for the new joints.
                     let knows_new = (index - 12..=index + 12).any(|near| p.text(near) == Some("AnimationConstraint"));
-                    if matches!(finder, "IsA" | "FindFirstChildOfClass" | "FindFirstChildWhichIsA") && !knows_new {
+                    if matches!(finder, "IsA" | "FindFirstChildOfClass" | "FindFirstChildWhichIsA")
+                        && !knows_new
+                        && !(finder == "IsA" && self.is_own_joint(index - 4))
+                    {
                         self.report(Problem::new("feb-2027", line));
                     }
                 }

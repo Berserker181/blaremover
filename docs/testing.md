@@ -17,7 +17,7 @@ builds the plugin and runs every test that doesn't need Studio. It is the same a
 | `agreement` | Our interpreter against official Luau: 20,000 expressions, 127 examples, 331,252 results at special numbers, and 100,000 random cases. `--rounds N --seed N` | 10 s, and 2 min to build Luau once |
 | `sequences` | Random work in one to three made-up windows: edits, new names, moves, models, undo, circles, broken text, restarts, late and lost messages. After each part, what the program says after checking only the changes has to be the same as from a program that was just started. 10,000 sequences. `--rounds N --seed N` | 2 min |
 | `random` | 1,000 such sequences, random clicks and edits in the plugin, random changes in the labelled games, 60,000 damaged scripts, and 15,000 damaged official ones. `--rounds N --seed N` | 2 min |
-| `accuracy` | How often each rule is right and what it misses: labelled examples and games, and 35 public projects that are downloaded once. See [tests/accuracy](../tests/accuracy/README.md) | 10 s, the first time some minutes |
+| `accuracy` | How often each rule is right and what it misses: labelled examples and games, and 40 public projects that are downloaded once. See [tests/accuracy](../tests/accuracy/README.md) | 10 s, the first time some minutes |
 | `bench` | Times and memory. `--large` goes up to 20,000 scripts, `--compare FILE` compares with an earlier `bench.json`, and fails if something takes more than double | 1 min |
 | `overnight` | Constant garbage collection, new random numbers and edits, again and again. `--hours 8` | as long as you say |
 | `ci` | `full`, and also formatting, warnings of the compiler, and whether `dist/` is committed | 2 min |
@@ -258,7 +258,7 @@ after a script that stops in the middle.
 
     node tests/changes.mjs --rounds 40 --seed 1
 
-changes 35 public projects at random, and compares the findings with those of a complete check after every change.
+changes 40 public projects at random, and compares the findings with those of a complete check after every change.
 
 ## Measuring
 

@@ -7,6 +7,15 @@
 #   cause of a false alarm: check not seen, name guess, wrong side, wrong module, value replaced, library or other
 #   note
 # A label only counts for findings that somebody has seen: those are in judged.tsv.
+jojo-stand-legacy	feb-2027	src.clientchar.Ragdoll:10	right		every joint of the avatar
+jojo-stand-legacy	feb-2027	*	wrong	other	the game's own joint, which stays a Motor6D
+jojo-stand-legacy	free-item	*	right		takes an item of any other player, who isn't asked
+rice-simulator	client-amount	*	right		the player says the reward
+rice-simulator	no-shutdown-save	*	right		nothing saves when the server closes
+rice-simulator	failing-line	*	right		asks a number for its Value
+survivor-core	unfiltered-text	src.systems.Crafting:234	wrong	check not seen	only a recipe that exists comes through
+survivor-core	unfiltered-text	src.systems.Inventory:929	wrong	check not seen	only an item that exists comes through
+survivor-core	client-delete	src.systems.Harvesting:303	wrong	check not seen	only a tagged object in reach comes through
 calama-tycoon	failing-line	src.server.TycoonSetup:179	wrong	check not seen	only runs when it is not nil
 calama-tycoon	failing-line	*	right		used above its own line
 imperium	unfiltered-text	src.ServerScriptService.Game.Start:235	wrong	check not seen	only House or Hotel come through

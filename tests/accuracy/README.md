@@ -17,7 +17,7 @@ rule, and `test-results/accuracy.json`. The part with public projects downloads 
 | `unclear/` | Places where careful people disagree. Both answers are accepted, and counted | Yes |
 | `validation/` | 14 made-up games of 14 kinds, labelled before anybody tried the checks on them | Yes, to see if a change helps in general. Don't write a check for one of its lines |
 | `holdout/` | 14 more games of the same kinds | **No.** The run only prints totals. Measure at the end of a piece of work |
-| `projects.json`, `set: open` | 35 public projects, fixed to a commit and a checksum | Yes |
+| `projects.json`, `set: open` | 40 public projects, fixed to a commit and a checksum | Yes |
 | `projects.json`, `set: reserved` | 5 more | **No.** At the end of a phase, once. Then they become open, and new ones take their place |
 
 The 14 kinds: beginner, screens (GUI), characters, inventory and shop, data persistence, NPCs and quests, procedural

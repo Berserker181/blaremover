@@ -101,7 +101,7 @@ pub fn later_todo(name: &str) -> &'static str {
 pub const RULES: &[Rule] = &[
     Rule {
         name: "unfiltered-text",
-        sure: Certainty::Likely,
+        sure: Certainty::Look,
         since: "0.1.0",
         on: true,
         label: Label::Fix,

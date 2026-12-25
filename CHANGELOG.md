@@ -7,6 +7,7 @@ The version is in the plugin under **Help > Copy details for help**. Everything 
 - **A check has to be on every path.** A check that only runs in one branch, or before the value changes, no longer counts for the dangerous line below.
 - **Frozen loops are judged by what can really happen.** A loop is only called a freeze if it never waits and never ends. If it calls something the checker can't see, nothing is claimed.
 - **More certain mistakes:** a value that is nil on every path, and code behind a condition that never changes.
+- **Joints with a name of your own** no longer give the warning about the new avatars of 2027.
 - **Two new hints for `sharp-luau check`:** `ImplicitReturn` (a function returns something on one path and nothing on another) and `ImpossibleCondition` (the answer is always the same).
 - **Two variables with the same name** are no longer mixed up. A parameter called `shop` isn't the module of that name, and of two functions called `give` the right one is followed. That finds problems that were missed, and ends some false alarms.
 - **Much quicker after an edit.** The program remembers what it learned, and checks only the scripts that a change can matter to.
