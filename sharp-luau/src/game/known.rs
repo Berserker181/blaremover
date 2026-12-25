@@ -9,7 +9,9 @@ use std::sync::OnceLock;
 use super::facts::{self, Call, Facts, FileId, Id, Record, OWN};
 use super::follow::{sounds_like_filter, Found, World};
 use super::on_all_cores;
+use super::timings::{self, Part};
 use super::util::Map;
+use super::weigh::{weigh, weighs_nothing, Seen, Weigh};
 use super::whole::{Ask, Asker, Game, KNOWN};
 use crate::budget;
 
@@ -70,6 +72,17 @@ pub fn call_does(fact: Facts, yes: usize, size: usize, any: bool, each: bool, ex
     }
 }
 
+weighs_nothing!(From);
+weigh!(Group { calls } size, exact, each);
+weigh!(Graph { groups, member_of });
+
+impl Weigh for Known {
+    fn inside(&self, seen: &mut Seen) -> usize {
+        let Self { graph, answers } = self;
+        graph.inside(seen) + answers.iter().map(|answers| answers.inside(seen)).sum::<usize>()
+    }
+}
+
 impl Known {
     pub fn has(&self, game: &Game, id: Id, fact: Facts, exact_only: bool) -> bool {
         self.answers(game, 2 * fact.trailing_zeros() + u32::from(exact_only))[game.place(id)]
@@ -77,7 +90,12 @@ impl Known {
 
     /// The answers to one question about every function. They are only worked out when somebody asks.
     fn answers(&self, game: &Game, question: u32) -> &[bool] {
-        self.answers[question as usize].get_or_init(|| {
+        let answers = &self.answers[question as usize];
+        if let Some(answers) = answers.get() {
+            return answers;
+        }
+        let _timer = timings::part(Part::Connect);
+        answers.get_or_init(|| {
             budget::shared(|| {
                 let graph = self.graph.get_or_init(|| Graph::new(game));
                 graph.solve(game.ask(&Asker::new(&KNOWN)), 1 << (question / 2), question % 2 == 1)

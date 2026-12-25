@@ -23,7 +23,9 @@ use super::known::Known;
 use super::learn::Learned;
 use super::links::{Heard, Module};
 use super::shape::{self, print};
+use super::timings::{self, Part};
 use super::util::{Map, Ordered, Quick, Set};
+use super::weigh::{weigh, Seen, Weigh};
 
 /// The kinds of facts, one bit for each.
 pub type Kinds = u32;
@@ -206,6 +208,12 @@ pub struct Methods<'a> {
     pub most: usize,
 }
 
+weigh!(Methods<'_> { owners, lower_owners } has_other, most);
+weigh!(Derived<'_> { known, safe, knots });
+weigh!(Game<'_> { scripts, numbers, starts, by_name, methods, by_module, modules, lower_names, listeners, readers,
+    protected, before, asset_numbers, registrars, required, needed_by, dispatch, children, reducers, cleaned, patched,
+    heard, mentioned, derived } size, closes, hears_any);
+
 impl<'a> Methods<'a> {
     fn add(&mut self, record: &Record<'a>) {
         self.has_other |= !record.method;
@@ -284,6 +292,7 @@ impl<'a> Game<'a> {
         asset_numbers: Arc<Set<String>>,
         derived: Option<Derived<'a>>,
     ) -> Self {
+        let _timer = timings::part(Part::Join);
         let mut game = Self { numbers, asset_numbers, ..Self::default() };
         for (script, id) in scripts.iter().zip(0..) {
             game.add(script, id);
@@ -292,6 +301,7 @@ impl<'a> Game<'a> {
         if let Some(derived) = derived {
             game.derived = derived;
         } else {
+            let _timer = timings::part(Part::Connect);
             game.derived.knots = knots(game.ask(&Asker::new(&TIE)));
             game.derived.safe = super::follow::find_safe(game.ask(&Asker::new(&PROTECT)));
         }

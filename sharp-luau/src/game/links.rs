@@ -6,6 +6,7 @@ use std::sync::Arc;
 use super::checker::{Checking, Edit, Problem};
 use super::facts::{At, Call, File, Step};
 use super::parse::{Parsed, Range};
+use super::timings::{self, Part};
 use super::token::Kind;
 use super::util::{has_any, Map, Set};
 use super::whole::Ask;
@@ -14,8 +15,8 @@ use crate::budget;
 /// A function that a module gives to other scripts. We can't always see its parameters.
 #[derive(Clone, Default, PartialEq, Hash, Debug)]
 pub struct Def<'a> {
-    method: bool,
-    params: Option<Vec<&'a str>>,
+    pub method: bool,
+    pub params: Option<Vec<&'a str>>,
 }
 
 /// What a module gives to the scripts that require it.
@@ -31,8 +32,8 @@ pub struct Module<'a> {
 /// Who listens to a remote.
 #[derive(Clone, PartialEq, Hash, Debug)]
 pub struct Heard<'a> {
-    params: Vec<&'a str>,
-    call: Option<Arc<Call<'a>>>,
+    pub params: Vec<&'a str>,
+    pub call: Option<Arc<Call<'a>>>,
 }
 
 /// What one script tells about its connections to others.
@@ -259,6 +260,7 @@ fn circle<'a>(start: &'a str, game: Ask<'_, 'a>) -> Option<Vec<&'a str>> {
 impl<'a> Checking<'_, 'a> {
     pub fn check_links(&mut self) {
         let Some(game) = self.game else { return };
+        let _timer = timings::part(Part::Links);
         self.check_circle();
         let p = self.p;
         for index in 1..=p.size() {

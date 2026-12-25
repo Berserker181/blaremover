@@ -8,6 +8,7 @@ use super::follow::Seen;
 use super::learn::Guards;
 use super::parse::{is_frame_event, Range};
 use super::side::Side;
+use super::timings::{self, Part};
 use super::token::Kind;
 use super::trace::own;
 use super::util::{is_money, Set};
@@ -85,6 +86,7 @@ impl<'a> Checking<'_, 'a> {
     }
 
     fn check_saves(&mut self, guards: &Guards<'a>) {
+        let _timer = timings::part(Part::Saves);
         let p = self.p;
         let mut stores: Set<&str> = Set::default();
         let may_store =
@@ -265,6 +267,7 @@ impl<'a> Checking<'_, 'a> {
     }
 
     fn check_loops(&mut self) {
+        let _timer = timings::part(Part::Loops);
         let p = self.p;
         let handlers = OnceCell::new();
         for index in 1..=p.size() {
@@ -345,6 +348,7 @@ impl<'a> Checking<'_, 'a> {
     // Client and server mix-ups ----------------------------------------------------------------
 
     fn check_sides(&mut self) {
+        let _timer = timings::part(Part::Sides);
         let p = self.p;
         let mut local_players: Set<&str> = std::iter::once("LocalPlayer").collect();
         let mut local_stats: Set<&str> = Set::default();

@@ -22,9 +22,13 @@ use std::time::{Duration, Instant};
 use super::facts::{Call, End, Pass, Record, Store};
 use super::learn::{learn, Learned};
 use super::side::Runs;
+use super::timings::{self, Part};
 use super::util::Set;
+use super::weigh::{Seen, Weigh};
 use super::whole::{changed, has_same_functions, kinds, number_cell, text_cell, Asker, Cell, Game, CHECK, FOLLOWS};
-use super::{check_fix, check_one, may_stay, mistakes, on_all_cores, parse, read, Finding, Mistake, Read, Script, STACK};
+use super::{
+    check_fix, check_one, may_stay, mistakes, on_all_cores, parse, read, Finding, Mistake, Read, Script, STACK,
+};
 use crate::budget::{within, Budget, Over};
 
 #[cfg(test)]
@@ -273,6 +277,9 @@ impl<'a> Index<'a> {
         counts.memory = self.memory();
         self.is_over = counts.memory > budget.memory;
         counts.took = started.elapsed();
+        if timings::is_on() {
+            timings::stores(self.stores());
+        }
         Ok(Answer {
             findings: self.entries.iter().flat_map(|entry| &entry.findings).cloned().collect(),
             unfinished: self
@@ -314,10 +321,13 @@ impl<'a> Index<'a> {
             })
             .collect();
         let scripts =
-            plans.iter().filter_map(|plan| if let Plan::Learn(_, script) = plan { Some(*script) } else { None });
+            plans
+                .iter()
+                .filter_map(|plan| if let Plan::Learn(item, script) = plan { Some((item, *script)) } else { None });
         let mut kept = 0;
-        let work = scripts.map(|script| (script, may_stay(&mut kept, script.source))).collect();
-        let learned = on_all_cores(work, |(script, stays): (Script<'a>, bool)| {
+        let work = scripts.map(|(item, script)| (&*item.path, script, may_stay(&mut kept, script.source))).collect();
+        let learned = on_all_cores(work, |(path, script, stays): (&str, Script<'a>, bool)| {
+            let _timer = timings::script(Some(path));
             within(budget, || {
                 let (parsed, file) = read(&script);
                 let learned = learn(&parsed, file.clone());
@@ -415,6 +425,7 @@ impl<'a> Index<'a> {
 
     /// Makes the game as a whole new, if that is needed, and marks which scripts have to be checked again for it.
     fn join(&mut self, news: News<'a>, asset_numbers: Set<String>, counts: &mut Counts) {
+        let _timer = timings::part(Part::Compare);
         let News { told, gone, was_at, mut cells } = news;
         let has_numbers = asset_numbers != *self.asset_numbers;
         if has_numbers {
@@ -525,6 +536,7 @@ impl<'a> Index<'a> {
         let work = due.iter().map(|at| (*at, reads[*at].take())).collect();
         let checked = on_all_cores(work, |(at, given): (usize, Option<Read<'a>>)| {
             let entry = &entries[at];
+            let _timer = timings::script(Some(&entry.item.path));
             let is_given = given.is_some();
             let asker = Asker::noting(&CHECK);
             let result = within(budget, || {
@@ -571,6 +583,30 @@ impl<'a> Index<'a> {
         } else {
             Ok(good)
         }
+    }
+
+    /// How many bytes each kind of thing takes that stays until the next check.
+    fn stores(&self) -> Vec<(&'static str, usize)> {
+        let seen = &mut Seen::default();
+        let of = |seen: &mut Seen, what: &dyn Fn(&Entry<'a>, &mut Seen) -> usize| -> usize {
+            self.entries.iter().map(|entry| what(entry, seen)).sum()
+        };
+        // The texts belong to the texts, also where a script points to one.
+        let texts = size_of_val(&*self.texts.slots) + self.texts.bytes() + self.texts.used() * 2 * size_of::<usize>();
+        let facts = of(seen, &|entry, seen| entry.learned.inside(seen));
+        let game = self.game.inside(seen) + self.asset_numbers.inside(seen);
+        let results = of(seen, &|entry, seen| {
+            let paths = entry.item.path.inside(seen);
+            size_of::<Entry>() + paths + entry.findings.inside(seen) + entry.mistakes.inside(seen)
+        });
+        let asked = of(seen, &|entry, seen| entry.asked.inside(seen));
+        vec![
+            ("texts", texts),
+            ("facts about each script", facts),
+            ("all scripts together", game),
+            ("findings", results),
+            ("what each finding depends on", asked),
+        ]
     }
 
     /// How many bytes all of it takes, roughly.

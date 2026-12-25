@@ -19,9 +19,11 @@ pub mod rules;
 pub mod session;
 mod shape;
 pub mod side;
+pub mod timings;
 mod token;
 mod trace;
 mod util;
+mod weigh;
 mod whole;
 #[doc(hidden)]
 pub mod work;
@@ -38,6 +40,7 @@ use learn::Learned;
 use parse::Parsed;
 use rules::{rule, Rule};
 use side::Runs;
+use timings::Part;
 use util::{Map, Set};
 use whole::{Asker, Game, CHECK};
 
@@ -158,6 +161,7 @@ fn finding(scripts: &[Script], lines: &mut Lines, script: usize, problem: Proble
 type Read<'a> = (Parsed<'a>, File<'a>);
 
 fn parse<'a>(script: &Script<'a>) -> Read<'a> {
+    let _timer = timings::part(Part::Read);
     let (parsed, file) = Parsed::new(script.source, script.name);
     (parsed, File { side: script.runs.side, ..file })
 }
@@ -182,6 +186,7 @@ fn learn<'a>(scripts: &[Script<'a>], numbers: &[&str], keeps: bool) -> (Vec<Opti
     let mut kept = 0;
     let work = scripts.iter().map(|script| (script, keeps && may_stay(&mut kept, script.source))).collect();
     let all = on_all_cores(work, |(script, stays)| {
+        let _timer = timings::script(script.path);
         let (parsed, file) = read(script);
         let learned = Arc::new(learn::learn(&parsed, file.clone()));
         (stays.then_some((parsed, file)), learned)
@@ -207,6 +212,7 @@ fn end_of_code(source: &str) -> Option<(u32, u32)> {
 }
 
 fn mistakes(source: &str) -> Vec<Mistake> {
+    let _timer = timings::part(Part::Lint);
     let lines = LineMap::new(source.as_bytes());
     let mut found: Vec<Mistake> = Vec::new();
     // Read once, and only for a script with a mistake: there can be thousands of them.
@@ -237,6 +243,7 @@ fn check_one<'a>(
 ) -> Vec<Finding> {
     let file = File { script: index, ..file };
     let problems = checker::check(&parsed, file, Some(game.ask(asker)));
+    let _timer = timings::part(Part::Tell);
     let mut lines = Lines::default();
     let mut found: Vec<Finding> =
         problems.into_iter().map(|problem| finding(scripts, &mut lines, index, problem)).collect();
@@ -267,6 +274,7 @@ pub fn check(scripts: &[Script], numbers: &[&str]) -> Vec<Finding> {
 pub fn check_with_all(scripts: &[Script], numbers: &[&str]) -> Vec<Finding> {
     let (reads, game) = learn(scripts, numbers, true);
     let checked = on_all_cores(reads.into_iter().enumerate().collect(), |(index, read)| {
+        let _timer = timings::script(scripts[index].path);
         let read = read.unwrap_or_else(|| self::read(&scripts[index]));
         check_one(scripts, index, read, &mistakes(scripts[index].source), &game, &Asker::new(&CHECK))
     });

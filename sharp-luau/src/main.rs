@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use sharp_luau::diag::{render, Diagnostic, LineMap, Severity};
+use sharp_luau::game::timings;
 use sharp_luau::json::{map, Json};
 use sharp_luau::lint;
 use sharp_luau::server::{self, Server};
@@ -21,13 +22,14 @@ Usage:
   sharp-luau check [--json] [--strict] [--errors] PATH...
   sharp-luau run [--steps N] [--memory MEGABYTES] [--no-optimize] FILE [ARGUMENT...]
   sharp-luau rules
-  sharp-luau serve [--port N]
+  sharp-luau serve [--port N] [--timings]
   sharp-luau
 
 serve   Checks games for the Studio plugin, until it is closed.
         Without a command it does the same, but first puts the plugin into Roblox
         Studio. So a double click is all it takes.
           --port     another port, for tests. The plugin uses 34910
+          --timings  after each check, show where its time and memory went
 check   Looks for mistakes without running anything. PATH is a script, a folder
         (searched for .luau and .lua files), or - for standard input.
           --json     print one JSON object per problem and line
@@ -54,14 +56,25 @@ fn main() -> ExitCode {
                 "check" => check(rest),
                 "run" => run(rest),
                 "rules" => rules(),
-                "serve" => match rest {
-                    [] => serve(server::PORT),
-                    [option, port] if option == "--port" => match port.parse() {
-                        Ok(port) if port > 0 => serve(port),
-                        _ => Err("--port needs a number from 1 to 65535".into()),
-                    },
-                    _ => Err("serve takes nothing but --port and a number".into()),
-                },
+                "serve" => {
+                    let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+                    let (rest, measures) = match rest[..] {
+                        [ref rest @ .., "--timings"] | ["--timings", ref rest @ ..] => (rest, true),
+                        ref rest => (rest, false),
+                    };
+                    let port = match rest {
+                        [] => server::PORT,
+                        ["--port", port] => match port.parse() {
+                            Ok(port) if port > 0 => port,
+                            _ => return Err("--port needs a number from 1 to 65535".into()),
+                        },
+                        _ => return Err("serve takes nothing but --port, a number, and --timings".into()),
+                    };
+                    if measures {
+                        timings::turn_on();
+                    }
+                    serve(port)
+                }
                 "help" | "-h" | "--help" => print(USAGE),
                 "-V" | "--version" => print(concat!("sharp-luau ", env!("CARGO_PKG_VERSION"), "\n")),
                 _ => Err(format!("unknown command '{command}'\n\n{USAGE}")),

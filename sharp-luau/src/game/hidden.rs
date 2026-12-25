@@ -3,6 +3,7 @@
 use super::checker::{Checking, Problem};
 use super::facts::{self, At, OWN};
 use super::parse::{Parsed, Range};
+use super::timings::{self, Part};
 use super::token::{Kind, Token};
 use super::util::{self, add, Set};
 
@@ -287,6 +288,7 @@ impl<'a> Checking<'_, 'a> {
     }
 
     pub fn check_hidden(&mut self) {
+        let _timer = timings::part(Part::Hidden);
         let p = self.p;
         let names = Names::find(p);
         // Roblox's own way to run a script in parallel is to copy it into Actors.

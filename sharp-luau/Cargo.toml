@@ -14,6 +14,10 @@ win-msgbox = "0.2.2"
 [build-dependencies]
 winresource = "0.1"
 
+# Counts what the program asks for in `tests/memory.rs`. Not in the program itself.
+[dev-dependencies]
+cap = "0.1.2"
+
 # Not a part of `cargo test`, because it needs Luau's own scripts. Asking for it without them fails.
 [[test]]
 name = "conformance"

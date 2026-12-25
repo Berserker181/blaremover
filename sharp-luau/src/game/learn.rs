@@ -9,6 +9,7 @@ use super::facts::{
 };
 use super::follow::World;
 use super::parse::{is_store_call, Parsed};
+use super::timings::{self, Part};
 use super::trace::{each_param, trace, Harmed};
 use super::util::{self, is_player_name, Set};
 use super::whole::Ask;
@@ -296,6 +297,7 @@ pub struct Learned<'a> {
 
 /// Learns one script. This can happen for many scripts at the same time.
 pub fn learn<'a>(p: &Parsed<'a>, mut file: File<'a>) -> Learned<'a> {
+    let _timer = timings::part(Part::Learn);
     record_flows(p, &mut file, None, true);
     let guards = Guards::find(p, World { own: &file, game: None });
     let mut all = Learned { protected: guards.names, ..Learned::default() };

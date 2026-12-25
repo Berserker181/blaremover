@@ -6,6 +6,7 @@ use super::learn::{kept, note_saves, record_flows, stored, Guards};
 use super::parse::{Func, Parsed};
 use super::rules;
 use super::side::Side;
+use super::timings::{self, Part};
 use super::token::Kind;
 use super::trace::{own, trace, Harmed};
 use super::util::{self, add, has_any, is_player_name, Set};
@@ -113,9 +114,11 @@ pub fn check<'a>(p: &Parsed<'a>, mut file: File<'a>, game: Option<Ask<'_, 'a>>) 
     if p.too_deep {
         return vec![Problem::new("unread-script", 1)];
     }
+    let timer = timings::part(Part::Follow);
     record_flows(p, &mut file, game, false);
     note_saves(p, &mut file);
     let guards = Guards::find(p, World { own: &file, game });
+    drop(timer);
     let mut checking =
         Checking { p, file: &mut file, game, seen: Set::default(), handled: Set::default(), problems: Vec::new() };
     checking.check_players();
@@ -394,6 +397,7 @@ impl<'a> Checking<'_, 'a> {
 
     /// The text is filtered, but players may only change it once a minute.
     fn check_limit(&mut self, number: usize, trust: Trust) {
+        let _timer = timings::part(Part::Limits);
         let (p, func, world) = (self.p, &self.p.functions[number], self.world());
         if func.params.len() < 2 || trust.limited || !world.has(own(number), facts::FILTERS) {
             return;
@@ -511,6 +515,7 @@ impl<'a> Checking<'_, 'a> {
 
     /// Checks everything that a player's message can reach.
     fn check_players(&mut self) {
+        let _timer = timings::part(Part::Players);
         let p = self.p;
         // A script on the player's device hears the server and not the players. If nobody said where it runs,
         // LocalPlayer gives it away.
@@ -671,6 +676,7 @@ impl<'a> Checking<'_, 'a> {
     // Old features and the 2027 changes --------------------------------------------------------
 
     fn check_old(&mut self) {
+        let _timer = timings::part(Part::Old);
         let p = self.p;
         let later = |name: &str, line: u32| Problem {
             todo: Some(rules::later_todo(name).into()),

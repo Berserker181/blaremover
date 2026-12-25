@@ -3,8 +3,12 @@
 //!
 //!     cargo bench --bench checker -- size 2000
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use sharp_luau::budget::Budget;
+use sharp_luau::game::session::{Item, Session};
+use sharp_luau::game::side::Runs;
 use sharp_luau::game::{check, check_fixes, Script};
 use sharp_luau::json::{map, Json};
 use sharp_luau::server::Server;
@@ -195,6 +199,44 @@ fn copies(n: usize) {
     say("copies come in", n, times[1], found);
 }
 
+/// One line is lost in one script after the other, in a real project. `list` has lines of "project TAB full name of the
+/// script TAB file", as for `examples/findings.rs`.
+fn lost_lines(list: &str, project: &str) {
+    let list = std::fs::read_to_string(list).expect("the list");
+    let lines = list.lines().map(|line| line.split('\t').collect::<Vec<_>>()).filter(|line| line[0] == project);
+    let items = lines.enumerate().map(|(number, line)| Item {
+        number,
+        name: line[1].rsplit('.').next().unwrap_or_default().into(),
+        path: line[1].into(),
+        source: String::from_utf8_lossy(&std::fs::read(line[2]).expect(line[2])).into(),
+        runs: Runs::default(),
+    });
+    let mut items: Vec<Item> = items.collect();
+    assert!(!items.is_empty(), "no project is called {project}");
+    let mut session = Session::default();
+    let mut ask = |items: &[Item]| session.check(items.to_vec(), Vec::new(), Arc::new(Budget::default())).ok();
+    let (first, answer) = measure(1, |_| ask(&items));
+    let found = answer.expect("an answer").findings.len();
+    // The same places every time. The numbers are primes, so that they don't come back to the same script soon.
+    let (times, _) = measure_all(200, |round| {
+        let at = round * 7919 % items.len();
+        let mut lines: Vec<&str> = items[at].source.lines().collect();
+        if !lines.is_empty() {
+            lines.remove(round * 104_729 % lines.len());
+        }
+        items[at].source = lines.join("\n").into();
+        ask(&items)
+    });
+    let of = |part: usize| times[times.len() * part / 100];
+    println!(
+        "{{\"name\":\"a lost line in {project}\",\"n\":{},\"ms\":{:.1},\"p95_ms\":{:.1},\"first_ms\":{first:.1},\"findings\":{found},\"peak_mb\":{}}}",
+        items.len(),
+        of(50),
+        of(95),
+        shown(memory("VmHWM")),
+    );
+}
+
 /// A fix in a game that was checked just now, as the plugin asks for it.
 fn fix_now(n: usize) {
     let mut game = game(n);
@@ -380,6 +422,7 @@ fn main() {
             Some("size") => size(number()),
             Some("edit") => edit(number(), args.get(2).map_or("edit", String::as_str)),
             Some("copies") => copies(number()),
+            Some("lost-lines") => lost_lines(&args[1], &args[2]),
             Some("fix-now") => fix_now(number()),
             Some("fix") => fix(number()),
             Some("shape") => shape(number(), args.get(2).expect("which shape")),
@@ -387,7 +430,7 @@ fn main() {
             Some("soak") => soak(number() as u64),
             _ => {
                 eprintln!(
-                    "Usage: size N | edit N [KIND] | copies N | fix N | fix-now N | shape N WHICH | growth N WHAT | soak SECONDS"
+                    "Usage: size N | edit N [KIND] | copies N | lost-lines LIST PROJECT | fix N | fix-now N | shape N WHICH | growth N WHAT | soak SECONDS"
                 );
                 std::process::exit(2);
             }

@@ -54,7 +54,7 @@ use std::time::Duration;
 use crate::budget::Budget;
 use crate::game::rules::{Rule, RULES};
 use crate::game::session::{Counts, Session, Stopped};
-use crate::game::{self, Edit, Finding, Place};
+use crate::game::{self, timings, Edit, Finding, Place};
 use crate::json::{map, Json};
 use playtests::{Playtests, Process};
 use snapshot::{out_of_step, Snapshot};
@@ -449,6 +449,9 @@ fn check_game(check: &mut Check, body: &Json, budget: Arc<Budget>, tell: impl Fn
     let scripts = check.snapshot.read(body)?;
     check.findings.clear();
     let done = check.session.check(scripts.items.clone(), numbers, budget).or_else(stopped)?;
+    if timings::is_on() {
+        tell(&timings::take());
+    }
     check.findings = done.findings;
     check.kept = done.counts.memory;
     let place = |place: &Place| {

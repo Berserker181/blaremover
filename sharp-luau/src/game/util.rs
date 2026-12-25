@@ -47,7 +47,7 @@ pub type Set<K> = HashSet<K, BuildHasherDefault<Quick>>;
 /// game always gives the same answers.
 #[derive(Clone, Debug)]
 pub struct Ordered<K, V> {
-    places: Map<K, usize>,
+    pub places: Map<K, usize>,
     pub items: Vec<(K, V)>,
 }
 

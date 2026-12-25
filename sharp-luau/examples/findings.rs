@@ -1,13 +1,18 @@
 //! Checks whole projects from a folder, for `tests/accuracy/projects.mjs`.
+//! With `--timings` it says on standard error where the time went.
 //! Reads lines of "project TAB full name of the script TAB file", and prints each finding as a line of JSON.
 
 use std::collections::BTreeMap;
 use std::io::{BufWriter, Read, Write};
 
-use sharp_luau::game::{check, Place, Script};
+use sharp_luau::game::{check, timings, Place, Script};
 use sharp_luau::json::Json;
 
 fn main() {
+    let measures = std::env::args().any(|arg| arg == "--timings");
+    if measures {
+        timings::turn_on();
+    }
     let mut list = String::new();
     std::io::stdin().read_to_string(&mut list).expect("a list");
     let mut projects: BTreeMap<&str, Vec<(&str, String)>> = BTreeMap::new();
@@ -28,7 +33,11 @@ fn main() {
                 ..Script::default()
             })
             .collect();
-        for finding in check(&scripts, &[]) {
+        let found = check(&scripts, &[]);
+        if measures {
+            eprintln!("{project}, {} scripts\n{}", scripts.len(), timings::take());
+        }
+        for finding in found {
             let text = |text: &str| Json::from(text);
             let name = |place: &Place| files[place.script].0;
             let step = |place: &Place| text(&format!("{}:{} {}", name(place), place.line, place.code));
