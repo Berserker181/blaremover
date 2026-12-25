@@ -8,6 +8,22 @@ do
 	end
 	local everything = { text = "", new = false }
 
+	-- Look
+	test("randomized", "any colour becomes readable on any background that allows it", function()
+		local random = Random.new(7)
+		local function any(): any return Color3.new(random:NextNumber(), random:NextNumber(), random:NextNumber()) end
+		for _ = 1, 500 do
+			local color, behind = any(), any()
+			assert(P.Look.contrast(P.Look.readable(color, { behind }), behind) >= 4.5)
+		end
+	end)
+	test("unit", "a colour that is readable already stays as it is", function()
+		local color, white = Color3.fromRGB(20, 40, 160), Color3.new(1, 1, 1)
+		local kept = P.Look.readable(color, { white })
+		equal({ kept.R, kept.G, kept.B }, { color.R, color.G, color.B })
+		assert(math.abs(P.Look.contrast(Color3.new(0, 0, 0), white) - 21) < 0.01)
+	end)
+
 	-- Report
 	test("unit", "a key ignores the line, so edits above don't bring a problem back", function()
 		equal(P.Report.key(finding({ line = 1 })), P.Report.key(finding({ line = 99 })))

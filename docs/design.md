@@ -125,6 +125,17 @@ These replace anything above that says otherwise.
 - **`if local` and `while local`** are read like any other code.
 - **Left out on purpose:** templates for building things. The plugin reads a game and changes script text, nothing else. Undo steps aren't kept after Studio closes, because the scripts may have changed in the meantime.
 
+## The panel (2026-12-25)
+
+- **Studio's colours, not ours.** Surfaces, lines and text are mixed from the theme's own background and text colours, and repainted when the theme changes. Text is moved towards black or white until it has a contrast of at least 4.5 to 1.
+- **One main button.** It is in the bar that stays in view, and turns into **Stop** while something runs. Everything else is quieter.
+- **Three pages.** Problems is the work. Settings and Help are only built when somebody opens them.
+- **Filters come in two steps.** Labels are always in view. Ready-made searches, saved searches and the selection are behind **More filters**, and the panel remembers whether that is open.
+- **Ask first, or offer undo.** Things that change many scripts or hide many problems ask on the spot, not in another window. Small things that hide something happen at once, with **Undo** in the message.
+- **Messages stay** until the next action or the ×. Nothing important disappears on a timer.
+- **Colour never stands alone.** Each label and message has words too.
+- **Motion is short,** and off when the person or the system asks for less.
+
 ## How to add something
 
 | What | Where |
@@ -133,8 +144,10 @@ These replace anything above that says otherwise.
 | A check on things that aren't scripts | `src/Objects.luau` or `Scanner.check` notes the rule's name and the object. The words are in `rules.rs` too |
 | A fix | Give the `Problem` its `edits`. Preview, applying, "Fix all" and undo then work |
 | A preset | `Report.PRESETS` |
-| A setting | Its name and first value in `src/Settings.luau`, and its text in `src/Window.luau`. Saving and copying to another computer then work |
+| A setting | Its name and first value in `src/Settings.luau`, and its text in `src/SettingsPage.luau`. Saving and copying to another computer then work |
 | A shortcut | The table of actions in `src/Plugin.luau` |
+| A button, a switch or a message | `src/Controls.luau` makes it, with its colours, tip and states |
+| A colour | A name for its purpose in `src/Look.luau`, made from Studio's theme. Never a fixed colour in a page |
 
 ## Files
 
@@ -147,7 +160,10 @@ These replace anything above that says otherwise.
 - `src/Fixes.luau`: shows and applies text edits
 - `src/Report.luau`: grouping, search, presets, summary, the copied report and the question for an AI
 - `src/Settings.luau`: what is remembered
-- `src/Window.luau`: everything on screen, and nothing else
+- `src/Window.luau`: the frame of the panel: tabs, main button, progress and messages
+- `src/ProblemsPage.luau`, `src/SettingsPage.luau`, `src/HelpPage.luau`: the three pages
+- `src/Controls.luau`: buttons, switches, cards, tips and questions, all in one style
+- `src/Look.luau`: colours from Studio's theme, text sizes and motion
 - `src/Paths.luau`, `src/Cleaner.luau`: names of places in the game, and cleaning up
 - `sharp-luau/src/server.rs`: answers the plugin
 - `sharp-luau/src/studio.rs`: puts the plugin into Studio

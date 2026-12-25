@@ -7,12 +7,12 @@ mod support;
 const MODULES: &str =
     "local P = { Cleaner = CleanerModule, Paths = PathsModule, Fixes = FixesModule, Program = ProgramModule, \
     Settings = SettingsModule, Report = ReportModule, Objects = ObjectsModule, Scanner = ScannerModule, \
-    Playtest = PlaytestModule, session = session }";
+    Playtest = PlaytestModule, Look = LookModule, session = session }";
 
 /// A script that has a stand-in for Studio, and a function that starts the plugin in it.
 fn with_plugin(plugin: &str, modules: &str, rest: &[&str]) -> String {
     let studio = include_str!("../../tests/fake-studio.luau");
-    let globals = "game workspace Enum task os Instance Vector3 CFrame Color3 UDim UDim2 Font DockWidgetPluginGuiInfo version settings plugin print";
+    let globals = "game workspace Enum task os Instance Vector3 CFrame Color3 Vector2 TweenInfo UDim UDim2 Font DockWidgetPluginGuiInfo version settings plugin print";
     let names: Vec<_> = globals.split(' ').collect();
     let values: Vec<_> = names.iter().map(|name| format!("g.{name}")).collect();
     format!(
@@ -38,7 +38,7 @@ fn the_plugin_passes_its_tests() {
         MODULES,
         &[
             include_str!("../../tests/runner.luau"),
-            "local sharedStudio = newStudio()\nlocal P = startPlugin(sharedStudio)\nlocal Instance = sharedStudio.globals.Instance",
+            "local sharedStudio = newStudio()\nlocal P = startPlugin(sharedStudio)\nlocal Instance, Color3 = sharedStudio.globals.Instance, sharedStudio.globals.Color3",
             include_str!("../../tests/shared-tests.luau"),
             include_str!("../../tests/plugin-tests.luau"),
             &format!("assert(runTests('', {only}) == 0, 'some tests failed')"),
@@ -69,4 +69,12 @@ fn the_self_test_passes_in_the_stand_in() {
 fn benchmark() {
     let plugin = script(include_str!("../../dist/ChatRuleChecker.rbxmx"));
     support::run("benchmark", &with_plugin(plugin, "local P = {}", &[include_str!("../../tests/benchmark.luau")]));
+}
+
+/// Writes what the window looks like, for tests/panel-pictures.mjs.
+#[test]
+#[ignore = "this draws, and proves nothing"]
+fn pictures() {
+    let plugin = script(include_str!("../../dist/ChatRuleChecker.rbxmx"));
+    support::run("pictures", &with_plugin(plugin, "local P = {}", &[include_str!("../../tests/panel-pictures.luau")]));
 }

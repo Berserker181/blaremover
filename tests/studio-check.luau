@@ -381,6 +381,9 @@ elseif marker then
 			assert(shown() == "false false true", "Reward is selected: " .. shown())
 			window.setInside(nil)
 			assert(shown() == "true true true", "not everything is shown afterwards: " .. shown())
+
+			settingsStore:set("filters", true)
+			show()
 			for _, name in { "Security", "Roblox rules", "Broken things" } do assert(onScreen(name), name) end
 		end)
 		step("settings stay in Studio's own file, also with difficult text", function()

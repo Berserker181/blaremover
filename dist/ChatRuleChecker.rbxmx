@@ -88,13 +88,19 @@ local DEFAULTS = {
 	watch = true, -- Check again by itself when a script changes.
 	models = true, -- Look at models as they are added.
 	playtest = true, -- Collect errors and wrong spawns during a playtest.
+	textSize = "Normal", -- One of CHOICES.
+	tips = true, -- Explain buttons when the mouse rests on them.
+	motion = true, -- Let things on the page move.
+	filters = false, -- Show all ways to filter.
 }
+-- What a setting that isn't yes or no can be.
+local CHOICES: { [string]: { string } } = { textSize = { "Normal", "Large", "Extra large" } }
 
 -- A saved search.
 type View = { name: string, text: string, labels: { string }, new: boolean, fixable: boolean }
 type Settings = typeof(setmetatable({} :: {
 	plugin: any,
-	values: { [string]: boolean },
+	values: { [string]: any },
 	off: { [string]: boolean }, -- Names of the rules that the person turned off, in every game.
 	views: { View },
 	ignoredKey: string,
@@ -124,6 +130,13 @@ local function unpack(text: string): string
 	end))
 end
 
+local function fits(name: string, value: any): boolean
+	local choices = CHOICES[name]
+	if choices then
+		return table.find(choices, value) ~= nil
+	end
+	return DEFAULTS[name] ~= nil and type(value) == "boolean"
+end
 local function isRule(name: any): boolean
 	return type(name) == "string" and string.find(name, "^[%w-]+$") ~= nil
 end
@@ -161,7 +174,7 @@ function Settings.load(self: Settings)
 	end
 	local values = read(KEY)
 	for name, default in DEFAULTS do
-		self.values[name] = if type(values[name]) == "boolean" then values[name] else default
+		self.values[name] = if fits(name, values[name]) then values[name] else default
 	end
 	self.off = {}
 	for rule, value in read(OFF_KEY) do
@@ -194,12 +207,12 @@ local function write(self: Settings, key: string, value: any)
 	end)
 end
 
-function Settings.get(self: Settings, name: string): boolean
+function Settings.get(self: Settings, name: string): any
 	return self.values[name]
 end
 
-function Settings.set(self: Settings, name: string, value: boolean)
-	assert(DEFAULTS[name] ~= nil and type(value) == "boolean", "unknown setting")
+function Settings.set(self: Settings, name: string, value: any)
+	assert(fits(name, value), "unknown setting")
 	self.values[name] = value
 	write(self, KEY, self.values)
 end
@@ -211,6 +224,14 @@ end
 function Settings.ignore(self: Settings, keys: string | { string })
 	for _, key in if type(keys) == "table" then keys else { keys } do
 		self.ignored[Settings.code(key)] = true
+	end
+	write(self, self.ignoredKey, self.ignored)
+end
+
+-- Takes back what `ignore` did with the same keys.
+function Settings.stopIgnoring(self: Settings, keys: { string })
+	for _, key in keys do
+		self.ignored[Settings.code(key)] = nil
 	end
 	write(self, self.ignoredKey, self.ignored)
 end
@@ -288,7 +309,7 @@ function Settings.import(self: Settings, text: string): boolean
 		return if type(data[name]) == "table" then data[name] else {}
 	end
 	for name in DEFAULTS do
-		if type(part("values")[name]) == "boolean" then
+		if fits(name, part("values")[name]) then
 			self:set(name, part("values")[name])
 		end
 	end
@@ -489,21 +510,26 @@ local ReportModule = (function()
 
 local Report = {}
 
--- Most urgent first, with how the summary counts them.
+-- Most urgent first, with how the summary counts them, and what they mean.
 local LABELS = {
-	{ name = "Fix this", count = "to fix" },
-	{ name = "Hackable", count = "hackable" },
-	{ name = "Hidden code", count = "with hidden code" },
-	{ name = "Bug", count = "likely to cause bugs" },
-	{ name = "Check this", count = "to check" },
-	{ name = "February 2027", count = "to change by February 2027" },
-	{ name = "May 2027", count = "to change by May 2027" },
+	{ name = "Fix this", count = "to fix", meaning = "Looks like something Roblox's written chat rules don't allow." },
+	{ name = "Hackable", count = "hackable", meaning = "A cheater could probably abuse this." },
+	{ name = "Hidden code", count = "with hidden code", meaning = "Code that is hard to see or loads from somewhere else, which back doors often do." },
+	{ name = "Bug", count = "likely to cause bugs", meaning = "Likely to break your game or lose players' progress." },
+	{ name = "Check this", count = "to check", meaning = "Might be a problem. You need to look." },
+	{ name = "February 2027", count = "to change by February 2027", meaning = "May break when Roblox changes R15 avatars on February 18, 2027." },
+	{ name = "May 2027", count = "to change by May 2027", meaning = "Roblox lists it as unsupported in the new chat system." },
 }
 local MANY = 3
 local LINES_AROUND, STEP_LINES_AROUND = 15, 8
 local ORDER = {}
 for index, label in LABELS do
 	ORDER[label.name] = index
+end
+
+Report.LABELS = LABELS
+function Report.meaning(label: string): string
+	return LABELS[ORDER[label]].meaning
 end
 
 type Place = { where: string?, line: number?, target: any, finding: any }
@@ -705,8 +731,25 @@ function Report.count(findings): { { label: string, count: number } }
 	return list
 end
 
+-- How many problems there are, in a few words.
+function Report.headline(findings): string
+	return if #findings == 0 then "No problems found" else `{#findings} {if #findings == 1 then "problem" else "problems"}`
+end
+
+local function checked(scripts: number): string
+	return `Checked {scripts} {if scripts == 1 then "script" else "scripts"}. `
+end
+local function notRead(unread: number): string
+	return if unread > 0 then ` {unread} {if unread == 1 then "script" else "scripts"} couldn't be read.` else ""
+end
+
+-- What was checked. The window shows how many problems of each kind there are on its buttons.
+function Report.coverage(findings, scripts: number, unread: number): string
+	return if #findings == 0 then Report.summary(findings, scripts, unread) else checked(scripts) .. string.gsub(notRead(unread), "^ ", "")
+end
+
 function Report.summary(findings, scripts: number, unread: number): string
-	local text = `Checked {scripts} {if scripts == 1 then "script" else "scripts"}. `
+	local text = checked(scripts)
 	if #findings == 0 then
 		text ..= "Nothing found by these checks. That doesn't mean Roblox will agree."
 	else
@@ -716,10 +759,7 @@ function Report.summary(findings, scripts: number, unread: number): string
 		end
 		text ..= table.concat(parts, ", ") .. "."
 	end
-	if unread > 0 then
-		text ..= ` {unread} {if unread == 1 then "script" else "scripts"} couldn't be read.`
-	end
-	return text
+	return text .. notRead(unread)
 end
 
 function Report.placeText(place: Place): string
@@ -1974,192 +2014,692 @@ end
 return Playtest
 end)()
 
-local WindowModule = (function()
--- Everything the person sees. It shows what it is given, and tells the plugin what was clicked.
+local LookModule = (function()
+-- Colours, text sizes and movement of the window. Every colour starts from Studio's own theme, so the window fits
+-- in with a light, dark or any future theme. Text is made lighter or darker where it would be hard to read.
 
-local TextService = game:GetService("TextService")
+local GuiService = game:GetService("GuiService")
+local TweenService = game:GetService("TweenService")
 
-local Fixes = FixesModule
-local Report = ReportModule
+local Look = {}
 
-local Window = {}
+-- What people with normal sight need to read small text (WCAG 2, level AA).
+local READABLE = 4.5
+-- Text sizes, and how much bigger each choice in the settings makes them.
+local SIZES = { small = 14, text = 16, title = 18, head = 22 }
+Look.TEXT_SIZES = { "Normal", "Large", "Extra large" }
+local SCALES = { ["Normal"] = 1, ["Large"] = 1.2, ["Extra large"] = 1.45 }
 
-local PLACES_SHOWN, KINDS_SHOWN = 20, 30
-local OPEN_AT_FIRST = 2
-local TEXT, SMALL, TITLE = 16, 14, 18
-local LABEL_COLORS = {
-	["Fix this"] = Color3.fromRGB(190, 50, 45),
-	["Hackable"] = Color3.fromRGB(150, 45, 130),
-	["Hidden code"] = Color3.fromRGB(95, 60, 160),
-	["Bug"] = Color3.fromRGB(165, 75, 20),
-	["Check this"] = Color3.fromRGB(140, 90, 0),
-	["February 2027"] = Color3.fromRGB(20, 110, 120),
-	["May 2027"] = Color3.fromRGB(46, 111, 204),
+local BLACK, WHITE = Color3.new(0, 0, 0), Color3.new(1, 1, 1)
+local LABELS = {
+	["Fix this"] = Color3.fromRGB(214, 60, 52),
+	["Hackable"] = Color3.fromRGB(190, 60, 165),
+	["Hidden code"] = Color3.fromRGB(130, 90, 215),
+	["Bug"] = Color3.fromRGB(205, 95, 25),
+	["Check this"] = Color3.fromRGB(170, 115, 0),
+	["February 2027"] = Color3.fromRGB(20, 140, 150),
+	["May 2027"] = Color3.fromRGB(50, 120, 215),
 }
-local WHITE = Color3.new(1, 1, 1)
-local WELCOME = "Finds bugs, broken scripts, hackable code, hidden code and chat rule problems. It never changes anything without asking you."
-
--- What the window asks the plugin to do.
-type Actions = {
-	check: () -> (),
-	cancel: () -> (),
-	undo: () -> (),
-	redo: () -> (),
-	open: (place: any) -> (),
-	fix: (findings: { any }) -> (),
-	askAI: (place: any) -> string?,
-	ignore: (findings: { any }) -> (),
-	showIgnored: () -> (),
-	select: (places: { any }) -> (),
-	turnOff: (rule: string, title: string, off: boolean) -> (),
-	report: (findings: { any }) -> string,
-	details: () -> string,
-	saveView: (view: any) -> (),
-	removeView: (name: string) -> (),
-	exportSettings: () -> string,
-	importSettings: (text: string) -> (),
-	getSetting: (name: string) -> boolean,
-	setSetting: (name: string, value: boolean) -> (),
-	selectionOnly: (on: boolean) -> (),
+local KINDS = {
+	info = Color3.fromRGB(50, 120, 215),
+	success = Color3.fromRGB(30, 145, 75),
+	warning = Color3.fromRGB(190, 125, 0),
+	error = Color3.fromRGB(214, 60, 52),
 }
--- `off` has the checks that are turned off, and `views` the saved searches.
-type View = { shown: { any }, ignored: number, undo: number, redo: number, off: { { rule: string, title: string } }, views: { any } }
 
--- Studio loads a font when it's first used, and doesn't measure a text again when the font arrives, so
--- the first results could be cut off.
-function Window.loadFonts()
-	for _, font in { Enum.Font.SourceSans, Enum.Font.SourceSansBold, Enum.Font.Code } do
-		pcall(function()
-			local params = Instance.new("GetTextBoundsParams")
-			params.Text, params.Font, params.Size, params.Width = "a", Font.fromEnum(font), 14, 100
-			TextService:GetTextBoundsAsync(params)
-		end)
+-- How light a colour looks, from 0 to 1.
+local function lightness(color: Color3): number
+	local function part(value: number): number
+		return if value <= 0.03928 then value / 12.92 else ((value + 0.055) / 1.055) ^ 2.4
 	end
+	return 0.2126 * part(color.R) + 0.7152 * part(color.G) + 0.0722 * part(color.B)
 end
 
-function Window.new(widget: any, cleaner: any, actions: Actions)
-	-- Theme ------------------------------------------------------------------------
+-- How well one colour can be read on another: 1 is not at all, 21 is black on white.
+function Look.contrast(one: Color3, other: Color3): number
+	local first, second = lightness(one), lightness(other)
+	return (math.max(first, second) + 0.05) / (math.min(first, second) + 0.05)
+end
 
-	local themed: { [any]: { [string]: Enum.StudioStyleGuideColor } } = {}
-	local function useTheme(object: any, property: string, color: Enum.StudioStyleGuideColor)
-		object[property] = settings().Studio.Theme:GetColor(color)
-		local colors = themed[object] or {}
-		themed[object] = colors
-		colors[property] = color
+-- The same colour, only as much lighter or darker as it takes to be readable on all these backgrounds.
+function Look.readable(color: Color3, backgrounds: { Color3 }): Color3
+	local function worst(candidate: Color3): number
+		local least = math.huge
+		for _, background in backgrounds do
+			least = math.min(least, Look.contrast(candidate, background))
+		end
+		return least
+	end
+	local goal = if worst(WHITE) > worst(BLACK) then WHITE else BLACK
+	for step = 0, 20 do
+		local candidate = color:Lerp(goal, step / 20)
+		if worst(candidate) >= READABLE then
+			return candidate
+		end
+	end
+	return goal
+end
+
+-- All colours of the window, by what they are for.
+function Look.colors(theme: any): { [string]: Color3 }
+	local function studio(name: string): Color3
+		return theme:GetColor((Enum.StudioStyleGuideColor :: any)[name])
+	end
+	local window, text = studio("MainBackground"), studio("MainText")
+	local colors = {
+		window = window,
+		-- Mixed from two of Studio's colours, because Studio has no colour that always differs a little from the background.
+		card = window:Lerp(text, 0.05),
+		cardHover = window:Lerp(text, 0.09),
+		code = window:Lerp(text, 0.12),
+		line = window:Lerp(text, 0.2),
+		input = studio("InputFieldBackground"),
+		inputLine = window:Lerp(text, 0.45),
+		tip = window:Lerp(text, 0.16),
+		scrim = BLACK,
+	}
+	local surfaces = { window, colors.card, colors.cardHover, colors.code }
+	colors.text = Look.readable(text, { window, colors.card, colors.cardHover, colors.code, colors.input, colors.tip })
+	colors.dim = Look.readable(studio("DimmedText"), { window, colors.card, colors.cardHover, colors.code, colors.input })
+	colors.link = Look.readable(studio("LinkText"), surfaces)
+	-- `towards` is where the background goes with the mouse on it.
+	local function button(name: string, back: Color3, front: Color3, towards: Color3)
+		colors[name], colors[name .. "Hover"], colors[name .. "Pressed"] = back, back:Lerp(towards, 0.1), back:Lerp(towards, 0.2)
+		colors[name .. "Text"] = Look.readable(front, { back, colors[name .. "Hover"], colors[name .. "Pressed"] })
+	end
+	-- Away from the text, so that it only gets easier to read.
+	local main = studio("DialogMainButton")
+	local mainText = Look.readable(studio("DialogMainButtonText"), { main })
+	button("main", main, mainText, if lightness(mainText) > lightness(main) then BLACK else WHITE)
+	button("button", window:Lerp(text, 0.14), text, text)
+	-- A coloured text on a hint of the same colour.
+	local function tinted(name: string, color: Color3)
+		local back = colors.card:Lerp(color, 0.16)
+		colors[name .. "Back"], colors[name .. "Line"] = back, back:Lerp(color, 0.6)
+		colors[name .. "Text"] = Look.readable(color, { back, colors.card, colors.cardHover })
+	end
+	for _, list in { LABELS, KINDS } do
+		for name, color in list do
+			tinted(name, color)
+			-- The other text on the same background.
+			colors[name .. "Body"] = Look.readable(text, { colors[name .. "Back"] })
+		end
+	end
+	return colors
+end
+
+-- `cleaner` stops listening to Studio when the plugin stops.
+function Look.new(cleaner: any)
+	local self = {}
+	local colors = Look.colors(settings().Studio.Theme)
+	local painted: { [any]: { [string]: string } } = {}
+	local sized: { [any]: string } = {}
+	local scale, moves = 1, true
+
+	-- Gives something a colour, and keeps it right when the theme changes.
+	function self.paint(object: any, property: string, name: string)
+		local mine = painted[object] or {}
+		painted[object] = mine
+		if mine[property] ~= name then
+			mine[property] = name
+			object[property] = assert(colors[name], name)
+		end
 	end
 	cleaner:listen(settings().Studio.ThemeChanged, function()
-		local theme = settings().Studio.Theme
-		for object, colors in themed do
-			for property, color in colors do
-				object[property] = theme:GetColor(color)
+		colors = Look.colors(settings().Studio.Theme)
+		for object, mine in painted do
+			for property, name in mine do
+				object[property] = colors[name]
 			end
 		end
 	end)
-	-- Also forgets what is inside, so that a theme change doesn't touch it and its memory is freed.
-	local function remove(object: Instance)
-		themed[object] = nil
+
+	local function sizeOf(name: string): number
+		return math.round(SIZES[name] * scale)
+	end
+	function self.size(object: any, name: string)
+		sized[object] = name
+		object.TextSize = sizeOf(name)
+	end
+	-- How much bigger than normal the text is.
+	function self.scale(): number
+		return scale
+	end
+	-- One of Look.TEXT_SIZES.
+	function self.setTextSize(choice: string)
+		scale = SCALES[choice] or 1
+		for object, name in sized do
+			object.TextSize = sizeOf(name)
+		end
+	end
+
+	-- Destroys something, and forgets it and what is inside, so that its memory is freed.
+	function self.remove(object: Instance)
+		painted[object], sized[object] = nil, nil
 		for _, inner in object:GetDescendants() do
-			themed[inner] = nil
+			painted[inner], sized[inner] = nil, nil
 		end
 		object:Destroy()
 	end
-	local function clear(parent: Instance)
+	function self.clear(parent: Instance)
 		for _, child in parent:GetChildren() do
-			if not child:IsA("UIListLayout") and not child:IsA("UIPadding") then
-				remove(child)
+			if child:IsA("GuiObject") then
+				self.remove(child)
 			end
 		end
 	end
 
-	-- Building blocks --------------------------------------------------------------
-
-	local function newText(className: string, text: string, size: number, parent: Instance, order: number, font: Enum.Font?): any
-		local label = Instance.new(className) :: any
-		label.BackgroundTransparency = 1
-		label.BorderSizePixel = 0
-		label.Size = UDim2.fromScale(1, 0)
-		label.AutomaticSize = Enum.AutomaticSize.Y
-		label.Font = font or Enum.Font.SourceSans
-		label.TextSize = size
-		label.TextWrapped = true
-		label.TextXAlignment = Enum.TextXAlignment.Left
-		label.TextYAlignment = Enum.TextYAlignment.Top
-		label.LayoutOrder = order
-		label.Text = text
-		label.Parent = parent
-		useTheme(label, "TextColor3", Enum.StudioStyleGuideColor.MainText)
-		return label
+	function self.setMotion(on: boolean)
+		moves = on
 	end
-	local function addList(parent: Instance, gap: number, sideways: boolean?)
+	-- Moves something there, or puts it there at once for people who don't want movement. `again` goes on forever.
+	function self.move(object: any, seconds: number, goal: { [string]: any }, again: boolean?): any?
+		if not moves or GuiService.ReducedMotionEnabled then
+			if not again then
+				for property, value in goal do
+					object[property] = value
+				end
+			end
+			return nil
+		end
+		local info = TweenInfo.new(seconds, if again then Enum.EasingStyle.Linear else Enum.EasingStyle.Quad, Enum.EasingDirection.Out, if again then -1 else 0)
+		local tween = TweenService:Create(object, info, goal)
+		tween:Play()
+		return tween
+	end
+
+	return self
+end
+
+return Look
+end)()
+
+local ControlsModule = (function()
+-- The building blocks of the window: texts, buttons, switches, tips and questions. They know nothing about problems.
+
+local Controls = {}
+
+local ROUND = 6
+local TALL = 1e5
+local SECONDS_TO_TIP, TIP_WIDTH = 0.5, 260
+-- Characters that every font has.
+local BADGES = { info = "i", success = "✓", warning = "!", error = "!" }
+
+-- What a message can offer to do.
+type Offer = { text: string, onClick: () -> () }
+
+-- `look` is from Look.new. `layer` lies over the whole window, for tips and questions.
+function Controls.new(look: any, layer: any)
+	local self = {}
+
+	-- Arranging --------------------------------------------------------------------
+
+	function self.list(parent: Instance, gap: number, sideways: boolean?): any
 		local layout = Instance.new("UIListLayout") :: any
 		layout.SortOrder = Enum.SortOrder.LayoutOrder
 		layout.Padding = UDim.new(0, gap)
 		if sideways then
 			layout.FillDirection = Enum.FillDirection.Horizontal
+			layout.ItemLineAlignment = Enum.ItemLineAlignment.Center
 			layout.Wraps = true
 		end
 		layout.Parent = parent
+		return layout
 	end
-	local function addPadding(parent: Instance, height: number, width: number?)
+	function self.pad(parent: Instance, height: number, width: number?): any
 		local padding = Instance.new("UIPadding")
 		padding.PaddingTop = UDim.new(0, height)
 		padding.PaddingBottom = UDim.new(0, height)
 		padding.PaddingLeft = UDim.new(0, width or height)
 		padding.PaddingRight = UDim.new(0, width or height)
 		padding.Parent = parent
+		return padding
 	end
-	local function round(parent: Instance)
+	function self.round(parent: Instance, size: number?)
 		local corner = Instance.new("UICorner")
-		corner.CornerRadius = UDim.new(0, 4)
+		corner.CornerRadius = UDim.new(0, size or ROUND)
 		corner.Parent = parent
 	end
-	local function newArea(parent: Instance, order: number, gap: number, sideways: boolean?): any
+	function self.outline(parent: Instance, color: string): any
+		local stroke = Instance.new("UIStroke")
+		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		look.paint(stroke, "Color", color)
+		stroke.Parent = parent
+		return stroke
+	end
+	-- As wide as its parent and as high as what is inside. `sideways` puts things next to each other, and goes on below.
+	function self.area(parent: Instance, order: number, gap: number, sideways: boolean?): any
 		local area = Instance.new("Frame")
 		area.BackgroundTransparency = 1
+		area.BorderSizePixel = 0
 		area.Size = UDim2.fromScale(1, 0)
 		area.AutomaticSize = Enum.AutomaticSize.Y
 		area.LayoutOrder = order
 		area.Parent = parent
-		addList(area, gap, sideways)
+		self.list(area, gap, sideways)
 		return area
 	end
-	local function newButton(text: string, parent: Instance, order: number, main: boolean, onClick: () -> ()): any
-		local button = newText("TextButton", text, TITLE, parent, order)
-		button.BackgroundTransparency = 0
-		button.AutoButtonColor = true
+	function self.card(parent: Instance, order: number, gap: number, color: string?): any
+		local card = self.area(parent, order, gap)
+		card.BackgroundTransparency = 0
+		look.paint(card, "BackgroundColor3", if color then color .. "Back" else "card")
+		self.round(card)
+		self.pad(card, 12)
+		if color then
+			self.outline(card, color .. "Line")
+		end
+		return card
+	end
+	-- Something that scrolls: the frame, and the area inside that things go in. `centred` puts it in the middle
+	-- when there is room.
+	function self.scroller(parent: Instance, gap: number, centred: boolean?): (any, any)
+		local frame = Instance.new("ScrollingFrame") :: any
+		frame.Size = UDim2.fromScale(1, 1)
+		frame.BackgroundTransparency = 1
+		frame.BorderSizePixel = 0
+		frame.ScrollBarThickness = 8
+		frame.CanvasSize = UDim2.new()
+		frame.ScrollingDirection = Enum.ScrollingDirection.Y
+		look.paint(frame, "ScrollBarImageColor3", "inputLine")
+		frame.Parent = parent
+		-- Studio makes a text no higher than the nearest parent with a fixed height, and cuts off the rest. In
+		-- a low window that would be the scrolling frame, so there is a very high one in between.
+		local tall = Instance.new("Frame")
+		tall.Name = if centred then "TallCentred" else "Tall"
+		tall.BackgroundTransparency = 1
+		tall.BorderSizePixel = 0
+		tall.Size = UDim2.new(1, 0, 0, TALL)
+		tall.Parent = frame
+		local inside = self.area(tall, 1, gap)
+		local function fit()
+			local height = inside.AbsoluteSize.Y
+			frame.CanvasSize = UDim2.fromOffset(0, height)
+			if centred then
+				inside.Position = UDim2.fromOffset(0, math.max(0, (frame.AbsoluteSize.Y - height) // 2))
+				inside:FindFirstChildOfClass("UIListLayout").HorizontalAlignment = Enum.HorizontalAlignment.Center
+			end
+		end
+		fit()
+		inside:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+		frame:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+		return frame, inside
+	end
+	-- Scrolls until something that just appeared can be seen, but never past its top.
+	function self.reveal(object: any)
+		-- Studio needs a moment to work out where it is.
+		task.delay(0.1, function()
+			local frame = object.Parent
+			while frame and frame.ClassName ~= "ScrollingFrame" do
+				frame = frame.Parent
+			end
+			if not frame then
+				return
+			end
+			local top = object.AbsolutePosition.Y - frame.AbsolutePosition.Y
+			local below = top + object.AbsoluteSize.Y + 12 - frame.AbsoluteSize.Y
+			local by = math.min(below, top - 12)
+			if by > 0 then
+				look.move(frame, 0.2, { CanvasPosition = Vector2.new(0, frame.CanvasPosition.Y + by) })
+			end
+		end)
+	end
+	function self.divider(parent: Instance, order: number)
+		local line = Instance.new("Frame")
+		line.BorderSizePixel = 0
+		line.Size = UDim2.new(1, 0, 0, 1)
+		line.LayoutOrder = order
+		line.Parent = parent
+		look.paint(line, "BackgroundColor3", "line")
+	end
+
+	-- Text ---------------------------------------------------------------------------
+
+	local function newText(className: string, text: string, size: string, parent: Instance, order: number, font: Enum.Font?): any
+		local label = Instance.new(className) :: any
+		label.BackgroundTransparency = 1
+		label.BorderSizePixel = 0
+		label.Size = UDim2.fromScale(1, 0)
+		label.AutomaticSize = Enum.AutomaticSize.Y
+		label.Font = font or Enum.Font.SourceSans
+		label.TextWrapped = true
+		label.TextXAlignment = Enum.TextXAlignment.Left
+		label.TextYAlignment = Enum.TextYAlignment.Top
+		label.LayoutOrder = order
+		label.Text = text
+		look.size(label, size)
+		look.paint(label, "TextColor3", "text")
+		label.Parent = parent
+		return label
+	end
+	-- Only as wide as the text, to stand next to other things.
+	local function shrink(label: any): any
+		label.Size = UDim2.new()
+		label.AutomaticSize = Enum.AutomaticSize.XY
+		label.TextWrapped = false
+		return label
+	end
+	function self.text(text: string, parent: Instance, order: number, color: string?): any
+		local label = newText("TextLabel", text, "text", parent, order)
+		look.paint(label, "TextColor3", color or "text")
+		return label
+	end
+	-- `short` makes it only as wide as the text.
+	function self.small(text: string, parent: Instance, order: number, short: boolean?): any
+		local label = newText("TextLabel", text, "small", parent, order)
+		look.paint(label, "TextColor3", "dim")
+		return if short then shrink(label) else label
+	end
+	function self.title(text: string, parent: Instance, order: number, size: string?): any
+		return newText("TextLabel", text, size or "title", parent, order, Enum.Font.SourceSansBold)
+	end
+	-- A small word on a coloured background, such as the label of a problem.
+	function self.pill(text: string, color: string, parent: Instance, order: number): any
+		local pill = shrink(newText("TextLabel", text, "small", parent, order, Enum.Font.SourceSansBold))
+		pill.BackgroundTransparency = 0
+		look.paint(pill, "BackgroundColor3", color .. "Back")
+		look.paint(pill, "TextColor3", color .. "Text")
+		self.pad(pill, 2, 7)
+		self.round(pill, 4)
+		return pill
+	end
+	function self.code(text: string, parent: Instance, order: number): any
+		local label = newText("TextLabel", text, "small", parent, order, Enum.Font.Code)
+		label.BackgroundTransparency = 0
+		look.paint(label, "BackgroundColor3", "code")
+		self.pad(label, 5, 8)
+		self.round(label, 4)
+		return label
+	end
+
+	-- Tips -----------------------------------------------------------------------------
+
+	local tipsOn = true
+	local tipFor: any = nil
+	local tip = newText("TextLabel", "", "small", layer, 1)
+	tip.Visible = false
+	tip.BackgroundTransparency = 0
+	tip.AutomaticSize = Enum.AutomaticSize.XY
+	tip.Size = UDim2.new()
+	tip.ZIndex = 3
+	look.paint(tip, "BackgroundColor3", "tip")
+	self.pad(tip, 5, 8)
+	self.round(tip, 4)
+	self.outline(tip, "line")
+	local widest = Instance.new("UISizeConstraint")
+	widest.MaxSize = Vector2.new(TIP_WIDTH, math.huge)
+	widest.Parent = tip
+	-- Under what it is about, or above it when there is no room, and never over the edge.
+	local function placeTip()
+		if not tipFor then
+			return
+		end
+		local at, room, size = tipFor.AbsolutePosition - layer.AbsolutePosition, layer.AbsoluteSize, tip.AbsoluteSize
+		local below = at.Y + tipFor.AbsoluteSize.Y + 4
+		local y = if below + size.Y <= room.Y then below else math.max(0, at.Y - size.Y - 4)
+		tip.Position = UDim2.fromOffset(math.max(4, math.min(at.X, room.X - size.X - 4)), y)
+	end
+	tip:GetPropertyChangedSignal("AbsoluteSize"):Connect(placeTip)
+	function self.hideTip()
+		tipFor = nil
+		tip.Visible = false
+	end
+	function self.setTips(on: boolean)
+		tipsOn = on
+		self.hideTip()
+	end
+	-- Shows a tip when the mouse rests on `object`.
+	function self.tip(object: any, text: string): any
+		object.MouseEnter:Connect(function()
+			if not tipsOn then
+				return
+			end
+			tipFor = object
+			task.delay(SECONDS_TO_TIP, function()
+				if tipFor == object then
+					widest.MaxSize = Vector2.new(math.min(TIP_WIDTH, math.max(80, layer.AbsoluteSize.X - 8)), math.huge)
+					tip.Text = text
+					placeTip()
+					tip.Visible = true
+				end
+			end)
+		end)
+		local function leave()
+			if tipFor == object then
+				self.hideTip()
+			end
+		end
+		object.MouseLeave:Connect(leave)
+		-- What is pressed often goes away, and then the mouse never leaves it.
+		object.Activated:Connect(leave)
+		return object
+	end
+
+	-- Buttons ----------------------------------------------------------------------------
+
+	-- A long text on a button goes on below when the window is narrow. Most buttons are short and don't need it.
+	local LONG = 14
+	local kept: { [any]: boolean } = setmetatable({}, { __mode = "k" }) :: any
+	local function mostWidth(): Vector2
+		return Vector2.new(math.max(80, layer.AbsoluteSize.X - 64), math.huge)
+	end
+	local function keepInside(button: any)
+		button.TextWrapped = true
+		local most = Instance.new("UISizeConstraint")
+		most.MaxSize = mostWidth()
+		most.Parent = button
+		kept[most] = true
+	end
+	layer:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		for most in kept do
+			most.MaxSize = mostWidth()
+		end
+	end)
+
+	-- Shows what the mouse does. `name` is the colour without the mouse, or nil if there is none.
+	local function followMouse(button: any, name: string?, hover: string, pressed: string)
+		local function set(color: string?)
+			button.BackgroundTransparency = if color then 0 else 1
+			look.paint(button, "BackgroundColor3", color or hover)
+		end
+		set(name)
+		button.AutoButtonColor = false
+		button.MouseEnter:Connect(function()
+			set(hover)
+		end)
+		button.MouseLeave:Connect(function()
+			set(name)
+		end)
+		button.MouseButton1Down:Connect(function()
+			set(pressed)
+		end)
+		button.MouseButton1Up:Connect(function()
+			set(hover)
+		end)
+	end
+	self.followMouse = followMouse
+	-- `kind` is "main" for the one most important thing to do, or "button".
+	function self.button(text: string, kind: string, parent: Instance, order: number, onClick: () -> (), tipText: string?): any
+		local button = shrink(newText("TextButton", text, "text", parent, order, if kind == "main" then Enum.Font.SourceSansBold else nil))
 		button.TextXAlignment = Enum.TextXAlignment.Center
-		addPadding(button, 8)
-		round(button)
-		useTheme(button, "BackgroundColor3", if main then Enum.StudioStyleGuideColor.DialogMainButton else Enum.StudioStyleGuideColor.Button)
-		useTheme(button, "TextColor3", if main then Enum.StudioStyleGuideColor.DialogMainButtonText else Enum.StudioStyleGuideColor.ButtonText)
+		look.paint(button, "TextColor3", kind .. "Text")
+		followMouse(button, kind, kind .. "Hover", kind .. "Pressed")
+		if #text > LONG then
+			keepInside(button)
+		end
+		self.pad(button, 5, 12)
+		self.round(button)
 		button.Activated:Connect(onClick)
+		if tipText then
+			self.tip(button, tipText)
+		end
 		return button
 	end
-	local function newLink(text: string, parent: Instance, order: number, onClick: () -> ()): any
-		local link = newText("TextButton", text, TEXT, parent, order)
-		useTheme(link, "TextColor3", Enum.StudioStyleGuideColor.LinkText)
+	-- A button for things that matter less. It looks like a link.
+	function self.quiet(text: string, parent: Instance, order: number, onClick: () -> (), tipText: string?): any
+		local button = shrink(newText("TextButton", text, "text", parent, order))
+		look.paint(button, "TextColor3", "link")
+		button.AutoButtonColor = false
+		button.MouseEnter:Connect(function()
+			look.paint(button, "TextColor3", "text")
+		end)
+		button.MouseLeave:Connect(function()
+			look.paint(button, "TextColor3", "link")
+		end)
+		self.pad(button, 5, 0)
+		button.Activated:Connect(onClick)
+		if tipText then
+			self.tip(button, tipText)
+		end
+		return button
+	end
+	-- The name of a page, with a line under the one that is open.
+	function self.tab(text: string, parent: Instance, order: number, on: boolean, onClick: () -> ()): any
+		local tab = shrink(newText("TextButton", text, "text", parent, order, if on then Enum.Font.SourceSansBold else nil))
+		look.paint(tab, "TextColor3", if on then "text" else "dim")
+		tab.AutoButtonColor = false
+		self.pad(tab, 5, 0)
+		tab.Activated:Connect(onClick)
+		if on then
+			local line = Instance.new("Frame")
+			line.BorderSizePixel = 0
+			line.AnchorPoint = Vector2.new(0, 1)
+			line.Position = UDim2.new(0, 0, 1, 5)
+			line.Size = UDim2.new(1, 0, 0, 2)
+			line.Parent = tab
+			look.paint(line, "BackgroundColor3", "link")
+		else
+			tab.MouseEnter:Connect(function()
+				look.paint(tab, "TextColor3", "text")
+			end)
+			tab.MouseLeave:Connect(function()
+				look.paint(tab, "TextColor3", "dim")
+			end)
+		end
+		return tab
+	end
+	-- A link that can be longer than one line.
+	function self.link(text: string, parent: Instance, order: number, onClick: () -> (), tipText: string?): any
+		local link = newText("TextButton", text, "text", parent, order)
+		look.paint(link, "TextColor3", "link")
+		link.AutoButtonColor = false
 		link.Activated:Connect(onClick)
+		if tipText then
+			self.tip(link, tipText)
+		end
 		return link
 	end
-	-- A link that is only as wide as its text, to stand next to others.
-	local function newSmallLink(text: string, parent: Instance, order: number, onClick: () -> ()): any
-		local link = newLink(text, parent, order, onClick)
-		link.Size = UDim2.new()
-		link.AutomaticSize = Enum.AutomaticSize.XY
-		link.TextWrapped = false
-		return link
+	-- One of several choices. `color` is the name of a label, which gives the chip that colour when it's on.
+	function self.chip(text: string, parent: Instance, order: number, on: boolean, color: string?, onClick: () -> (), tipText: string?): any
+		local chip = shrink(newText("TextButton", text, "small", parent, order, if on then Enum.Font.SourceSansBold else nil))
+		if on and color then
+			look.paint(chip, "TextColor3", color .. "Text")
+			followMouse(chip, color .. "Back", color .. "Back", color .. "Back")
+			self.outline(chip, color .. "Text")
+		else
+			local kind = if on then "main" else "button"
+			look.paint(chip, "TextColor3", kind .. "Text")
+			followMouse(chip, kind, kind .. "Hover", kind .. "Pressed")
+		end
+		self.pad(chip, 4, 9)
+		self.round(chip, 12)
+		chip.Activated:Connect(onClick)
+		if tipText then
+			self.tip(chip, tipText)
+		end
+		return chip
 	end
-	-- A box of text the person can read or copy.
-	local function newBox(parent: Instance, order: number): any
-		local box = newText("TextBox", "", SMALL, parent, order, Enum.Font.Code)
-		box.Visible = false
+
+	-- A line with a switch. "On" and "Off" are written out, so that nobody has to tell colours apart.
+	function self.switch(text: string, parent: Instance, order: number, isOn: () -> boolean, onChange: (on: boolean) -> ()): () -> ()
+		local row = Instance.new("TextButton") :: any
+		row.Text = ""
+		row.BorderSizePixel = 0
+		row.Size = UDim2.fromScale(1, 0)
+		row.AutomaticSize = Enum.AutomaticSize.Y
+		row.LayoutOrder = order
+		row.Parent = parent
+		row.BackgroundTransparency = 1
+		row.AutoButtonColor = false
+		self.pad(row, 6, 0)
+		local label = newText("TextLabel", text, "text", row, 1)
+		label.Size = UDim2.new(1, -84, 0, 0)
+		local state = shrink(newText("TextLabel", "", "small", row, 2))
+		state.AnchorPoint = Vector2.new(1, 0.5)
+		state.Position = UDim2.new(1, -44, 0.5, 0)
+		look.paint(state, "TextColor3", "dim")
+		local track = Instance.new("Frame")
+		track.AnchorPoint = Vector2.new(1, 0.5)
+		track.Position = UDim2.fromScale(1, 0.5)
+		track.Size = UDim2.fromOffset(36, 20)
+		track.BorderSizePixel = 0
+		track.Parent = row
+		self.round(track, 10)
+		local edge = self.outline(track, "inputLine")
+		local knob = Instance.new("Frame")
+		knob.AnchorPoint = Vector2.new(0, 0.5)
+		knob.Size = UDim2.fromOffset(12, 12)
+		knob.BorderSizePixel = 0
+		knob.Parent = track
+		self.round(knob, 6)
+		local function show(moving: boolean?)
+			local on = isOn()
+			state.Text = if on then "On" else "Off"
+			look.paint(track, "BackgroundColor3", if on then "main" else "window")
+			look.paint(edge, "Color", if on then "main" else "inputLine")
+			look.paint(knob, "BackgroundColor3", if on then "mainText" else "inputLine")
+			local goal = { Position = UDim2.new(0, if on then 20 else 4, 0.5, 0) }
+			if moving then
+				look.move(knob, 0.12, goal)
+			else
+				knob.Position = goal.Position
+			end
+		end
+		row.MouseEnter:Connect(function()
+			look.paint(edge, "Color", "link")
+		end)
+		row.MouseLeave:Connect(function()
+			look.paint(edge, "Color", if isOn() then "main" else "inputLine")
+		end)
+		row.Activated:Connect(function()
+			onChange(not isOn())
+			show(true)
+		end)
+		show()
+		return function()
+			show()
+		end
+	end
+
+	-- Places to type and to copy from -------------------------------------------------------
+
+	function self.input(parent: Instance, order: number, hint: string, code: boolean?): any
+		local box = newText("TextBox", "", if code then "small" else "text", parent, order, if code then Enum.Font.Code else nil)
+		box.PlaceholderText = hint
 		box.ClearTextOnFocus = false
-		box.TextEditable = false
-		box.MultiLine = true
+		box.BackgroundTransparency = 0
+		look.paint(box, "BackgroundColor3", "input")
+		look.paint(box, "PlaceholderColor3", "dim")
+		self.pad(box, 6, 9)
+		self.round(box)
+		local edge = self.outline(box, "inputLine")
+		box.Focused:Connect(function()
+			look.paint(edge, "Color", "link")
+		end)
+		box.FocusLost:Connect(function()
+			look.paint(edge, "Color", "inputLine")
+		end)
 		return box
 	end
-	local function selectAll(box: any, text: string)
-		-- Plugins can't write to the clipboard, so show the text already selected.
+	-- Text to look at or to copy. Hidden until it has something.
+	function self.box(parent: Instance, order: number): any
+		local box = self.input(parent, order, "", true)
+		box.TextEditable = false
+		box.MultiLine = true
+		box.Visible = false
+		return box
+	end
+	-- Plugins can't write to the clipboard, so this shows the text already selected.
+	function self.selectAll(box: any, text: string)
 		box.Text = text
 		box.Visible = true
 		box:CaptureFocus()
@@ -2167,78 +2707,208 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 		box.CursorPosition = #text + 1
 	end
 
-	-- The page ---------------------------------------------------------------------
+	-- Messages and questions ------------------------------------------------------------------
 
-	local page = Instance.new("ScrollingFrame")
-	page.Size = UDim2.fromScale(1, 1)
-	page.BorderSizePixel = 0
-	page.ScrollBarThickness = 8
-	page.CanvasSize = UDim2.new()
-	page.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	page.ScrollingDirection = Enum.ScrollingDirection.Y
-	page.Parent = widget
-	useTheme(page, "BackgroundColor3", Enum.StudioStyleGuideColor.MainBackground)
-	addList(page, 10)
-	addPadding(page, 12)
-
-	local busy = false
-	local checkButton = newButton("Check my game", page, 1, true, function()
-		if busy then
-			actions.cancel()
-		else
-			actions.check()
+	-- A message of a kind that Look has colours for, with an × to close it.
+	function self.message(kind: string, text: string, parent: Instance, order: number, offer: Offer?, onClose: () -> ()): any
+		local card = self.card(parent, order, 4, kind)
+		local top = Instance.new("Frame")
+		top.BackgroundTransparency = 1
+		top.Size = UDim2.fromScale(1, 0)
+		top.AutomaticSize = Enum.AutomaticSize.Y
+		top.LayoutOrder = 1
+		top.Parent = card
+		local badge = newText("TextLabel", BADGES[kind], "small", top, 1, Enum.Font.SourceSansBold)
+		badge.AutomaticSize = Enum.AutomaticSize.None
+		badge.Size = UDim2.fromOffset(20, 20)
+		badge.TextWrapped = false
+		badge.TextXAlignment = Enum.TextXAlignment.Center
+		badge.TextYAlignment = Enum.TextYAlignment.Center
+		look.paint(badge, "TextColor3", kind .. "Text")
+		self.round(badge, 10)
+		self.outline(badge, kind .. "Text")
+		local label = newText("TextLabel", text, "text", top, 2)
+		label.Position = UDim2.fromOffset(28, 0)
+		label.Size = UDim2.new(1, -56, 0, 0)
+		look.paint(label, "TextColor3", kind .. "Body")
+		local close = newText("TextButton", "×", "title", top, 3, Enum.Font.SourceSansBold)
+		close.AutomaticSize = Enum.AutomaticSize.None
+		close.AnchorPoint = Vector2.new(1, 0)
+		close.Position = UDim2.fromScale(1, 0)
+		close.Size = UDim2.fromOffset(24, 24)
+		close.TextWrapped = false
+		close.TextXAlignment = Enum.TextXAlignment.Center
+		close.TextYAlignment = Enum.TextYAlignment.Center
+		look.paint(close, "TextColor3", kind .. "Body")
+		close.Activated:Connect(onClose)
+		self.tip(close, "Close this message")
+		if offer then
+			local row = self.area(card, 2, 0, true)
+			self.pad(row, 0, 28)
+			self.outline(self.button(offer.text, "button", row, 1, function()
+				onClose()
+				offer.onClick()
+			end), kind .. "Line")
 		end
-	end)
-	local progress = Instance.new("Frame")
-	progress.Size = UDim2.new(1, 0, 0, 4)
-	progress.BorderSizePixel = 0
-	progress.LayoutOrder = 2
-	progress.Visible = false
-	progress.Parent = page
-	useTheme(progress, "BackgroundColor3", Enum.StudioStyleGuideColor.InputFieldBackground)
-	local progressBar = Instance.new("Frame")
-	progressBar.Size = UDim2.fromScale(0, 1)
-	progressBar.BorderSizePixel = 0
-	progressBar.Parent = progress
-	useTheme(progressBar, "BackgroundColor3", Enum.StudioStyleGuideColor.DialogMainButton)
+		return card
+	end
 
-	local alerts = newArea(page, 3, 8)
-	local status = newText("TextLabel", WELCOME, 17, page, 4)
-	local advice = newArea(page, 5, 0)
-	local steps = newArea(page, 6, 16, true)
-	local chips = newArea(page, 7, 6, true)
-	local searchArea = newArea(page, 8, 6)
-	local results = newArea(page, 9, 10)
-	local footer = newArea(page, 10, 6)
+	local question: any = nil
+	function self.closeQuestion()
+		if question then
+			look.remove(question)
+			question = nil
+		end
+	end
+	-- Asks before something that is hard to take back. Nothing happens without a yes.
+	function self.ask(title: string, text: string, yes: string, onYes: () -> ())
+		self.closeQuestion()
+		self.hideTip()
+		local scrim = Instance.new("TextButton") :: any
+		scrim.Text = ""
+		scrim.AutoButtonColor = false
+		scrim.BorderSizePixel = 0
+		scrim.Size = UDim2.fromScale(1, 1)
+		scrim.BackgroundTransparency = 1
+		scrim.ZIndex = 2
+		look.paint(scrim, "BackgroundColor3", "scrim")
+		scrim.Parent = layer
+		question = scrim
+		scrim.Activated:Connect(self.closeQuestion)
+		-- In a very small window the question can be longer than the window. Then it scrolls.
+		local room, inside = self.scroller(scrim, 0, true)
+		room.Active = false
+		self.pad(inside, 8)
+		-- A button itself, so that a click between the texts doesn't close the question.
+		local card = Instance.new("TextButton") :: any
+		card.Text = ""
+		card.AutoButtonColor = false
+		card.BorderSizePixel = 0
+		card.Size = UDim2.fromScale(1, 0)
+		card.AutomaticSize = Enum.AutomaticSize.Y
+		look.paint(card, "BackgroundColor3", "window")
+		card.Parent = inside
+		local most = Instance.new("UISizeConstraint")
+		most.MaxSize = Vector2.new(380, math.huge)
+		most.Parent = card
+		self.list(card, 10)
+		self.pad(card, 16)
+		self.round(card, 8)
+		self.outline(card, "line")
+		self.title(title, card, 1)
+		self.text(text, card, 2)
+		local row = self.area(card, 3, 8, true)
+		self.button(yes, "main", row, 1, function()
+			self.closeQuestion()
+			onYes()
+		end)
+		self.button("Cancel", "button", row, 2, self.closeQuestion)
+		look.move(scrim, 0.12, { BackgroundTransparency = 0.45 })
+	end
 
-	-- State of the page ------------------------------------------------------------
+	return self
+end
 
+return Controls
+end)()
+
+local ProblemsPageModule = (function()
+-- The page with the problems: what to do first, search and filters, and a card for each kind of problem.
+
+local Fixes = FixesModule
+local Report = ReportModule
+
+local ProblemsPage = {}
+
+local PLACES_SHOWN, KINDS_SHOWN = 20, 30
+local OPEN_AT_FIRST = 2
+local WELCOME = "Finds bugs, broken scripts, hackable code, hidden code and chat rule problems. It never changes anything without asking you."
+local STEPS = {
+	"Press Check my game. Your code stays on your computer.",
+	"Press a problem to read what it means, and press its place to open the script there.",
+	"Fix it yourself, or let the plugin do it. You see each fix first, and you can undo it.",
+}
+local SEARCH_TIP = 'Several words find what has all of them. "Quotes" keep words together, and -word leaves out what has that word.'
+
+-- `actions` is Window.Actions, and `say` shows a message at the top of the window.
+function ProblemsPage.new(page: any, look: any, controls: any, actions: any, say: (text: string, kind: string?) -> ())
 	local self = {}
-	local view: View = { shown = {}, ignored = 0, undo = 0, redo = 0, off = {}, views = {} }
+	local view: any = nil
 	local filter: any = { text = "", label = nil, labels = nil, inside = nil, only = nil, new = false, fixable = false }
 	local openScript: Instance? = nil -- The script whose tab is in front.
 	local activeView: string? = nil -- The name of the preset or saved search that is on.
+	local newBefore: { [string]: boolean } = {} -- The new problems that were on the page already.
 	local isOpen: { [string]: boolean } = {} -- By group. What the person opened stays open after the next check.
 	local limit: { [string]: number } = {} -- How many places of a group are shown.
 	local kindsShown = KINDS_SHOWN
-	local newBefore: { [string]: boolean } = {} -- The new problems that were on the page already.
 	-- Which fixes are being looked at. An update of the list must not close them.
 	local isPreviewing: { [string]: boolean } = {}
 	local countOfKey: { [string]: number } = {}
 	local matching: { any } = {} -- The findings that fit the filter.
-	local renderResults, renderChips, renderViews
+	local selectionOn = false
+	local render, renderResults, renderFilters
 
-	local search = newText("TextBox", "", TEXT, searchArea, 1)
-	search.PlaceholderText = "Search problems, scripts and code"
-	search.ClearTextOnFocus = false
-	search.BackgroundTransparency = 0
-	addPadding(search, 6, 8)
-	round(search)
-	useTheme(search, "BackgroundColor3", Enum.StudioStyleGuideColor.InputFieldBackground)
-	useTheme(search, "PlaceholderColor3", Enum.StudioStyleGuideColor.DimmedText)
+	-- From top to bottom -------------------------------------------------------------
+
+	-- Empty areas are hidden, or they would leave a gap.
+	local alerts = controls.area(page, 1, 8)
+	alerts.Visible = false
+	local welcome = controls.card(page, 2, 8)
+	controls.title("Check your game", welcome, 1, "head")
+	controls.text(WELCOME, welcome, 2)
+	for index, step in STEPS do
+		controls.text(`{index}. {step}`, welcome, 2 + index)
+	end
+
+	local top = controls.area(page, 3, 4)
+	local headline = controls.title("", top, 1, "head")
+	local coverage = controls.small("", top, 2)
+	local tools = controls.area(top, 3, 16, true)
+	local reportBox
+	local undoButton = controls.quiet("Undo last fix", tools, 1, actions.undo, "Puts back the text from before the last fix")
+	local redoButton = controls.quiet("Redo", tools, 2, actions.redo, "Does the fix again that you just undid")
+	local copyButton = controls.quiet("Copy report", tools, 3, function()
+		controls.selectAll(reportBox, actions.report(matching))
+		say("Press Ctrl+C (Cmd+C on Mac) to copy the report.")
+	end, "The problems on this page as text, to send to somebody")
+	reportBox = controls.box(top, 4)
+
+	local advice = controls.area(page, 4, 0)
+
+	local searchArea = controls.area(page, 5, 8)
+	local searchRow = Instance.new("Frame")
+	searchRow.BackgroundTransparency = 1
+	searchRow.Size = UDim2.fromScale(1, 0)
+	searchRow.AutomaticSize = Enum.AutomaticSize.Y
+	searchRow.LayoutOrder = 1
+	searchRow.Parent = searchArea
+	local search = controls.input(searchRow, 1, "Search problems, scripts and code")
+	local clearSearch = Instance.new("TextButton") :: any
+	clearSearch.Text = "×"
+	clearSearch.Font = Enum.Font.SourceSansBold
+	clearSearch.BackgroundTransparency = 1
+	clearSearch.AnchorPoint = Vector2.new(1, 0.5)
+	clearSearch.Position = UDim2.new(1, -4, 0.5, 0)
+	clearSearch.Size = UDim2.fromOffset(24, 24)
+	clearSearch.ZIndex = 2
+	clearSearch.Visible = false
+	look.size(clearSearch, "title")
+	look.paint(clearSearch, "TextColor3", "dim")
+	clearSearch.Parent = searchRow
+	clearSearch.Activated:Connect(function()
+		search.Text = ""
+	end)
+	controls.tip(clearSearch, "Clear the search")
+	local chips = controls.area(searchArea, 2, 6, true)
+	local more = controls.card(searchArea, 3, 8)
+	local count = controls.area(searchArea, 4, 14, true)
+	local results = controls.area(page, 6, 8)
+	local bottom = controls.area(page, 7, 6, true)
+	local ignoredButton = controls.quiet("", bottom, 1, actions.showIgnored)
+
 	local waitingToSearch = false
-	local viewsArea = newArea(searchArea, 2, 6, true)
 	search:GetPropertyChangedSignal("Text"):Connect(function()
+		clearSearch.Visible = search.Text ~= ""
 		if filter.text == search.Text then
 			return
 		end
@@ -2248,170 +2918,191 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 			waitingToSearch = true
 			task.delay(0.15, function()
 				waitingToSearch = false
-				renderViews()
+				renderFilters()
 				renderResults()
 			end)
 		end
 	end)
-	searchArea.Visible = false
 
-	-- One problem ------------------------------------------------------------------
+	-- One problem ----------------------------------------------------------------------
 
 	local function addPlace(place: any, parent: Instance, order: number)
 		local finding = place.finding
-		local area = newArea(parent, order, 3)
-		newLink((if finding.new then "NEW: " else "") .. Report.placeText(place), area, 1, function()
+		local area = controls.area(parent, order, 4)
+		controls.divider(area, 0)
+		controls.link((if finding.new then "NEW: " else "") .. Report.placeText(place), area, 1, function()
 			actions.open(place)
-		end)
+		end, if place.line then "Open the script at this line" else "Select it in the Explorer")
 		if finding.note then
-			newText("TextLabel", finding.note, TEXT, area, 2)
+			controls.text(finding.note, area, 2)
 		end
 		if finding.code then
-			newText("TextLabel", finding.code, SMALL, area, 3, Enum.Font.Code)
+			controls.code(finding.code, area, 3)
 		end
 		-- Every script the problem passes through on its way, each one a click away.
 		for index, step in finding.path or {} do
 			if index > 1 then
-				newLink("    " .. Report.stepText(step), area, 2 + index * 2, function()
+				controls.link(Report.stepText(step), area, 2 + index * 2, function()
 					actions.open({ target = step.target, line = step.line })
 				end)
-				newText("TextLabel", "    " .. step.code, SMALL, area, 3 + index * 2, Enum.Font.Code)
+				controls.code(step.code, area, 3 + index * 2)
 			end
 		end
-		local links = newArea(area, 1000, 14, true)
-		local box = newBox(area, 1001)
+		local buttons = controls.area(area, 1000, 14, true)
+		-- Most of these are never opened, and a page can have hundreds.
+		local box: any = nil
+		local function getBox(): any
+			box = box or controls.box(area, 1002)
+			return box
+		end
 		if finding.fixable then
-			local confirm = newArea(area, 1002, 14, true)
+			local confirm: any = nil
 			-- The same code can be in a script twice.
 			local key = Report.key(finding)
 			countOfKey[key] = (countOfKey[key] or 0) + 1
 			key ..= "#" .. countOfKey[key]
-			local function setPreview(on: boolean)
+			local setPreview
+			function setPreview(on: boolean)
 				isPreviewing[key] = if on then true else nil
-				if on then
-					box.Text = Fixes.preview(finding.edits)
+				if confirm then
+					look.remove(confirm)
+					confirm = nil
 				end
-				box.Visible, confirm.Visible = on, on
+				if not on then
+					if box then
+						box.Visible = false
+					end
+					return
+				end
+				getBox().Text = Fixes.preview(finding.edits)
+				box.Visible = true
+				confirm = controls.area(area, 1001, 8, true)
+				controls.button("Apply this fix", "main", confirm, 1, function()
+					isPreviewing[key] = nil
+					actions.fix({ finding })
+				end)
+				controls.button("Cancel", "button", confirm, 2, function()
+					setPreview(false)
+				end)
 			end
-			setPreview(isPreviewing[key] == true)
-			newSmallLink("Fix it", links, 1, function()
+			if isPreviewing[key] then
 				setPreview(true)
-			end)
-			newSmallLink("Apply this fix", confirm, 1, function()
-				isPreviewing[key] = nil
-				actions.fix({ finding })
-			end)
-			newSmallLink("Cancel", confirm, 2, function()
-				setPreview(false)
-			end)
+			end
+			controls.button("Fix it", "button", buttons, 1, function()
+				setPreview(true)
+				controls.reveal(area)
+			end, "Shows what will change. Nothing is changed yet.")
 		end
 		if place.line and finding.script then
-			newSmallLink("Ask your AI", links, 2, function()
+			controls.quiet("Ask your AI", buttons, 2, function()
 				local question = actions.askAI(place)
 				if question then
-					selectAll(box, question)
-					self.say("Press Ctrl+C (Cmd+C on Mac), then paste it into your AI.")
+					controls.selectAll(getBox(), question)
+					controls.reveal(area)
+					say("Press Ctrl+C (Cmd+C on Mac), then paste it into your AI.")
 				end
-			end)
+			end, "Makes a question with the code around this line. You paste it into the AI you use.")
 		end
-		newSmallLink("Ignore", links, 3, function()
+		controls.quiet("Ignore", buttons, 3, function()
 			actions.ignore({ finding })
-		end)
+		end, "Hides this problem in this game. You can get it back.")
 	end
 
-	-- A link that shows what will happen, and asks once more.
 	local function addFixAll(findings: { any }, what: string, parent: Instance, order: number)
-		local area = newArea(parent, order, 4)
-		local confirm = newArea(area, 2, 14, true)
-		confirm.Visible = false
-		newLink(`Fix all {#findings}{what}`, area, 1, function()
-			confirm.Visible = true
-		end)
-		newText("TextLabel", `This changes up to {#findings} places in your scripts. "Fix it" under each place shows what it does. You can undo it.`, TEXT, confirm, 1)
-		newSmallLink(`Apply {#findings} fixes`, confirm, 2, function()
-			actions.fix(findings)
-		end)
-		newSmallLink("Cancel", confirm, 3, function()
-			confirm.Visible = false
+		controls.button(`Fix all {#findings}{what}`, "button", parent, order, function()
+			controls.ask(
+				`Fix {#findings} problems?`,
+				`This changes up to {#findings} places in your scripts. "Fix it" under each place shows what it does. You can undo it.`,
+				`Apply {#findings} fixes`,
+				function()
+					actions.fix(findings)
+				end
+			)
 		end)
 	end
 
-	-- One kind of problem ----------------------------------------------------------
+	-- One kind of problem --------------------------------------------------------------
 
 	local function addGroup(group: any, order: number)
-		local card = Instance.new("Frame")
-		card.Size = UDim2.fromScale(1, 0)
-		card.AutomaticSize = Enum.AutomaticSize.Y
-		card.BorderSizePixel = 0
-		card.LayoutOrder = order
-		card.Parent = results
-		useTheme(card, "BackgroundColor3", Enum.StudioStyleGuideColor.InputFieldBackground)
-		addList(card, 6)
-		addPadding(card, 10)
-		round(card)
+		local card = controls.area(results, order, 0)
+		card.BackgroundTransparency = 0
+		look.paint(card, "BackgroundColor3", "card")
+		controls.round(card)
 
-		local tag = newText("TextLabel", `{group.label} ({#group.places})`, SMALL, card, 1, Enum.Font.SourceSansBold)
-		tag.TextColor3 = WHITE
-		themed[tag] = nil -- The tag keeps white text in every theme.
-		tag.BackgroundTransparency = 0
-		tag.BackgroundColor3 = LABEL_COLORS[group.label]
-		tag.Size = UDim2.new()
-		tag.AutomaticSize = Enum.AutomaticSize.XY
-		tag.TextWrapped = false
-		addPadding(tag, 2, 6)
-		round(tag)
+		-- The whole top of the card opens and closes it.
+		local head = Instance.new("TextButton") :: any
+		head.Text = ""
+		head.BorderSizePixel = 0
+		head.Size = UDim2.fromScale(1, 0)
+		head.AutomaticSize = Enum.AutomaticSize.Y
+		head.LayoutOrder = 1
+		head.Parent = card
+		controls.followMouse(head, nil, "cardHover", "cardHover")
+		controls.pad(head, 10, 12)
+		controls.round(head)
+		local words = controls.area(head, 1, 4)
+		words.Size = UDim2.new(1, -24, 0, 0)
+		controls.pill(`{group.label} ({#group.places})`, group.label, words, 1)
+		controls.title(group.title, words, 2)
+		local arrow = controls.small("", head, 3)
+		arrow.AnchorPoint = Vector2.new(1, 0)
+		arrow.Position = UDim2.fromScale(1, 0)
+		arrow.TextXAlignment = Enum.TextXAlignment.Right
+		arrow.Size = UDim2.fromOffset(20, 0)
 
-		local title = newText("TextButton", "", TITLE, card, 2, Enum.Font.SourceSansBold)
 		local body: any = nil
 		-- The inside is only built when it's opened. A big game can have thousands of places.
 		local function setOpen(open: boolean)
-			isOpen[group.key] = open
-			title.Text = (if open then "▼ " else "▶ ") .. group.title
+			arrow.Text = if open then "▼" else "▶"
 			if body then
-				remove(body)
+				look.remove(body)
 				body = nil
 			end
 			if not open then
 				return
 			end
-			body = newArea(card, 3, 8)
-			newText("TextLabel", group.why, TEXT, body, 1)
-			newText("TextLabel", "What to do: " .. group.todo, TEXT, body, 2)
+			body = controls.area(card, 2, 8)
+			controls.pad(body, 0, 12).PaddingBottom = UDim.new(0, 12)
+			controls.text(group.why, body, 1)
+			local todo = controls.area(body, 2, 2)
+			controls.title("What to do", todo, 1, "text")
+			controls.text(group.todo, todo, 2)
 			local meet = group.meet
 			if meet then
-				newLink(Report.meetText(meet), body, 3, function()
+				controls.link(Report.meetText(meet), body, 3, function()
 					actions.open(meet)
 				end)
 			end
-			local fixable = {}
+			local fixable, all = {}, {}
 			for _, place in group.places do
+				table.insert(all, place.finding)
 				if place.finding.fixable then
 					table.insert(fixable, place.finding)
 				end
 			end
+			local together = controls.area(body, 5, 14, true)
+			together.Visible = #all > 1
 			if #fixable > 1 then
-				addFixAll(fixable, "", body, 4)
+				addFixAll(fixable, "", together, 1)
 			end
-			local all = newArea(body, 5, 14, true)
-			if #group.places > 1 then
-				newSmallLink(`Select all {#group.places}`, all, 1, function()
+			if #all > 1 then
+				controls.quiet(`Select all {#all}`, together, 2, function()
 					actions.select(group.places)
-				end)
-				newSmallLink(`Ignore all {#group.places}`, all, 2, function()
-					local findings = {}
-					for _, place in group.places do
-						table.insert(findings, place.finding)
-					end
-					actions.ignore(findings)
-				end)
+				end, "Selects them in the Explorer")
+				controls.quiet(`Ignore all {#all}`, together, 3, function()
+					controls.ask(`Ignore {#all} problems?`, `"{group.title}" is hidden in {#all} places of this game. New ones still show up.`, "Ignore them", function()
+						actions.ignore(all)
+					end)
+				end, "Hides all of these in this game. You can get them back.")
 			end
-			newSmallLink("Turn this check off", all, 3, function()
+			controls.divider(body, 1e6)
+			controls.quiet("Turn this check off", body, 1e6 + 1, function()
 				actions.turnOff(group.places[1].finding.rule, group.title, true)
-			end)
+			end, "Never look for this again, in all your games. Settings can turn it on again.")
 			local shown = limit[group.key] or PLACES_SHOWN
 			for index, place in group.places do
 				if index > shown then
-					newLink(`Show more ({#group.places - shown} left)`, body, 10 + index, function()
+					controls.button(`Show more ({#group.places - shown} left)`, "button", body, 10 + index, function()
 						limit[group.key] = shown + PLACES_SHOWN
 						setOpen(true)
 					end)
@@ -2420,21 +3111,73 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 				addPlace(place, body, 10 + index)
 			end
 		end
-		title.Activated:Connect(function()
-			setOpen(not isOpen[group.key])
+		head.Activated:Connect(function()
+			isOpen[group.key] = not isOpen[group.key]
+			setOpen(isOpen[group.key])
 		end)
-		if isOpen[group.key] == nil then
-			isOpen[group.key] = order <= OPEN_AT_FIRST
+		-- Only a choice of the person closes a kind for good. Otherwise a filter could leave nothing but closed ones.
+		if isOpen[group.key] == nil and order <= OPEN_AT_FIRST then
+			isOpen[group.key] = true
 		end
-		setOpen(isOpen[group.key])
+		setOpen(isOpen[group.key] == true)
 	end
 
 	-- What is shown now, in the order of the page.
 	local places: { any } = {}
 	local lastPlace = 0
 
+	local function isFiltering(): boolean
+		return string.find(filter.text, "%S") ~= nil or filter.label ~= nil or filter.labels ~= nil or filter.new or filter.fixable == true or filter.only ~= nil or filter.inside ~= nil
+	end
+
+	-- Says how much of the list is hidden, so that nobody takes a filtered page for the whole list.
+	local function renderCount()
+		look.clear(count)
+		count.Visible = isFiltering()
+		if not count.Visible then
+			return
+		end
+		local isSaved, isPreset = false, false
+		for _, one in view.views do
+			isSaved = isSaved or (activeView == one.name and filter.text == one.text)
+		end
+		for _, one in Report.PRESETS do
+			isPreset = isPreset or (activeView == one.name and filter.text == one.text)
+		end
+		controls.small(`Showing {#matching} of {#view.shown}`, count, 1, true)
+		controls.quiet("Show everything", count, 2, function()
+			if selectionOn then
+				selectionOn = false
+				actions.selectionOnly(false)
+			end
+			self.useView(nil)
+		end)
+		if isSaved then
+			controls.quiet("Remove this saved search", count, 3, function()
+				local name = activeView :: string
+				self.useView(nil)
+				actions.removeView(name)
+			end)
+		elseif not isPreset and (filter.text ~= "" or filter.label or filter.labels or filter.new or filter.fixable) then
+			controls.quiet("Save this search", count, 3, function()
+				local labels = if filter.label then { filter.label } else filter.labels or {}
+				local parts = { filter.text, table.concat(labels, ", "), if filter.new then "New" else "", if filter.fixable then "Can be fixed" else "" }
+				for index = #parts, 1, -1 do
+					if parts[index] == "" then
+						table.remove(parts, index)
+					end
+				end
+				activeView = table.concat(parts, ", ")
+				-- That is where the saved search will be.
+				actions.setSetting("filters", true)
+				actions.saveView({ name = activeView, text = filter.text, labels = labels, new = filter.new, fixable = filter.fixable == true })
+			end, "Keeps this search under More filters, in all your games")
+		end
+	end
+
 	function renderResults()
-		clear(results)
+		controls.hideTip()
+		look.clear(results)
 		table.clear(countOfKey)
 		local shown, fixable = {}, {}
 		for _, finding in view.shown do
@@ -2446,6 +3189,7 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 			end
 		end
 		matching = shown
+		renderCount()
 		places, lastPlace = {}, 0
 		local groups = Report.group(shown)
 		local kindsWithFix = 0
@@ -2464,37 +3208,22 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 			addFixAll(fixable, " problems that have a fix", results, 0)
 		end
 		if #groups > kindsShown then
-			newLink(`Show more kinds ({#groups - kindsShown} left)`, results, #groups + 1, function()
+			controls.button(`Show more kinds ({#groups - kindsShown} left)`, "button", results, #groups + 1, function()
 				kindsShown += KINDS_SHOWN
 				renderResults()
 			end)
 		end
 		if #shown == 0 and #view.shown > 0 then
-			newText("TextLabel", "Nothing here matches. Clear the search or choose All.", TEXT, results, 1)
+			controls.text("Nothing here matches. Try other words, or show everything.", results, 1, "dim")
 		end
 	end
 
-	-- Buttons to show one kind of problem -------------------------------------------
+	-- Search and filters -------------------------------------------------------------------
 
-	local function addChip(parent: Instance, text: string, order: number, color: Color3?, on: boolean, onClick: () -> ())
-		local chip = newText("TextButton", text, SMALL, parent, order, if on then Enum.Font.SourceSansBold else nil)
-		chip.Size = UDim2.new()
-		chip.AutomaticSize = Enum.AutomaticSize.XY
-		chip.TextWrapped = false
-		chip.BackgroundTransparency = 0
-		addPadding(chip, 3, 8)
-		round(chip)
-		if on and color then
-			themed[chip] = nil
-			chip.TextColor3, chip.BackgroundColor3 = WHITE, color
-		else
-			useTheme(chip, "BackgroundColor3", if on then Enum.StudioStyleGuideColor.DialogMainButton else Enum.StudioStyleGuideColor.Button)
-			useTheme(chip, "TextColor3", if on then Enum.StudioStyleGuideColor.DialogMainButtonText else Enum.StudioStyleGuideColor.ButtonText)
-		end
-		chip.Activated:Connect(onClick)
-	end
-	function renderChips()
-		clear(chips)
+	function renderFilters()
+		controls.hideTip()
+		look.clear(chips)
+		look.clear(more)
 		local counts = Report.count(view.shown)
 		local new, fixable, inScript = 0, 0, 0
 		for _, finding in view.shown do
@@ -2520,169 +3249,115 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 		local function choose(part: { label: string?, new: boolean?, fixable: boolean?, only: Instance? })
 			filter.label, filter.labels, filter.new, filter.fixable, filter.only = part.label, nil, part.new == true, part.fixable == true, part.only
 			activeView = nil
-			renderChips()
-			renderViews()
+			renderFilters()
 			renderResults()
 		end
-		addChip(chips, `All {#view.shown}`, 1, nil, not (filter.label or filter.labels or filter.new or filter.fixable or filter.only), function()
+		controls.chip(`All {#view.shown}`, chips, 1, not (filter.label or filter.labels or filter.new or filter.fixable or filter.only), nil, function()
 			choose({})
 		end)
 		if inScript > 0 then
-			addChip(chips, `Open script {inScript}`, 2, nil, filter.only ~= nil, function()
+			controls.chip(`Open script {inScript}`, chips, 2, filter.only ~= nil, nil, function()
 				choose({ only = openScript })
-			end)
+			end, "Only the script that you are looking at")
 		end
 		if new > 0 then
-			addChip(chips, `New {new}`, 3, nil, filter.new, function()
+			controls.chip(`New {new}`, chips, 3, filter.new, nil, function()
 				choose({ new = true })
-			end)
+			end, "Problems that came since the first check")
 		end
 		if fixable > 0 then
-			addChip(chips, `Can be fixed {fixable}`, 4, nil, filter.fixable == true, function()
+			controls.chip(`Can be fixed {fixable}`, chips, 4, filter.fixable == true, nil, function()
 				choose({ fixable = true })
-			end)
+			end, "Problems that the plugin can fix for you")
 		end
 		for index, entry in counts do
-			addChip(chips, `{entry.label} {entry.count}`, 4 + index, LABEL_COLORS[entry.label], filter.label == entry.label, function()
+			controls.chip(`{entry.label} {entry.count}`, chips, 4 + index, filter.label == entry.label, entry.label, function()
 				choose({ label = entry.label })
-			end)
+			end, Report.meaning(entry.label))
 		end
+		local showsMore = actions.getSetting("filters")
+		controls.quiet(if showsMore then "Fewer filters" else "More filters", chips, 100, function()
+			actions.setSetting("filters", not showsMore)
+			renderFilters()
+		end)
+
+		more.Visible = showsMore
+		if not showsMore then
+			return
+		end
+		local function addViews(name: string, list: { any }, order: number)
+			if #list == 0 then
+				return
+			end
+			controls.small(name, more, order)
+			local row = controls.area(more, order + 1, 6, true)
+			for index, one in list do
+				local isOn = activeView == one.name and filter.text == one.text
+				controls.chip(one.name, row, index, isOn, nil, function()
+					self.useView(if isOn then nil else one)
+				end)
+			end
+		end
+		addViews("Ready-made searches", Report.PRESETS, 1)
+		addViews("Your saved searches", view.views, 3)
+		controls.switch("Only what is selected in the Explorer", more, 5, function()
+			return selectionOn
+		end, function(on)
+			selectionOn = on
+			actions.selectionOnly(on)
+		end)
+		controls.small(SEARCH_TIP, more, 6)
 	end
 
-	-- Presets and saved searches -----------------------------------------------------
-
-	local function useView(chosen: any?)
+	function self.useView(chosen: any?)
 		activeView = if chosen then chosen.name else nil
 		filter.text = if chosen then chosen.text else ""
 		filter.label, filter.only = nil, nil
 		filter.labels = if chosen and #chosen.labels > 0 then chosen.labels else nil
 		filter.new, filter.fixable = chosen ~= nil and chosen.new, chosen ~= nil and chosen.fixable
 		search.Text = filter.text
-		renderChips()
-		renderViews()
+		renderFilters()
 		renderResults()
 	end
-	function renderViews()
-		clear(viewsArea)
-		local isSaved = false
-		local function addView(one: any, order: number): boolean
-			local isOn = activeView == one.name and filter.text == one.text
-			addChip(viewsArea, one.name, order, nil, isOn, function()
-				useView(if isOn then nil else one)
-			end)
-			return isOn
+
+	-- What the window can do with the page -------------------------------------------------
+
+	function render()
+		local isEmpty = view == nil
+		welcome.Visible = isEmpty
+		for _, area in { top, advice, searchArea, results, bottom } do
+			area.Visible = not isEmpty
 		end
-		local isPreset = false
-		for order, one in Report.PRESETS do
-			isPreset = addView(one, order) or isPreset
+		if isEmpty then
+			return
 		end
-		for index, one in view.views do
-			isSaved = addView(one, 10 + index) or isSaved
-		end
-		if isSaved then
-			newSmallLink("Remove this saved search", viewsArea, 100, function()
-				actions.removeView(activeView :: string)
-				useView(nil)
-			end)
-		elseif not isPreset and (filter.text ~= "" or filter.label or filter.labels or filter.new or filter.fixable) then
-			newSmallLink("Save this search", viewsArea, 100, function()
-				local labels = if filter.label then { filter.label } else filter.labels or {}
-				local parts = { filter.text, table.concat(labels, ", "), if filter.new then "New" else "", if filter.fixable then "Can be fixed" else "" }
-				for index = #parts, 1, -1 do
-					if parts[index] == "" then
-						table.remove(parts, index)
-					end
+		local hasProblems = #view.shown > 0
+		headline.Text = Report.headline(view.shown)
+		coverage.Text = (if view.note then view.note .. " " else "") .. Report.coverage(view.shown, view.scripts, view.unread)
+		undoButton.Visible, redoButton.Visible, copyButton.Visible = view.undo > 0, view.redo > 0, hasProblems
+		tools.Visible = undoButton.Visible or redoButton.Visible or hasProblems
+		reportBox.Visible = false
+		searchArea.Visible = hasProblems
+		bottom.Visible = view.ignored > 0
+		ignoredButton.Text = `{view.ignored} ignored. Show them again`
+		look.clear(advice)
+		local first = Report.advice(view.shown)
+		advice.Visible = first ~= nil
+		if first then
+			local card = controls.card(advice, 1, 0, "info")
+			local link = controls.link(first.text, card, 1, function()
+				if first.fixable then
+					self.useView({ name = "", text = "", labels = {}, new = false, fixable = true })
+				else
+					actions.open(first.place)
 				end
-				activeView = table.concat(parts, ", ")
-				actions.saveView({ name = activeView, text = filter.text, labels = labels, new = filter.new, fixable = filter.fixable == true })
 			end)
+			look.paint(link, "TextColor3", "infoText")
 		end
+		renderFilters()
+		renderResults()
 	end
-
-	-- Below the results ------------------------------------------------------------
-
-	local reportBox
-	local copyLink = newLink("Copy report", footer, 1, function()
-		selectAll(reportBox, actions.report(matching))
-		self.say("Press Ctrl+C (Cmd+C on Mac) to copy the report.")
-	end)
-	reportBox = newBox(footer, 2)
-	local ignoredLink = newLink("", footer, 3, function()
-		actions.showIgnored()
-	end)
-	local detailsBox
-	newLink("Copy details for help", footer, 6, function()
-		selectAll(detailsBox, actions.details())
-		self.say("Press Ctrl+C (Cmd+C on Mac), then paste it where you ask for help. It has no code and no names from your game.")
-	end)
-	detailsBox = newBox(footer, 7)
-	local settingsArea = newArea(footer, 5, 6)
-	settingsArea.Visible = false
-	newLink("Settings", footer, 4, function()
-		settingsArea.Visible = not settingsArea.Visible
-	end)
-	local showSettings: { () -> () } = {}
-	for index, option in {
-		{ name = "watch", text = "Check again by itself when a script changes" },
-		{ name = "models", text = "Warn me when a model I add has hidden code" },
-		{ name = "playtest", text = "Collect errors and wrong spawns during playtests" },
-	} do
-		local link
-		local function show()
-			link.Text = (if actions.getSetting(option.name) then "☑ " else "☐ ") .. option.text
-		end
-		link = newLink("", settingsArea, index, function()
-			actions.setSetting(option.name, not actions.getSetting(option.name))
-			show()
-		end)
-		show()
-		table.insert(showSettings, show)
-	end
-	local offArea = newArea(settingsArea, 8, 4)
-	local settingsBox
-	newLink("Copy my settings, saved searches and ignored problems", settingsArea, 11, function()
-		selectAll(settingsBox, actions.exportSettings())
-		self.say("Press Ctrl+C (Cmd+C on Mac), then paste it on the other computer.")
-	end)
-	settingsBox = newBox(settingsArea, 12)
-	local pasteArea = newArea(settingsArea, 14, 4)
-	pasteArea.Visible = false
-	local pasteBox = newBox(pasteArea, 1)
-	pasteBox.Visible, pasteBox.TextEditable = true, true
-	pasteBox.PlaceholderText = ""
-	pasteBox.BackgroundTransparency = 0
-	addPadding(pasteBox, 6, 8)
-	useTheme(pasteBox, "BackgroundColor3", Enum.StudioStyleGuideColor.InputFieldBackground)
-	newLink("Paste settings from another computer", settingsArea, 13, function()
-		pasteArea.Visible = true
-		pasteBox:CaptureFocus()
-	end)
-	newSmallLink("Use these settings", pasteArea, 2, function()
-		actions.importSettings(pasteBox.Text)
-	end)
-	newText("TextLabel", "You can choose keys for checking, searching, undo and the next problem in File > Customize Shortcuts.", SMALL, settingsArea, 10)
-	local selectionOn = false
-	local selectionLink
-	selectionLink = newLink("☐ Only what is selected in the Explorer", searchArea, 3, function()
-		selectionOn = not selectionOn
-		selectionLink.Text = (if selectionOn then "☑" else "☐") .. " Only what is selected in the Explorer"
-		actions.selectionOnly(selectionOn)
-	end)
-	copyLink.Visible, ignoredLink.Visible = false, false
-
-	-- What the plugin can do with the window -----------------------------------------
-
-	function self.say(text: string)
-		status.Text = text
-	end
-
-	-- `part` is how much is done, from 0 to 1.
-	function self.setBusy(on: boolean, part: number?)
-		busy = on
-		checkButton.Text = if on then "Cancel" else "Check my game"
-		progress.Visible = on
-		progressBar.Size = UDim2.fromScale(math.clamp(part or 0, 0, 1), 1)
-	end
+	render()
 
 	-- Opens the kinds of problems that just came up, and returns those problems.
 	local function openNew(): { any }
@@ -2705,125 +3380,595 @@ function Window.new(widget: any, cleaner: any, actions: Actions)
 		return arrived
 	end
 
-	-- Shows all this. Returns the problems that weren't there before.
-	function self.show(new: View): { any }
+	function self.show(new: any)
 		view = new
 		local arrived = openNew()
-		searchArea.Visible = #view.shown > 0
-		copyLink.Visible = #view.shown > 0
-		reportBox.Visible = false
-		ignoredLink.Visible = view.ignored > 0
-		ignoredLink.Text = `{view.ignored} ignored. Show them again`
-		for _, showSetting in showSettings do
-			showSetting()
+		if view.tellsNew and #arrived > 0 then
+			view.note = `Updated. {if #arrived == 1 then "1 new problem" else `{#arrived} new problems`}: {arrived[1].title}{if #arrived == 1 then "." else ", and more."}`
 		end
-		clear(offArea)
-		for index, check in view.off do
-			newText("TextLabel", `Turned off: {check.title}`, TEXT, offArea, index * 2)
-			newLink("Turn on again", offArea, index * 2 + 1, function()
-				actions.turnOff(check.rule, check.title, false)
-			end)
-		end
-		clear(advice)
-		local first = Report.advice(view.shown)
-		if first then
-			newLink(first.text, advice, 1, function()
-				if first.fixable then
-					useView({ name = "", text = "", labels = {}, new = false, fixable = true })
-				else
-					actions.open(first.place)
-				end
-			end)
-		end
-		clear(steps)
-		if view.undo > 0 then
-			newSmallLink("Undo last fix", steps, 1, actions.undo)
-		end
-		if view.redo > 0 then
-			newSmallLink("Redo", steps, 2, actions.redo)
-		end
-		renderChips()
-		renderViews()
-		renderResults()
-		return arrived
+		render()
 	end
 
-	-- Says which script is open now.
 	function self.setOpenScript(script: Instance?)
 		if script == openScript then
 			return
 		end
 		openScript = script
-		local wasOnly = filter.only ~= nil
-		renderChips()
-		if wasOnly then
-			renderResults()
+		if view then
+			local wasOnly = filter.only ~= nil
+			renderFilters()
+			if wasOnly then
+				renderResults()
+			end
 		end
 	end
 
-	function self.search()
-		if searchArea.Visible then
-			search:CaptureFocus()
-		else
-			self.say("There is nothing to search yet. Check your game first.")
+	-- Goes to the search box. Returns false if there is none.
+	function self.search(): boolean
+		if not (view and searchArea.Visible) then
+			return false
 		end
+		search:CaptureFocus()
+		return true
 	end
 
-	-- Only shows what is inside these objects, or everything without them.
 	function self.setInside(objects: { Instance }?)
 		filter.inside = objects
-		renderResults()
+		if view then
+			renderResults()
+		end
 	end
 
 	-- Opens the next problem on the page, or the one before it.
 	function self.step(by: number)
 		if #places == 0 then
-			self.say("There is no problem to go to. Check your game first.")
+			say("There is no problem to go to. Check your game first.")
 			return
 		end
 		local index = if lastPlace == 0 and by < 0 then #places - 1 else lastPlace - 1 + by
 		lastPlace = index % #places + 1
 		local place = places[lastPlace]
-		self.say(`{lastPlace} of {#places}: {place.finding.title}`)
-		actions.open(place)
+		if actions.open(place) then
+			say(`{lastPlace} of {#places}: {place.finding.title}`)
+		end
 	end
 
-	-- A message with buttons at the top of the page. It stays until the person answers it, or until the
-	-- function that this returns is called.
-	function self.alert(title: string, text: string, buttons: { { text: string, onClick: (() -> ())? } }): () -> ()
-		local card = Instance.new("Frame")
-		card.Size = UDim2.fromScale(1, 0)
-		card.AutomaticSize = Enum.AutomaticSize.Y
-		card.BorderSizePixel = 0
-		card.BackgroundColor3 = LABEL_COLORS["Hidden code"]
-		card.LayoutOrder = -#alerts:GetChildren()
-		card.Parent = alerts
-		addList(card, 6)
-		addPadding(card, 10)
-		round(card)
-		for order, line in { title, text } do
-			local label = newText("TextLabel", line, if order == 1 then TITLE else TEXT, card, order, if order == 1 then Enum.Font.SourceSansBold else nil)
-			label.TextColor3 = WHITE
-			themed[label] = nil
+	-- A warning with buttons at the top of the page. It stays until the person answers it. A button with `ask` asks
+	-- again before it does something. Returns a function that takes the warning away.
+	function self.alert(title: string, text: string, buttons: { { text: string, ask: string?, onClick: (() -> ())? } }): () -> ()
+		alerts.Visible = true
+		local card = controls.card(alerts, -#alerts:GetChildren(), 6, "Hidden code")
+		look.paint(controls.title(title, card, 1), "TextColor3", "Hidden codeText")
+		look.paint(controls.text(text, card, 2), "TextColor3", "Hidden codeBody")
+		local row = controls.area(card, 3, 8, true)
+		local function dismiss()
+			if card.Parent then
+				look.remove(card)
+				alerts.Visible = alerts:FindFirstChildOfClass("Frame") ~= nil
+			end
 		end
-		local row = newArea(card, 3, 8, true)
 		for order, button in buttons do
-			local link = newButton(button.text, row, order, false, function()
-				remove(card)
+			local function answer()
+				dismiss()
 				if button.onClick then
 					button.onClick()
 				end
+			end
+			local shown = controls.button(button.text, if order == 1 then "main" else "button", row, order, function()
+				if button.ask then
+					controls.ask(button.ask, "Ctrl+Z in Studio should bring it back.", "Yes, remove it", answer)
+				else
+					answer()
+				end
 			end)
-			link.TextSize = TEXT
-			link.Size = UDim2.new()
-			link.AutomaticSize = Enum.AutomaticSize.XY
-			link.TextWrapped = false
+			controls.outline(shown, "Hidden codeLine")
 		end
-		return function()
-			if card.Parent then
-				remove(card)
+		return dismiss
+	end
+
+	return self
+end
+
+return ProblemsPage
+end)()
+
+local SettingsPageModule = (function()
+-- The page with the settings, in groups of things that belong together.
+
+local Look = LookModule
+
+local SettingsPage = {}
+
+local WORK = {
+	{ name = "watch", text = "Check again by itself when a script changes" },
+	{ name = "models", text = "Warn me when a model I add has hidden code" },
+	{ name = "playtest", text = "Collect errors and wrong spawns during playtests" },
+}
+local WINDOW = {
+	{ name = "tips", text = "Explain buttons when I point at them" },
+	{ name = "motion", text = "Animations" },
+}
+
+-- `actions` is Window.Actions, and `say` shows a message at the top of the window.
+function SettingsPage.new(page: any, look: any, controls: any, actions: any, say: (text: string, kind: string?) -> ())
+	local self = {}
+	local view: any = { off = {}, ignored = 0 }
+	local refreshers: { () -> () } = {}
+
+	local function section(name: string, order: number): any
+		local card = controls.card(page, order, 6)
+		controls.title(name, card, 1)
+		return card
+	end
+	local function addSwitches(list: { { name: string, text: string } }, card: any)
+		for index, option in list do
+			table.insert(refreshers, controls.switch(option.text, card, 10 + index, function()
+				return actions.getSetting(option.name)
+			end, function(on)
+				actions.setSetting(option.name, on)
+			end))
+		end
+	end
+
+	addSwitches(WORK, section("While you work", 1))
+
+	local window = section("This window", 2)
+	controls.text("Text size", window, 2)
+	local sizes = controls.area(window, 3, 6, true)
+	local function showSizes()
+		look.clear(sizes)
+		for index, choice in Look.TEXT_SIZES do
+			controls.chip(choice, sizes, index, actions.getSetting("textSize") == choice, nil, function()
+				actions.setSetting("textSize", choice)
+				showSizes()
+			end)
+		end
+	end
+	showSizes()
+	table.insert(refreshers, showSizes)
+	addSwitches(WINDOW, window)
+	controls.small("The colours follow the theme that you chose for Studio.", window, 20)
+
+	local hidden = section("Hidden problems", 3)
+	local hiddenList = controls.area(hidden, 2, 6)
+
+	local move = section("On another computer", 4)
+	controls.text("Settings, saved searches and what you ignored in this game, as text.", move, 2)
+	local settingsBox, pasteArea, pasteBox
+	local row = controls.area(move, 3, 8, true)
+	controls.button("Copy my settings", "button", row, 1, function()
+		controls.selectAll(settingsBox, actions.exportSettings())
+		say("Press Ctrl+C (Cmd+C on Mac), then paste it on the other computer.")
+	end)
+	controls.button("Paste settings", "button", row, 2, function()
+		pasteArea.Visible = true
+		pasteBox:CaptureFocus()
+	end)
+	settingsBox = controls.box(move, 4)
+	pasteArea = controls.area(move, 5, 6)
+	pasteArea.Visible = false
+	pasteBox = controls.input(pasteArea, 1, "", true)
+	pasteBox.MultiLine = true
+	controls.small("What you ignored and saved here stays.", pasteArea, 2)
+	controls.button("Use these settings", "main", pasteArea, 3, function()
+		actions.importSettings(pasteBox.Text)
+	end)
+
+	local function refresh()
+		for _, showSetting in refreshers do
+			showSetting()
+		end
+		look.clear(hiddenList)
+		if #view.off == 0 and view.ignored == 0 then
+			controls.text("Nothing. What you ignore and the checks that you turn off are listed here.", hiddenList, 1, "dim")
+		end
+		if view.ignored > 0 then
+			controls.text(`Ignored in this game: {view.ignored}`, hiddenList, 1)
+			controls.button("Show ignored problems", "button", hiddenList, 2, actions.showIgnored)
+		end
+		for index, check in view.off do
+			controls.text(`Turned off: {check.title}`, hiddenList, index * 2 + 1)
+			controls.button("Turn on again", "button", hiddenList, index * 2 + 2, function()
+				actions.turnOff(check.rule, check.title, false)
+			end)
+		end
+	end
+	function self.show(new: any)
+		view = new
+		refresh()
+	end
+	refresh()
+
+	return self
+end
+
+return SettingsPage
+end)()
+
+local HelpPageModule = (function()
+-- The page that explains the labels, the search and the shortcuts, and helps when something doesn't work.
+
+local Report = ReportModule
+
+local HelpPage = {}
+
+local TROUBLE = {
+	{ "It says the checker program isn't running", "Open ChatRuleChecker.exe on your computer and leave it open while you use Studio. Then check again." },
+	{ "A script couldn't be read", "It is locked, or too large to send. Everything else was checked." },
+	{ "A problem isn't really a problem", "Press Ignore under it. If it's the whole check that doesn't fit your game, press Turn this check off." },
+	{ "A fix did something wrong", "Press Undo last fix on the page with the problems. What you typed yourself after the fix is never overwritten." },
+}
+local SEARCHES = {
+	{ "door loop", "has both words, in any order" },
+	{ '"wait for"', "has these words together" },
+	{ "-shop", "doesn't have this word" },
+}
+local KEYS = "Check my game, Search problems, Next problem, Previous problem, Undo last fix and Redo fix can each have a key. Choose them in File > Customize Shortcuts, and search for the name there."
+
+-- `actions` is Window.Actions, and `say` shows a message at the top of the window.
+function HelpPage.new(page: any, _look: any, controls: any, actions: any, say: (text: string, kind: string?) -> ())
+	local self = {}
+	local function section(name: string, order: number): any
+		local card = controls.card(page, order, 6)
+		controls.title(name, card, 0)
+		return card
+	end
+
+	local labels = section("What the labels mean", 1)
+	for index, label in Report.LABELS do
+		controls.pill(label.name, label.name, labels, index * 2 - 1)
+		controls.text(label.meaning, labels, index * 2)
+	end
+
+	local trouble = section("When something goes wrong", 2)
+	for index, entry in TROUBLE do
+		controls.title(entry[1], trouble, index * 2 - 1, "text")
+		controls.text(entry[2], trouble, index * 2)
+	end
+	local detailsBox
+	controls.button("Copy details for help", "button", trouble, 20, function()
+		controls.selectAll(detailsBox, actions.details())
+		say("Press Ctrl+C (Cmd+C on Mac), then paste it where you ask for help. It has no code and no names from your game.")
+	end)
+	detailsBox = controls.box(trouble, 21)
+
+	local searches = section("Searching", 3)
+	for index, entry in SEARCHES do
+		controls.code(entry[1], searches, index * 2 - 1)
+		controls.text(entry[2], searches, index * 2)
+	end
+
+	controls.text(KEYS, section("Keys", 4), 1)
+	controls.text("It reads your scripts and can miss things. It can't tell you how Roblox will judge your game.", section("What it can't do", 5), 1)
+
+	-- It explains the plugin, not this game.
+	function self.show() end
+	return self
+end
+
+return HelpPage
+end)()
+
+local WindowModule = (function()
+-- The window: the bar at the top with the pages and the main button, messages, progress, and one page at a time.
+-- It shows what it is given, and tells the plugin what was clicked.
+
+local TextService = game:GetService("TextService")
+
+local Controls = ControlsModule
+local HelpPage = HelpPageModule
+local Look = LookModule
+local ProblemsPage = ProblemsPageModule
+local SettingsPage = SettingsPageModule
+
+local Window = {}
+
+-- From this width on, the main button stands next to the pages. Lines of text don't get longer than PAGE_WIDTH.
+-- Under TIGHT the names of the pages come closer together, to stay on one line.
+local WIDE, PAGE_WIDTH, TIGHT = 460, 680, 250
+local EDGE = 12
+
+-- What the window asks the plugin to do.
+type Actions = {
+	check: () -> (),
+	cancel: () -> (),
+	undo: () -> (),
+	redo: () -> (),
+	open: (place: any) -> boolean, -- Whether it could be opened.
+	fix: (findings: { any }) -> (),
+	askAI: (place: any) -> string?,
+	ignore: (findings: { any }) -> (),
+	showIgnored: () -> (),
+	select: (places: { any }) -> (),
+	turnOff: (rule: string, title: string, off: boolean) -> (),
+	report: (findings: { any }) -> string,
+	details: () -> string,
+	saveView: (view: any) -> (),
+	removeView: (name: string) -> (),
+	exportSettings: () -> string,
+	importSettings: (text: string) -> (),
+	getSetting: (name: string) -> any,
+	setSetting: (name: string, value: any) -> (),
+	selectionOnly: (on: boolean) -> (),
+}
+-- `off` has the checks that are turned off, `views` the saved searches, and `note` a few words about this update.
+type View = {
+	shown: { any },
+	ignored: number,
+	scripts: number,
+	unread: number,
+	undo: number,
+	redo: number,
+	off: { { rule: string, title: string } },
+	views: { any },
+	note: string?,
+	tellsNew: boolean?, -- Whether the note names the problems that weren't there before.
+}
+
+-- Studio loads a font when it's first used, and doesn't measure a text again when the font arrives, so
+-- the first results could be cut off.
+function Window.loadFonts()
+	for _, font in { Enum.Font.SourceSans, Enum.Font.SourceSansBold, Enum.Font.Code } do
+		pcall(function()
+			local params = Instance.new("GetTextBoundsParams")
+			params.Text, params.Font, params.Size, params.Width = "a", Font.fromEnum(font), 14, 100
+			TextService:GetTextBoundsAsync(params)
+		end)
+	end
+end
+
+function Window.new(widget: any, cleaner: any, given: Actions)
+	local self = {}
+	widget.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	local look = Look.new(cleaner)
+
+	local root = Instance.new("Frame")
+	root.Size = UDim2.fromScale(1, 1)
+	root.BorderSizePixel = 0
+	root.LayoutOrder = 1
+	look.paint(root, "BackgroundColor3", "window")
+	root.Parent = widget
+	local layer = Instance.new("Frame")
+	layer.Size = UDim2.fromScale(1, 1)
+	layer.BackgroundTransparency = 1
+	layer.LayoutOrder = 2
+	layer.ZIndex = 2
+	layer.Parent = widget
+	local controls = Controls.new(look, layer)
+	controls.list(root, 0)
+
+	-- The bar at the top, which stays when the page scrolls ------------------------------
+
+	local bar = controls.area(root, 1, 8)
+	bar.AutomaticSize = Enum.AutomaticSize.Y
+	local barPadding = controls.pad(bar, 8, EDGE)
+	local tabs = controls.area(bar, 1, 18, true)
+	local tabGap = tabs:FindFirstChildOfClass("UIListLayout")
+	local busy = false
+	local current = "Problems"
+	local checkButton = controls.button("Check my game", "main", bar, 2, function()
+		if busy then
+			given.cancel()
+		else
+			given.check()
+		end
+	end)
+	controls.divider(root, 2)
+
+	local work = controls.area(root, 3, 6)
+	local workPadding = controls.pad(work, 8, EDGE)
+	work.Visible = false
+	local workText = controls.small("", work, 1)
+	local track = Instance.new("Frame")
+	track.Size = UDim2.new(1, 0, 0, 4)
+	track.BorderSizePixel = 0
+	track.ClipsDescendants = true
+	track.LayoutOrder = 2
+	track.Parent = work
+	look.paint(track, "BackgroundColor3", "line")
+	local progress = Instance.new("Frame")
+	progress.BorderSizePixel = 0
+	progress.Parent = track
+	look.paint(progress, "BackgroundColor3", "link")
+
+	-- As high as the message, but never more than half of the window. Then it scrolls.
+	local messageRoom, messageArea = controls.scroller(root, 0)
+	messageRoom.Name = "Messages"
+	messageRoom.LayoutOrder = 4
+	messageRoom.Visible = false
+	local function fitMessage()
+		messageRoom.Size = UDim2.new(1, 0, 0, math.min(messageArea.AbsoluteSize.Y, math.max(80, root.AbsoluteSize.Y // 2)))
+	end
+	messageArea:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitMessage)
+	local messagePadding = controls.pad(messageArea, 8, EDGE)
+
+	-- Messages ---------------------------------------------------------------------------
+
+	local message: any, messageKind: string? = nil, nil
+	function self.hush()
+		if message then
+			look.remove(message)
+			message = nil
+			messageRoom.Visible = false
+		end
+	end
+	-- `kind` is info, success, warning or error. It stays until the next one, so that
+	-- nobody has to be quick to read it. `offer` is something to do about it.
+	function self.say(text: string, kind: string?, offer: any?)
+		self.hush()
+		controls.hideTip()
+		messageKind = kind
+		message = controls.message(kind or "info", text, messageArea, 1, offer, self.hush)
+		messageRoom.Visible = true
+	end
+
+	-- Pages ------------------------------------------------------------------------------
+
+	local body = Instance.new("Frame")
+	body.BackgroundTransparency = 1
+	body.Size = UDim2.fromScale(1, 0)
+	body.LayoutOrder = 5
+	body.Parent = root
+	local fill = Instance.new("UIFlexItem")
+	fill.FlexMode = Enum.UIFlexMode.Fill
+	fill.Parent = body
+
+	local function applyLooks()
+		look.setMotion(given.getSetting("motion"))
+		look.setTextSize(given.getSetting("textSize"))
+		controls.setTips(given.getSetting("tips"))
+	end
+	applyLooks()
+	self.applySettings = applyLooks
+	local view: View? = nil
+	local pages: { [string]: any } = {}
+	local placeSides, renderTabs
+	local isTight = false
+	local actions: any = table.clone(given :: any)
+	function actions.setSetting(name: string, value: any)
+		given.setSetting(name, value)
+		applyLooks()
+		if name == "textSize" then
+			placeSides()
+			-- Studio doesn't always measure texts again that are on a hidden page.
+			if view then
+				pages.Problems.content.show(view)
 			end
 		end
+	end
+	-- What was ignored isn't kept anywhere else.
+	function actions.showIgnored()
+		local count = if view then view.ignored else 0
+		controls.ask("Show ignored problems again?", `Everything that you ignored in this game comes back to the list: {count}.`, "Show them", given.showIgnored)
+	end
+
+	local makers = { Problems = ProblemsPage, Settings = SettingsPage, Help = HelpPage }
+	local paddings: { any } = {}
+	function placeSides()
+		local width = root.AbsoluteSize.X
+		local side = math.max(EDGE, math.floor((width - PAGE_WIDTH) / 2))
+		for _, padding in paddings do
+			padding.PaddingLeft, padding.PaddingRight = UDim.new(0, side), UDim.new(0, side)
+		end
+		for _, padding in { barPadding, workPadding, messagePadding } do
+			padding.PaddingLeft, padding.PaddingRight = UDim.new(0, side), UDim.new(0, side)
+		end
+		fitMessage()
+		local wasTight = isTight
+		isTight = width < TIGHT * look.scale()
+		tabGap.Padding = UDim.new(0, if isTight then 10 else 18)
+		if wasTight ~= isTight then
+			renderTabs()
+		end
+		-- Next to each other when there is room, and below each other when there isn't.
+		local isWide = width >= WIDE * look.scale()
+		local list = bar:FindFirstChildOfClass("UIListLayout")
+		list.FillDirection = if isWide then Enum.FillDirection.Horizontal else Enum.FillDirection.Vertical
+		tabs.Size = if isWide then UDim2.new(0.6, 0, 0, 0) else UDim2.fromScale(1, 0)
+		checkButton.Size = if isWide then UDim2.new(0.4, -8, 0, 0) else UDim2.fromScale(1, 0)
+		checkButton.AutomaticSize = Enum.AutomaticSize.Y
+	end
+	-- Settings and help are only built when somebody looks at them.
+	local function open(name: string): any
+		local page = pages[name]
+		if not page then
+			local frame, inside = controls.scroller(body, 12)
+			table.insert(paddings, controls.pad(inside, EDGE))
+			page = { frame = frame, content = makers[name].new(inside, look, controls, actions, self.say) }
+			pages[name] = page
+			placeSides()
+			if view then
+				page.content.show(view)
+			end
+		end
+		return page
+	end
+
+	function renderTabs()
+		look.clear(tabs)
+		for order, name in { "Problems", "Settings", "Help" } do
+			local isOn = name == current
+			local count = if name == "Problems" and not isTight and view and #view.shown > 0 then ` ({#view.shown})` else ""
+			local tab = controls.tab(name .. count, tabs, order, isOn, function()
+				-- Good news is old news on another page. An error isn't.
+				if messageKind == "success" then
+					self.hush()
+				end
+				self.go(name)
+			end)
+			look.size(tab, if isTight then "small" else "text")
+		end
+	end
+	-- Opens "Problems", "Settings" or "Help".
+	function self.go(name: string)
+		controls.hideTip()
+		current = name
+		open(name)
+		for other, page in pages do
+			page.frame.Visible = other == name
+		end
+		renderTabs()
+	end
+	-- Shows the list from its top, for example after a new check.
+	function self.goToTop()
+		self.go("Problems")
+		pages.Problems.frame.CanvasPosition = Vector2.zero
+	end
+	self.go("Problems")
+	root:GetPropertyChangedSignal("AbsoluteSize"):Connect(placeSides)
+
+	-- What the plugin can do with the window ------------------------------------------------
+
+	local waiting: any = nil
+	-- `part` is how much is done, from 0 to 1, or nil if nobody can know. `text` says what is going on.
+	function self.setBusy(on: boolean, part: number?, text: string?)
+		if on and not busy then
+			self.hush()
+		end
+		busy = on
+		checkButton.Text = if on then "Cancel" else "Check my game"
+		work.Visible = on
+		workText.Text = text or ""
+		if waiting and (not on or part) then
+			waiting:Cancel()
+			waiting = nil
+		end
+		if not on then
+			progress.Size = UDim2.fromScale(0, 1)
+		elseif part then
+			progress.Position = UDim2.new()
+			look.move(progress, 0.2, { Size = UDim2.fromScale(math.clamp(part, 0, 1), 1) })
+		elseif not waiting then
+			progress.Size, progress.Position = UDim2.fromScale(0.3, 1), UDim2.fromScale(-0.3, 0)
+			waiting = look.move(progress, 1.2, { Position = UDim2.fromScale(1, 0) }, true)
+			if not waiting then
+				progress.Position = UDim2.new()
+			end
+		end
+	end
+
+	function self.show(new: View)
+		view = new
+		for _, page in pages do
+			page.content.show(new)
+		end
+		renderTabs()
+	end
+
+	local problems = pages.Problems.content
+	self.setOpenScript = problems.setOpenScript
+	self.setInside = problems.setInside
+	self.step = problems.step
+	function self.search()
+		self.go("Problems")
+		if not problems.search() then
+			self.say("There is nothing to search yet. Check your game first.")
+		end
+	end
+	-- Returns a function that takes the message away again.
+	function self.alert(title: string, text: string, buttons: { any }): () -> ()
+		self.go("Problems")
+		return problems.alert(title, text, buttons)
 	end
 
 	return self
@@ -2855,8 +4000,6 @@ local VERSION = "2.0"
 local SECONDS_PER_STEP, SECONDS_PER_QUIET_STEP = 0.03, 0.005
 -- How often to look for what Studio doesn't tell, such as a new name. Looking may take a tenth of the time at most.
 local LOOK_EVERY, LOOK_SHARE = 3, 10
--- How long the answer to a click stays, when the list is updated right after it.
-local SECONDS_TO_READ = 10
 -- What makes a model that was just added worth a warning.
 local MODEL_LABELS = { ["Hidden code"] = true, ["Hackable"] = true }
 local MOST_MODELS = 5
@@ -2886,6 +4029,8 @@ local window
 -- One thing at a time ----------------------------------------------------------
 
 local busy, isQuiet, isWaiting, cancelled = false, false, false, false
+local STOPPED = "Stopped."
+local check
 local lastProblem = "none" -- For the details that somebody can send when asking for help.
 
 -- Runs something that takes a while. An error ends up on screen. Returns false if something else is running.
@@ -2909,14 +4054,20 @@ local function run(work: () -> (), quiet: boolean?): boolean
 	end
 	if not ok then
 		lastProblem = tostring(problem)
-		window.say(lastProblem)
+		if lastProblem == STOPPED then
+			window.say(lastProblem, "info")
+		elseif string.find(lastProblem, Program.NOT_RUNNING, 1, true) then
+			window.say(lastProblem, "error", { text = "Try again", onClick = check })
+		else
+			window.say(lastProblem, "error")
+		end
 	end
 	return true
 end
 
 local function stopIfCancelled()
 	if cancelled then
-		error("Stopped.", 0)
+		error(STOPPED, 0)
 	end
 end
 
@@ -2948,13 +4099,9 @@ local function visible(): ({ any }, number)
 	return shown, ignored
 end
 
-local answer: { first: string?, last: string?, till: number } = { till = 0 }
-local function show(first: string?, last: string?)
-	if not isQuiet then
-		answer = { first = first, last = last, till = os.clock() + SECONDS_TO_READ }
-	elseif os.clock() < answer.till then
-		first, last = answer.first or first, answer.last
-	end
+-- Shows the list as it is now. `text` is the answer to what the person clicked, and `offer` something to do about it.
+-- An update that nobody asked for has only a note, so that it doesn't wipe an answer.
+local function show(text: string?, kind: string?, offer: any?, note: string?)
 	local shown, ignored = visible()
 	local titles, off = {}, {}
 	for _, finding in session.findings do
@@ -2966,12 +4113,12 @@ local function show(first: string?, last: string?)
 	table.sort(off, function(one, other)
 		return one.rule < other.rule
 	end)
-	local arrived = window.show({ shown = shown, ignored = ignored, undo = #session.done, redo = #session.undone, off = off, views = settingsStore.views })
-	if isQuiet and #arrived > 0 and os.clock() >= answer.till then
-		first = `Updated. {if #arrived == 1 then "1 new problem" else `{#arrived} new problems`}: {arrived[1].title}{if #arrived == 1 then "." else ", and more."}`
+	window.show({ shown = shown, ignored = ignored, undo = #session.done, redo = #session.undone, off = off, views = settingsStore.views, scripts = session.scripts, unread = session.unread, note = note, tellsNew = isQuiet })
+	if text then
+		window.say(text, kind, offer)
+	elseif not isQuiet then
+		window.hush()
 	end
-	local summary = if session:isEmpty() then "" else Report.summary(shown, session.scripts, session.unread)
-	window.say((if first then first .. " " else "") .. (last or summary))
 end
 
 -- Checking ---------------------------------------------------------------------
@@ -2979,18 +4126,17 @@ end
 local function scan()
 	Window.loadFonts()
 	settingsStore:load()
-	window.setBusy(true, 0)
-	window.say("Checking...")
+	window.goToTop()
+	window.setBusy(true, nil, "Reading...")
 	local breathe = newBreather(SECONDS_PER_STEP)
 	local ok, problem = pcall(session.scan, session, function(count)
 		if breathe() then
-			window.say(`Reading... {count} scripts so far`)
+			window.setBusy(true, nil, `Reading... {count} scripts so far`)
 			stopIfCancelled()
 		end
 	end, function(sent, all)
 		stopIfCancelled()
-		window.setBusy(true, sent / math.max(all, 1))
-		window.say(`Checking... {sent} of {all} scripts sent`)
+		window.setBusy(true, sent / math.max(all, 1), `Checking... {sent} of {all} scripts sent`)
 	end)
 	if not ok then
 		error(tostring(problem) .. (if session:isEmpty() then "" else " The results below are from the check before."), 0)
@@ -3001,13 +4147,13 @@ end
 -- In a playtest the scripts are copies, and what is changed in them is gone afterwards.
 local function isPlaying(): boolean
 	if RunService:IsRunning() then
-		window.say("Stop the playtest first, then try again.")
+		window.say("Stop the playtest first, then try again.", "warning")
 		return true
 	end
 	return false
 end
 
-local function check()
+function check()
 	run(function()
 		if not isPlaying() then
 			scan()
@@ -3015,23 +4161,27 @@ local function check()
 	end)
 end
 
-local function openPlace(place: any)
+-- Returns whether it worked.
+local function openPlace(place: any): boolean
 	local target = place.target
 	if not target or (target ~= workspace and not target.Parent) then
-		window.say("That item isn't in the game any more. Check again to refresh the list.")
-		return
+		window.say("That item isn't in the game any more. Check again to refresh the list.", "warning")
+		return false
 	end
+	window.hush()
 	if target:IsA("LuaSourceContainer") and place.line then
 		local options = { HighlightRange = { Start = { Line = place.line, Character = 1 }, End = { Line = place.line, Character = 1 } } }
 		local ok, opened, problem = pcall(function()
 			return ScriptEditorService:OpenScriptDocumentAsync(target, options)
 		end)
 		if not ok or not opened then
-			window.say("Studio couldn't open that script: " .. tostring(if ok then problem else opened))
+			window.say("Studio couldn't open that script: " .. tostring(if ok then problem else opened), "error")
+			return false
 		end
 	else
 		Selection:Set({ target })
 	end
+	return true
 end
 
 -- Says how it went to move changes back or forward.
@@ -3039,9 +4189,9 @@ local function tellMoved(back: boolean, moved: number, all: number, problem: any
 	local word = if moved == 0 then nil elseif back then "Undone." else "Done again."
 	if moved < all then
 		local left = all - moved
-		show(word, `Couldn't change {left} {if left == 1 then "script" else "scripts"} back: edited after the fix, or locked. Your edits are still there.`)
+		show((if word then word .. " " else "") .. `Couldn't change {left} {if left == 1 then "script" else "scripts"} back: edited after the fix, or locked. Your edits are still there.`, "warning")
 	else
-		show(word, if problem then `The list below is older. {problem}` else nil)
+		show(if problem then `{word} The list below is older. {problem}` else word, if problem then "warning" else "success")
 	end
 end
 
@@ -3071,19 +4221,18 @@ local function fix(findings: { any })
 		end
 		local fixed, problem = session:fix(findings, function(done)
 			if #findings > 1 then
-				window.setBusy(true, done / #findings)
-				window.say(`Fixing... {done} of {#findings}`)
+				window.setBusy(true, done / #findings, `Fixing... {done} of {#findings}`)
 				task.wait()
 				stopIfCancelled()
 			end
 		end)
 		if problem then
 			lastProblem = tostring(problem)
-			show(nil, lastProblem .. (if fixed > 0 then ` {fixed} of {#findings} {if fixed == 1 then "is" else "are"} fixed. You can undo that.` else ""))
+			show(lastProblem .. (if fixed > 0 then ` {fixed} of {#findings} {if fixed == 1 then "is" else "are"} fixed. You can undo that.` else ""), if lastProblem == STOPPED then "info" else "error")
 		elseif fixed == 0 then
-			show(nil, "Nothing was changed: the script may have changed since the check. Check your game again.")
+			show("Nothing was changed: the script may have changed since the check. Check your game again.", "warning")
 		else
-			show(if #findings == 1 then "Fixed. Playtest it to make sure it works." else `Fixed {fixed} of {#findings}. Playtest your game to make sure it works.`)
+			show(if #findings == 1 then "Fixed. Playtest it to make sure it works." else `Fixed {fixed} of {#findings}. Playtest your game to make sure it works.`, "success")
 		end
 	end)
 end
@@ -3108,7 +4257,7 @@ local function details(): string
 		`Last check: {session.scripts} {if session.scripts == 1 then "script" else "scripts"}, {session.unread} not read, {#session.findings} problems, {fixes} with a fix`,
 		`List is up to date: {if session:isBehind() then "no" else "yes"}`,
 		`Settings: watch {settingsStore:get("watch")}, models {settingsStore:get("models")}, playtest {settingsStore:get("playtest")}`,
-		`Last message: {if string.find(lastProblem, "^The checker program") or lastProblem == "Stopped." or lastProblem == "none" then lastProblem else "another error"}`,
+		`Last message: {if string.find(lastProblem, "^The checker program") or lastProblem == STOPPED or lastProblem == "none" then lastProblem else "another error"}`,
 	}, "\n")
 end
 
@@ -3121,7 +4270,7 @@ window = Window.new(widget, cleaner, {
 	check = check,
 	cancel = function()
 		cancelled = true
-		window.say("Stopping...")
+		window.setBusy(true, nil, "Stopping...")
 	end,
 	undo = function()
 		move(true)
@@ -3134,7 +4283,7 @@ window = Window.new(widget, cleaner, {
 	askAI = function(place)
 		local source = Scanner.read(place.target)
 		if not source then
-			window.say("That script can't be read any more. Check your game again.")
+			window.say("That script can't be read any more. Check your game again.", "warning")
 			return nil
 		end
 		return Report.askAI(source, place.finding, function(step)
@@ -3147,7 +4296,10 @@ window = Window.new(widget, cleaner, {
 			table.insert(keys, Report.key(finding))
 		end
 		settingsStore:ignore(keys)
-		show()
+		show(if #keys == 1 then "Ignored." else `Ignored {#keys} problems.`, "success", { text = "Undo", onClick = function()
+			settingsStore:stopIgnoring(keys)
+			show()
+		end })
 	end,
 	showIgnored = function()
 		settingsStore:showIgnored()
@@ -3161,11 +4313,14 @@ window = Window.new(widget, cleaner, {
 			end
 		end
 		Selection:Set(objects)
-		window.say(`Selected {#objects} in the Explorer.`)
+		window.say(`Selected {#objects} in the Explorer.`, "success")
 	end,
 	turnOff = function(rule, title, off)
 		settingsStore:turnOff(rule, off)
-		show(if off then `"{title}" is turned off. Settings has a link to turn it on again.` else nil)
+		show(if off then `"{title}" is turned off. You can turn it on again in Settings.` else `"{title}" is turned on again.`, "success", if off then { text = "Undo", onClick = function()
+			settingsStore:turnOff(rule, false)
+			show()
+		end } else nil)
 	end,
 	report = function(findings)
 		return Report.toText(findings, session.scripts, session.unread)
@@ -3173,20 +4328,28 @@ window = Window.new(widget, cleaner, {
 	details = details,
 	saveView = function(view)
 		settingsStore:saveView(view)
-		show("Saved.")
+		show("Saved. It is under More filters.", "success")
 	end,
 	removeView = function(name)
+		local removed
+		for _, view in settingsStore.views do
+			removed = if view.name == name then view else removed
+		end
 		settingsStore:removeView(name)
-		show("Removed.")
+		show("Removed the saved search.", "success", if removed then { text = "Undo", onClick = function()
+			settingsStore:saveView(removed)
+			show()
+		end } else nil)
 	end,
 	exportSettings = function()
 		return settingsStore:export()
 	end,
 	importSettings = function(text)
 		if settingsStore:import(text) then
-			show("These settings are used now.")
+			window.applySettings()
+			show("These settings are used now.", "success")
 		else
-			window.say("These aren't settings of this plugin. Copy the whole text on the other computer, and paste it again.")
+			window.say("These aren't settings of this plugin. Copy the whole text on the other computer, and paste it again.", "error")
 		end
 	end,
 	getSetting = function(name)
@@ -3282,9 +4445,9 @@ local function inspectModel(root: Instance)
 			{ text = "Show me", onClick = function()
 				openPlace(first)
 			end },
-			{ text = "Remove it", onClick = function()
+			{ text = "Remove it", ask = `Remove "{root.Name}" from your game?`, onClick = function()
 				if root.Parent and Session.remove(root) then
-					window.say(`Removed "{root.Name}". Press Ctrl+Z in Studio to bring it back.`)
+					window.say(`Removed "{root.Name}". Press Ctrl+Z in Studio to bring it back.`, "success")
 				end
 			end },
 			{ text = "Keep it" },
@@ -3311,17 +4474,17 @@ else
 		run(function()
 			-- The session keeps what it couldn't tell the program.
 			ok, updated = pcall(session.update, session, changed, breathe)
-			if isAway then
-				answer.till = 0 -- It says that the program is gone, but the program is back.
+			if ok and isAway then
+				window.hush() -- It says that the program is gone, but the program is back.
 			end
 			if ok and (updated or isAway) then
-				show("Updated.")
+				show(nil, nil, nil, "Updated.")
 			end
 		end, true)
 		nextLook = os.clock() + (os.clock() - started) * LOOK_SHARE
 		if not ok and not isAway then
 			lastProblem = tostring(updated)
-			window.say(`{lastProblem} The list below is older than your game.`)
+			window.say(`{lastProblem} The list below is older than your game.`, "error")
 		end
 		isAway = not ok
 	end
@@ -3421,7 +4584,7 @@ else
 				end
 				session:setEvents(events)
 				widget.Enabled = true
-				show(`Your playtest had {#events} {if #events == 1 then "problem" else "problems"}.`)
+				show(`Your playtest had {#events} {if #events == 1 then "problem" else "problems"}.`, "warning")
 			end)
 		end)
 	end

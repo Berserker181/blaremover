@@ -18,6 +18,14 @@ do
 	end
 	local function check(studio: any) studio.press("Check my game") end
 	local function finish(studio: any) equal(studio.errors, {}, "errors in the background") end
+	-- Whether the switch with this text is on.
+	local function isOn(studio: any, text: string): boolean
+		local row = studio.buttonOf(text)
+		for _, object in row:GetChildren() do
+			if object.ClassName == "TextLabel" and (object.Text == "On" or object.Text == "Off") then return object.Text == "On" end
+		end
+		error("no switch: " .. text)
+	end
 	-- A small game with one of everything.
 	local function sample(studio, s)
 		local new = studio.new
@@ -53,7 +61,9 @@ do
 	test("end to end", "a check shows every kind of problem, and changes nothing", function()
 		local studio = startSample()
 		assert(studio.widget.Enabled, "the button should open the window")
-		studio.find("Checked 8 scripts. 2 to fix, 1 hackable, 2 with hidden code, 1 likely to cause bugs, 3 to check, 1 to change by February 2027. 1 script couldn't be read.")
+		studio.find("10 problems")
+		studio.find("Checked 8 scripts. 1 script couldn't be read.")
+		for _, count in { "Fix this 2", "Hackable 1", "Hidden code 2", "Bug 1", "Check this 3", "February 2027 1" } do studio.find(count) end
 		studio.find("Player text is shown without a filter")
 		studio.find("The game uses the old chat system")
 		studio.find("Players can type here")
@@ -474,9 +484,11 @@ do
 		studio = startSample({ files = files, game = 5 })
 		equal(studio.sees("Workspace.Tree.(blank name), line 1"), false)
 		studio.press("1 ignored")
+		equal(studio.sees("Workspace.Tree.(blank name), line 1"), false, "before a yes")
+		studio.press("Show them", "comes back to the list")
 		studio.openAll()
 		studio.find("Workspace.Tree.(blank name), line 1")
-		equal(studio.sees("ignored."), false)
+		equal(studio.sees("1 ignored"), false)
 		finish(studio)
 	end)
 	test("regression", "unpublished games don't share what is ignored", function()
@@ -493,11 +505,12 @@ do
 		local files = {}
 		local studio = start({ files = files }, onlyScript("print(1)"))
 		studio.press("Settings")
-		studio.press("☑ Check again by itself")
-		studio.find("☐ Check again by itself")
+		equal(isOn(studio, "Check again by itself"), true)
+		studio.press("Check again by itself")
+		equal(isOn(studio, "Check again by itself"), false)
 		studio = start({ files = files }, onlyScript("print(1)"))
 		studio.press("Settings")
-		studio.find("☐ Check again by itself")
+		equal(isOn(studio, "Check again by itself"), false)
 		check(studio)
 		studio.type(studio.script, LOOP)
 		studio.wait(5)
@@ -553,6 +566,7 @@ do
 		local studio = startSample()
 		local s = studio.services
 		s.Selection:Set({ s.StarterGui })
+		studio.press("More filters")
 		studio.press("Only what is selected")
 		studio.find("Players can type here")
 		equal(studio.sees("This script is broken"), false)
@@ -566,11 +580,11 @@ do
 	end)
 	test("user interface", "groups open and close, and stay that way after the next check", function()
 		local studio = startSample()
-		studio.press("▼ Players can type here")
+		studio.press("Players can type here")
 		equal(studio.sees("StarterGui.PetMenu.NameBox"), false)
 		check(studio)
 		equal(studio.sees("StarterGui.PetMenu.NameBox"), false)
-		studio.press("▶ Players can type here")
+		studio.press("Players can type here")
 		studio.find("StarterGui.PetMenu.NameBox")
 		finish(studio)
 	end)
@@ -596,13 +610,90 @@ do
 	end)
 	test("user interface", "a changed theme changes the colour of everything on the page", function()
 		local studio = startSample()
-		studio.theme = "Light"
-		studio.themeChanged.fire()
-		for _, object in studio.widget:GetDescendants() do
-			for _, name in { "TextColor3", "BackgroundColor3" } do
-				local ok, color = pcall(function() return object[name] end)
-				if ok and type(color) == "table" and color.theme then equal(color.theme, "Light", object.ClassName) end
+		local function colors(of: any?)
+			local list = {}
+			for index, object in (of or studio).widget:GetDescendants() do
+				for _, name in { "TextColor3", "BackgroundColor3", "PlaceholderColor3", "ScrollBarImageColor3", "Color" } do
+					local ok, color = pcall(function() return object[name] end)
+					if ok then table.insert(list, `{index} {object.ClassName} {name} {if type(color) == "table" then `{color.R} {color.G} {color.B}` else "none"}`) end
+				end
 			end
+			return list
+		end
+		local dark = colors()
+		studio.setTheme("Light")
+		local light = colors()
+		-- Studio's main button has the same blue and the same white text in both themes. The next check
+		-- finds out if something else has them by mistake.
+		local function isShared(color: string): boolean
+			return string.find(color, "none") ~= nil or string.find(color, `{51 / 255} {95 / 255} 1`, 1, true) ~= nil or string.find(color, " 1 1 1$") ~= nil
+		end
+		local same = 0
+		for index, color in dark do same += if light[index] == color and not isShared(color) then 1 else 0 end
+		equal(same, 0, "colours that didn't change")
+		local fresh = startSample({ theme = "Light" })
+		equal(light, colors(fresh))
+		studio.setTheme("Dark")
+		equal(colors(), dark)
+		finish(studio)
+	end)
+	-- Found in the real Studio, where other plugins can leave this little room.
+	test("regression", "in a tiny window the pages stay on one line and long buttons stay inside", function()
+		local studio = start(nil, function(studio, s)
+			for index = 1, 25 do studio.new("Script", "S" .. index, s.ServerScriptService, { Source = PETS }) end
+		end)
+		check(studio)
+		equal(studio.sees("Problems ("), true)
+		studio.resize(174, 224)
+		equal(studio.sees("Problems ("), false)
+		local long = 0
+		for _, object in studio.widget:GetDescendants() do
+			if object.ClassName ~= "TextButton" or #object.Text <= 14 or object.AutomaticSize.Name ~= "XY" or object.BackgroundTransparency == 1 or object.TextSize < 16 then continue end
+			long += 1
+			equal(object.TextWrapped, true, object.Text)
+			equal(object:FindFirstChildOfClass("UISizeConstraint").MaxSize.X, 110, object.Text)
+		end
+		equal(long > 0, true, "no long button on the page")
+		studio.resize(380, 560)
+		equal(studio.sees("Problems ("), true)
+		finish(studio)
+	end)
+	test("regression", "a filter that leaves one kind opens it, unless the person closed it", function()
+		local studio = start(nil, sample)
+		check(studio)
+		studio.press("February 2027 1")
+		equal(studio.sees("▶"), false)
+		studio.press("▼")
+		studio.press("Show everything")
+		studio.press("February 2027 1")
+		equal(studio.sees("▼"), false)
+		finish(studio)
+	end)
+	test("regression", "a preview that opens below the window scrolls into view, but not past its top", function()
+		local studio = start(nil, onlyScript(PETS))
+		check(studio)
+		local frame = studio.buttonOf("Fix it")
+		local area = frame.Parent.Parent
+		while frame.ClassName ~= "ScrollingFrame" do frame = frame.Parent end
+		-- 560 high, and the panel is 560 high too.
+		area.AbsolutePosition = newFlat(0, 300)
+		studio.press("Fix it")
+		equal(frame.CanvasPosition.Y, 288)
+		area.AbsolutePosition, area.AbsoluteSize = newFlat(0, 100), newFlat(300, 200)
+		studio.press("Cancel")
+		studio.press("Fix it")
+		equal(frame.CanvasPosition.Y, 288)
+		-- A new check starts at the top again.
+		studio.press("Check my game")
+		equal(frame.CanvasPosition.Y, 0)
+		finish(studio)
+	end)
+	test("regression", "the text of the main button stays white, because Studio's blue is dark enough", function()
+		local studio = startSample()
+		for _, theme in { "Dark", "Light" } do
+			studio.setTheme(theme)
+			local color = studio.buttonOf("Check my game").TextColor3
+			equal({ color.R, color.G, color.B }, { 1, 1, 1 }, theme)
 		end
 		finish(studio)
 	end)
@@ -718,6 +809,8 @@ do
 		local studio = start()
 		local model = addModel(studio, BACKDOOR)
 		studio.press("Remove it")
+		equal(model.Parent.Name, "Workspace", "before a yes")
+		studio.press("Yes, remove it")
 		equal(model.Parent, nil)
 		equal(studio.sees("may not be safe"), false)
 		studio.undo()
@@ -758,7 +851,7 @@ do
 	test("integration", "the warnings can be switched off", function()
 		local studio = start()
 		studio.press("Settings")
-		studio.press("☑ Warn me when a model")
+		studio.press("Warn me when a model")
 		addModel(studio, BACKDOOR)
 		equal(studio.sees("may not be safe"), false)
 		equal(studio.requests, {})
@@ -993,6 +1086,7 @@ do
 		studio.find("Check my game").Activated.fire()
 		studio.wait(0.1)
 		studio.find("Reading...")
+		equal(studio.moving, 1, "bars that move")
 		studio.press("Cancel")
 		studio.find("Stopped. The results below are from the check before.")
 		studio.find("ServerScriptService.Main, line 1")
@@ -1367,15 +1461,15 @@ do
 	test("user interface", "a kind that the person closes stays closed until something new is in it", function()
 		local studio = start(nil, onlyScript(LOOP))
 		check(studio)
-		studio.press("▼ ")
-		equal(studio.sees("What to do: "), false)
+		studio.press("▼")
+		equal(studio.sees("What to do"), false)
 		studio.type(studio.script, LOOP .. "\nprint(1)")
 		studio.wait(5)
-		equal(studio.sees("What to do: "), false)
+		equal(studio.sees("What to do"), false)
 		studio.new("Script", "Other", studio.services.ServerScriptService, { Source = LOOP })
 		studio.wait(5)
 		studio.find("NEW: ServerScriptService.Other, line 1")
-		studio.press("▼ ")
+		studio.press("▼")
 		studio.type(studio.script, LOOP .. "\nprint(2)")
 		studio.wait(5)
 		equal(studio.sees("NEW: ServerScriptService.Other, line 1"), false)
@@ -1479,11 +1573,13 @@ do
 		studio.restartProgram()
 		studio.type(studio.scripts[1], "print(1)")
 		studio.wait(20)
-		studio.find("Checked 5 scripts. 4 likely to cause bugs.")
+		studio.find("Checked 5 scripts.")
+		studio.find("Bug 4")
 		studio.restartProgram()
 		studio.press("Fix it")
 		studio.press("Apply this fix", nil, 10)
-		studio.find("Checked 5 scripts. 3 likely to cause bugs.")
+		studio.find("Checked 5 scripts.")
+		studio.find("Bug 3")
 		finish(studio)
 	end)
 	test("regression", "a fix preview stays open while the list updates itself", function()
@@ -1567,6 +1663,8 @@ do
 		studio.press("Select all 30")
 		equal(#studio.services.Selection:Get(), 30)
 		studio.press("Ignore all 30")
+		studio.find("30 problems", "Show more")
+		studio.press("Ignore them")
 		studio.find("Nothing found")
 		studio.find("30 ignored")
 		equal(studio.writes, 0)
@@ -1583,6 +1681,7 @@ do
 		studio.find("Nothing found")
 		studio.press("Settings")
 		studio.press("Turn on again")
+		studio.press("Problems")
 		studio.find("ServerScriptService.Main, line 1")
 		finish(studio)
 	end)
@@ -1613,6 +1712,7 @@ do
 	end)
 	test("user interface", "the presets show their kinds, and pressing one again shows everything", function()
 		local studio = startSample()
+		studio.press("More filters")
 		studio.press("Security")
 		studio.find("ServerScriptService.Shop, line 2")
 		studio.find("Workspace.Tree.(blank name), line 1")
@@ -1690,9 +1790,11 @@ do
 		check(first)
 		first.press("Ignore", "ServerScriptService.S1")
 		first.press("Settings")
-		first.press("☑ Warn me when a model")
+		first.press("Warn me when a model")
+		first.press("Problems")
 		first.fill(searchBox(first), "s2")
 		first.press("Save this search")
+		first.press("Settings")
 		first.press("Copy my settings")
 		local text = first.focus.Text
 		local second = start({ game = 5 }, many(2, LOOP))
@@ -1701,8 +1803,9 @@ do
 		second.press("Paste settings")
 		second.focus.Text = text
 		second.press("Use these settings")
+		equal(isOn(second, "Warn me when a model"), false)
+		second.press("Problems")
 		second.find("1 ignored")
-		second.find("☐ Warn me when a model")
 		second.find("s2")
 		equal(second.sees("ServerScriptService.S1"), false)
 		finish(first)
@@ -1718,13 +1821,15 @@ do
 			studio.press("Use these settings")
 			studio.find("These aren't settings of this plugin")
 		end
-		studio.find("☑ Warn me when a model")
+		equal(isOn(studio, "Warn me when a model"), true)
+		studio.press("Problems")
 		studio.find("ServerScriptService.Main, line 1")
 		finish(studio)
 	end)
 	test("end to end", "the details for help say what works, without any code", function()
 		local studio = start({ name = "Secret game" }, onlyScript(LOOP))
 		check(studio)
+		studio.press("Help")
 		studio.press("Copy details for help")
 		for _, part in { "Checker program: answers", "1 script", "Studio" } do
 			assert(string.find(studio.focus.Text, part, 1, true), studio.focus.Text)
@@ -1742,6 +1847,304 @@ do
 		studio.press("Hackable 1")
 		studio.press("Copy report")
 		assert(string.find(studio.focus.Text, "HACKABLE", 1, true) and not string.find(studio.focus.Text, "FIX THIS", 1, true))
+		finish(studio)
+	end)
+
+	-- How the window looks and answers ----------------------------------------------------------------------------------------------------
+
+	-- Every text on screen that is hard to read on what is behind it.
+	local function hardToRead(studio: any): { string }
+		local contrast = studio.modules.Look.contrast
+		local bad = {}
+		local function look(object: any, behind: any)
+			local ok, visible = pcall(function() return object.Visible end)
+			if ok and not visible then return end
+			local see, solid = pcall(function() return object.BackgroundTransparency end)
+			if see and solid < 0.1 then behind = object.BackgroundColor3 end
+			if pcall(function() return object.Text end) then
+				if object.Text ~= "" and contrast(object.TextColor3, behind) < 4.5 then
+					table.insert(bad, string.format("%.2f %s", contrast(object.TextColor3, behind), object.Text))
+				end
+				if object.ClassName == "TextBox" and contrast(object.PlaceholderColor3, behind) < 4.5 then table.insert(bad, "hint " .. object.PlaceholderText) end
+			end
+			for _, child in object:GetChildren() do look(child, behind) end
+		end
+		look(studio.widget, nil)
+		return bad
+	end
+	test("user interface", "every text is easy to read, in the light and the dark theme, in every state", function()
+		for _, theme in { "Dark", "Light" } do
+			local studio = start({ theme = theme }, sample)
+			local function readable(state: string) equal(hardToRead(studio), {}, `{theme}, {state}`) end
+			readable("start")
+			check(studio)
+			studio.openAll()
+			studio.press("More filters")
+			readable("problems")
+			for _, label in { "Fix this 2", "Hackable 1", "Hidden code 2", "Bug 1", "Check this 3", "February 2027 1" } do
+				studio.press(label)
+				studio.hover(label)
+				readable(label)
+			end
+			studio.press("All 10")
+			studio.press("Fix it")
+			readable("preview")
+			studio.press("Ignore")
+			readable("message")
+			studio.press("1 ignored")
+			readable("question")
+			studio.press("Cancel", "comes back to the list")
+			addModel(studio, BACKDOOR)
+			readable("warning")
+			for _, page in { "Settings", "Help", "Problems" } do
+				studio.press(page)
+				readable(page)
+			end
+			studio.setRunning(true)
+			check(studio)
+			readable("playtest")
+			studio.setRunning(false)
+			studio.programRuns = false
+			check(studio)
+			readable("no program")
+			finish(studio)
+		end
+	end)
+	test("user interface", "a narrow window puts the button below the pages, a wide one next to them", function()
+		local studio = startSample()
+		local bar = studio.buttonOf("Check my game").Parent
+		local function shape()
+			local list = bar:FindFirstChildOfClass("UIListLayout")
+			return { list.FillDirection.Name, studio.buttonOf("Check my game").Size[1] }
+		end
+		studio.resize(280, 400)
+		equal(shape(), { "Vertical", 1 })
+		studio.resize(900, 400)
+		equal(shape(), { "Horizontal", 0.4 })
+		local side = bar:FindFirstChildOfClass("UIPadding").PaddingLeft[2]
+		equal(side, 110, "lines of text don't get longer than 680")
+		studio.press("Settings")
+		studio.press("Extra large")
+		studio.resize(500, 400)
+		equal(shape()[1], "Vertical", "large text needs more room")
+		finish(studio)
+	end)
+	test("persistence", "the text size changes everything at once, and stays after a restart", function()
+		local files = {}
+		local function sizes(studio)
+			local least, most = math.huge, 0
+			for _, object in studio.widget:GetDescendants() do
+				if pcall(function() return object.TextSize end) and object.Text ~= "" then
+					least, most = math.min(least, object.TextSize), math.max(most, object.TextSize)
+				end
+			end
+			return { least, most }
+		end
+		local studio = startSample({ files = files })
+		equal(sizes(studio), { 14, 22 })
+		studio.press("Settings")
+		studio.press("Extra large")
+		equal(sizes(studio), { 20, 32 })
+		equal(sizes(startSample({ files = files })), { 20, 32 })
+		studio.press("Normal")
+		equal(sizes(studio), { 14, 22 })
+		finish(studio)
+	end)
+	test("invalid input", "damaged settings of the window fall back to the first ones", function()
+		for _, bad in { '{"textSize":"Huge","tips":"yes","motion":5,"filters":[]}', '{"textSize":true}', '[]', '"text"' } do
+			local studio = startSample({ files = { ChatRuleChecker_Settings = bad } })
+			studio.press("Settings")
+			equal({ isOn(studio, "Explain buttons"), isOn(studio, "Animations"), studio.find("Settings").TextSize }, { true, true, 16 }, bad)
+			finish(studio)
+		end
+	end)
+	test("user interface", "a tip shows when the mouse rests, and goes away with it", function()
+		local studio = startSample()
+		local TIP = "Nothing is changed yet"
+		local button = studio.buttonOf("Fix it")
+		button.MouseEnter.fire()
+		studio.wait(0.2)
+		equal(studio.sees(TIP), false, "too early")
+		studio.wait(0.5)
+		studio.find(TIP)
+		button.MouseLeave.fire()
+		equal(studio.sees(TIP), false)
+		-- Gone before the tip came.
+		button.MouseEnter.fire()
+		button.MouseLeave.fire()
+		studio.wait(2)
+		equal(studio.sees(TIP), false)
+		-- What it is about goes away.
+		studio.hover("Fix it")
+		check(studio)
+		equal(studio.sees(TIP), false)
+		studio.hover("Hackable 1")
+		studio.find("A cheater could probably abuse this")
+		studio.press("Settings")
+		studio.press("Explain buttons")
+		studio.press("Problems")
+		studio.hover("Fix it")
+		equal(studio.sees(TIP), false, "switched off")
+		finish(studio)
+	end)
+	test("user interface", "a question does nothing without a yes", function()
+		local scripts
+		local studio = start(nil, function(studio, s)
+			scripts = {}
+			for index = 1, 3 do scripts[index] = studio.new("Script", "S" .. index, s.ServerScriptService, { Source = PETS }) end
+		end)
+		check(studio)
+		studio.press("Fix all 3")
+		studio.press("Cancel", "Fix 3 problems?")
+		equal(studio.sees("Fix 3 problems?"), false)
+		studio.press("Ignore all 3")
+		-- A click next to the question closes it, a click on its text doesn't.
+		studio.press("Ignore 3 problems?")
+		studio.find("Ignore 3 problems?")
+		local at = studio.buttonOf("Ignore 3 problems?")
+		repeat at = at.Parent until at.ClassName == "TextButton"
+		at.Activated.fire()
+		equal(studio.sees("Ignore 3 problems?"), false)
+		equal(studio.writes, 0)
+		equal(studio.sees("3 ignored"), false)
+		studio.find("S3, line")
+		finish(studio)
+	end)
+	test("undo and redo", "ignoring, turning a check off and removing a saved search can be taken back at once", function()
+		local files = {}
+		local studio = start({ files = files }, onlyScript(LOOP))
+		check(studio)
+		for _, press in { "Ignore", "Turn this check off" } do
+			studio.press(press)
+			studio.find("Nothing found")
+			studio.press("Undo")
+			studio.find("ServerScriptService.Main, line 1")
+			equal(studio.sees("ignored"), false)
+		end
+		studio.press("Bug 1")
+		studio.press("Save this search")
+		studio.press("Remove this saved search")
+		equal(studio.sees("Your saved searches"), false)
+		studio.press("Undo")
+		studio.find("Your saved searches")
+		studio = start({ files = files }, onlyScript(LOOP))
+		check(studio)
+		studio.find("ServerScriptService.Main, line 1")
+		studio.find("Your saved searches")
+		finish(studio)
+	end)
+	test("user interface", "messages stay until they are closed or something new happens", function()
+		local studio = start(nil, onlyScript("print(1)"))
+		studio.setRunning(true)
+		check(studio)
+		studio.wait(120)
+		studio.find("Stop the playtest first")
+		studio.press("×")
+		equal(studio.sees("Stop the playtest first"), false)
+		check(studio)
+		studio.setRunning(false)
+		check(studio)
+		equal(studio.sees("Stop the playtest first"), false)
+		finish(studio)
+	end)
+	test("concurrency", "an update of the list doesn't wipe the answer to a click", function()
+		local studio = start(nil, function(studio, s)
+			onlyScript(PETS)(studio, s)
+			studio.other = studio.new("Script", "Other", s.ServerScriptService, { Source = "print(1)" })
+		end)
+		check(studio)
+		applyFix(studio)
+		studio.type(studio.other, LOOP)
+		studio.wait(8)
+		studio.find("ServerScriptService.Other, line 1")
+		studio.find("Fixed. Playtest it")
+		finish(studio)
+	end)
+	test("failure recovery", "Try again checks again", function()
+		local studio = start(nil, onlyScript(LOOP))
+		studio.programRuns = false
+		check(studio)
+		studio.programRuns = true
+		studio.press("Try again")
+		studio.find("ServerScriptService.Main, line 1")
+		equal(studio.sees("isn't running"), false)
+		finish(studio)
+	end)
+	test("user interface", "a check shows how far it is, and nothing moves afterwards or when animations are off", function()
+		for _, animated in { true, false } do
+			local studio = start(nil, function(studio, s)
+				for index = 1, 10 do studio.new("Script", "Big" .. index, s.ServerScriptService, { Source = string.rep("-- text\n", 40000) }) end
+			end)
+			if not animated then
+				studio.press("Settings")
+				studio.press("Animations")
+			end
+			studio.latency = 1
+			studio.press("Check my game", nil, 0)
+			local most = 0
+			for _ = 1, 400 do
+				studio.wait(0.05)
+				most = math.max(most, studio.moving)
+				if studio.sees("scripts sent") and not studio.sees(" 0 of 10") then break end
+			end
+			studio.find("of 10 scripts sent")
+			local bar
+			for _, object in studio.widget:GetDescendants() do
+				if object.ClassName == "Frame" and object.ClipsDescendants then bar = object:FindFirstChildOfClass("Frame") end
+			end
+			assert(bar.Size[1] > 0 and bar.Size[1] <= 1, bar.Size[1])
+			studio.wait(60)
+			equal(studio.sees("scripts sent"), false)
+			equal(studio.moving, 0)
+			if not animated then equal(most, 0) end
+			finish(studio)
+		end
+	end)
+	test("user interface", "a filtered page says so, and one click shows everything", function()
+		local studio = startSample()
+		equal(studio.sees("Showing "), false)
+		studio.press("Hackable 1")
+		studio.fill(searchBox(studio), "shop")
+		studio.find("Showing 1 of 10")
+		studio.press("Show everything")
+		equal({ studio.sees("Showing "), searchBox(studio).Text }, { false, "" })
+		studio.press("More filters")
+		studio.press("Only what is selected")
+		studio.find("Showing 0 of 10")
+		studio.press("Show everything")
+		equal(isOn(studio, "Only what is selected"), false)
+		studio.find("This script is broken")
+		studio.fill(searchBox(studio), "shop")
+		studio.press("×")
+		equal(searchBox(studio).Text, "")
+		finish(studio)
+	end)
+	test("persistence", "more filters stay open after a restart", function()
+		local files = {}
+		local studio = startSample({ files = files })
+		equal(studio.sees("Security"), false)
+		studio.press("More filters")
+		startSample({ files = files }).find("Security")
+		studio.press("Fewer filters")
+		equal(startSample({ files = files }).sees("Security"), false)
+	end)
+	test("compatibility", "settings of the version before keep working, and that version can read ours", function()
+		local files = { ChatRuleChecker_Settings = '{"watch":false,"models":true,"playtest":true}' }
+		local studio = startSample({ files = files })
+		studio.press("Settings")
+		equal({ isOn(studio, "Check again by itself"), isOn(studio, "Explain buttons") }, { false, true })
+		studio.press("Large")
+		local saved = Json.decode(files.ChatRuleChecker_Settings)
+		equal({ saved.watch, saved.models, saved.playtest, saved.textSize }, { false, true, true, "Large" })
+		finish(studio)
+	end)
+	test("lifecycle", "opening every page many times builds each only once", function()
+		local studio = startSample()
+		local function visit() for _, page in { "Settings", "Help", "Problems" } do studio.press(page, nil, 0.1) end end
+		visit()
+		local before = { #studio.widget:GetDescendants(), studio.connections }
+		for _ = 1, 30 do visit() end
+		equal({ #studio.widget:GetDescendants(), studio.connections }, before)
 		finish(studio)
 	end)
 end

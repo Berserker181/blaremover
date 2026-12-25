@@ -4,16 +4,16 @@ local tests: { any } = {}
 local function test(kind: string, name: string, body: () -> ())
 	table.insert(tests, { kind = kind, name = name, body = body })
 end
-local function show(value: any): string
+local function written(value: any): string
 	if type(value) ~= "table" then return if type(value) == "string" then `"{value}"` else tostring(value) end
 	local parts = {}
-	for key, inner in value do table.insert(parts, `{show(key)}: {show(inner)}`) end
+	for key, inner in value do table.insert(parts, `{written(key)}: {written(inner)}`) end
 	table.sort(parts)
 	return `\{{table.concat(parts, ", ")}}`
 end
 local function equal(got: any, wanted: any, what: string?)
-	if show(got) ~= show(wanted) then
-		error(`{what or "value"}: expected {show(wanted)}, got {show(got)}`, 2)
+	if written(got) ~= written(wanted) then
+		error(`{what or "value"}: expected {written(wanted)}, got {written(got)}`, 2)
 	end
 end
 -- Prints a line for each failure and one for each kind. Returns how many failed.

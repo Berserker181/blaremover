@@ -72,6 +72,21 @@ Playtests:
 - `LogService:GetLogHistory` has them: the error, then `Stack Begin`, a line for each place, and `Stack End`. It keeps
   the newest 512 lines, so in a game that prints more than that at once, the first errors can be lost.
 
+## How the panel looks
+
+    node tests/panel-pictures.mjs OUTPUT_FOLDER
+
+draws the panel in a browser from the stand-in's objects: light and dark, narrow and wide, large text, messages and
+questions. It needs Playwright. The pictures are good for finding mistakes, but Studio draws text a little differently.
+
+The real thing: `studio-test.mjs` also writes `LookTest.rbxmx` and `LookGame.rbxlx`. Put the first into Studio's plugins
+folder, open the second, and run
+
+    node tests/studio-look.mjs PATH/TO/sharp-luau.exe STUDIO_PROCESS_ID OUTPUT_FOLDER
+
+on Windows. It saves a picture of each state, and `CRC` lines tell about text that is cut off or hard to read. Remove
+`LookTest.rbxmx` afterwards.
+
 ## Measuring
 
     cd sharp-luau
