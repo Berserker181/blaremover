@@ -14,6 +14,7 @@ use std::rc::Rc;
 use crate::ast::*;
 use crate::budget::Steps;
 use crate::diag::{Diagnostic, LineMap, Severity, Span};
+use crate::parser::{parse, Parsed};
 use infer::Type;
 use roblox::{api, closest, Api};
 
@@ -80,21 +81,25 @@ const TEST_GLOBALS: [&str; 19] = [
 /// Finds the problems in a script, in the order of the source. As long as
 /// there are syntax errors, only those are reported.
 pub fn check(source: &[u8]) -> Vec<Diagnostic> {
-    find(source, false)
+    find(source, &parse(source), false)
 }
 
 /// The same without the warnings, and without the work for them: looking for a name that was probably meant takes long
 /// in a script with many names.
 pub fn check_errors(source: &[u8]) -> Vec<Diagnostic> {
-    let mut found = find(source, true);
+    errors_in(source, &parse(source))
+}
+
+/// The same for a script that was read already.
+pub fn errors_in(source: &[u8], parsed: &Parsed) -> Vec<Diagnostic> {
+    let mut found = find(source, parsed, true);
     found.retain(|d| d.severity == Severity::Error);
     found
 }
 
-fn find(source: &[u8], only_errors: bool) -> Vec<Diagnostic> {
-    let parsed = crate::parser::parse(source);
+fn find(source: &[u8], parsed: &Parsed, only_errors: bool) -> Vec<Diagnostic> {
     if !parsed.errors.is_empty() {
-        return parsed.errors;
+        return parsed.errors.clone();
     }
     let mut linter = Linter::new(source, &parsed.ast);
     linter.only_errors = only_errors;

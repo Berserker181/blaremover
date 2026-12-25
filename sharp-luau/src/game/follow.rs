@@ -5,8 +5,8 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 use super::facts::{
-    self, At, Back, Call, Cleaned, Does, Facts, File, FileId, Harm, How, Id, Key, Listener, Need, Reader, Record, Step,
-    Store, Text, OWN,
+    self, At, Back, Call, Cleaned, Does, Facts, File, FileId, Harm, How, Id, Key, Listener, Need, Own, Reader, Record,
+    Step, Store, Text, OWN,
 };
 use super::known::{call_does, seems_to};
 use super::parse::last_word;
@@ -167,8 +167,8 @@ impl<'w, 'a> World<'w, 'a> {
     pub fn head(&self, id: FileId) -> Head<'w, 'a> {
         self.elsewhere(id).map_or_else(|| Head::new(self.own), |game| game.head(id))
     }
-    fn sibling(&self, id: FileId, name: &str) -> Option<usize> {
-        self.elsewhere(id).map_or_else(|| self.own.siblings.get(name).copied(), |game| game.sibling(id, name))
+    fn sibling(&self, id: FileId, name: &str, own: Own) -> Option<usize> {
+        self.elsewhere(id).map_or_else(|| self.own.sibling(name, own), |game| game.sibling(id, name, own))
     }
     pub fn record(&self, id: Id) -> &'w Record<'a> {
         self.elsewhere(id.file).map_or_else(|| &self.own.records[id.index], |game| game.record(id))
@@ -187,7 +187,9 @@ impl<'w, 'a> World<'w, 'a> {
         if let (Some(game), Some(name), true) = (self.game, base, call.receiver.is_some()) {
             let mut all = Vec::new();
             for child in game.children(name) {
-                if let Some(index) = game.sibling(*child, call.name).filter(|_| game.head(*child).module != base) {
+                if let Some(index) =
+                    game.sibling(*child, call.name, Own::Last).filter(|_| game.head(*child).module != base)
+                {
                     all.push(Id { file: *child, index });
                 }
             }
@@ -220,7 +222,7 @@ impl<'w, 'a> World<'w, 'a> {
             }
             return Found { records: Records::All(all), exact: true, each: true };
         }
-        let own = self.sibling(file_id, call.name).map(|index| Records::One(Id { file: file_id, index }));
+        let own = self.sibling(file_id, call.name, call.own).map(|index| Records::One(Id { file: file_id, index }));
         let module = self.head(file_id).module;
         let is_self = call.receiver == Some("self") || call.module.is_some() && call.module == module;
         let mut own = own;
@@ -248,7 +250,8 @@ impl<'w, 'a> World<'w, 'a> {
         if let Some(own) = own {
             return Found { records: own, exact: true, each: false };
         }
-        let named = self.game.and_then(|game| game.named(call.name));
+        // A parameter called "give" is whatever somebody hands over, not the function that happens to have its name.
+        let named = self.game.filter(|_| call.own != Own::Other).and_then(|game| game.named(call.name));
         Found { records: Records::Many(named.unwrap_or_default()), exact: false, each: false }
     }
 

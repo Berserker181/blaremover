@@ -105,6 +105,19 @@ impl Text {
     }
 }
 
+/// Which function of the same script a name stands for, when nothing stands in front of it.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Hash)]
+pub enum Own {
+    /// The last one with that name, if there is one.
+    #[default]
+    Last,
+    /// There are more with that name, and it is this one of them, counted from 0. It isn't the place in the list of all
+    /// functions, because that changes whenever somebody adds one above.
+    Nth(u32),
+    /// None of them: a parameter, for example, can have the name of a function.
+    Other,
+}
+
 /// A call, or a mention of a function that something else will call.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Call<'a> {
@@ -112,6 +125,7 @@ pub struct Call<'a> {
     pub module: Option<&'a str>,
     pub receiver: Option<&'a str>,
     pub colon: bool,
+    pub own: Own,
     /// What check is probably missing, when only the name is known.
     pub guess: Option<Need>,
     pub money: bool,
@@ -258,6 +272,20 @@ pub struct Record<'a> {
     pub gives: bool,
 }
 
+impl<'a> File<'a> {
+    /// The function of this script that a name stands for.
+    pub fn sibling(&self, name: &str, own: Own) -> Option<usize> {
+        match own {
+            Own::Last => self.siblings.get(name).copied(),
+            Own::Nth(number) => {
+                let at = self.twins.binary_search_by_key(&(name, number), |(name, _)| *name).ok()?;
+                Some(self.twins[at].1)
+            }
+            Own::Other => None,
+        }
+    }
+}
+
 impl<'a> Record<'a> {
     pub fn back(&self, param: At) -> Option<&Back<'a>> {
         self.back.iter().find(|(at, _)| *at == param).map(|(_, back)| back)
@@ -278,7 +306,10 @@ pub struct File<'a> {
     /// Where it is in the list of the game's scripts. Only set while the script itself is checked.
     pub script: usize,
     pub records: Vec<Record<'a>>,
+    /// The last function with each name.
     pub siblings: Map<&'a str, usize>,
+    /// The functions that share their name with others, in order: the name with which of them it is, and the function.
+    pub twins: Vec<((&'a str, u32), usize)>,
     pub requires: Set<&'a str>,
     pub extends: Vec<&'a str>,
     /// Parts of an action that this script filters, and whether it changes or watches a store.

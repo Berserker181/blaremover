@@ -25,6 +25,7 @@ pub mod lexer;
 pub mod lint;
 mod number;
 pub mod parser;
+pub mod picture;
 pub mod server;
 pub mod stdlib;
 pub mod studio;

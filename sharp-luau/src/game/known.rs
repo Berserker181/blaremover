@@ -283,7 +283,7 @@ mod tests {
 
     use super::super::learn::{learn, Learned};
     use super::super::whole::{has_same_names, Old};
-    use super::super::{parse, Script};
+    use super::super::{parse, tree, Reading, Script};
     use super::*;
 
     const SCRIPTS: usize = 8;
@@ -338,7 +338,8 @@ mod tests {
     }
 
     fn learned<'a>(names: &'a [String], (at, source): &'a (usize, String)) -> Learned<'a> {
-        let (parsed, file) = parse(&Script { name: Some(&names[*at]), source, ..Script::default() });
+        let script = Script { name: Some(&names[*at]), source, ..Script::default() };
+        let (parsed, file) = parse(&script, &tree(source), Reading::ByMeaning);
         learn(&parsed, file)
     }
 

@@ -11,7 +11,7 @@ use super::facts::{
     HAS_OWNER, HAS_SIGN, IS_CLOSED, IS_LISTED, IS_OBJECT, OWN,
 };
 use super::follow::{shift_of, World};
-use super::parse::{is_connect, is_filter_name, not_operand, player_like, Func, Parsed, Range};
+use super::parse::{is_connect, is_filter_name, not_operand, player_like, Func, Name, Parsed, Range};
 use super::token::Kind;
 use super::util::{self, add, has, has_any, is_money, Map, Set};
 use super::whole::Ask;
@@ -42,7 +42,7 @@ pub struct Known<'a> {
     /// last read from where it was stored.
     pub through: Calls<'a>,
     pub after: Calls<'a>,
-    pub names: Vec<&'a str>,
+    pub names: Vec<Name<'a>>,
     pub field: bool,
     pub fields: Vec<&'a str>,
     /// The fields of a new table that hold what the player sent, or nothing if it may be any of them.
@@ -277,15 +277,15 @@ pub struct Tracer<'t, 'a> {
     skip: At,
     /// Other scripts may not have been read yet, so leave questions about them for later.
     is_early: bool,
-    from: Map<&'a str, Value<'a>>,
+    from: Map<Name<'a>, Value<'a>>,
     /// Anything the player picked: what they sent, or what was looked up using it.
-    chosen: Map<&'a str, Params>,
-    declared: Set<&'a str>,
+    chosen: Map<Name<'a>, Params>,
+    declared: Set<Name<'a>>,
     /// A value that went through thousands of calls takes long, so that work counts too.
     steps: Steps,
-    made_here: Set<&'a str>,
+    made_here: Set<Name<'a>>,
     /// Names for things that were stored earlier: "local target = job.target" keeps "target".
-    kept: Map<&'a str, Cow<'a, str>>,
+    kept: Map<Name<'a>, Cow<'a, str>>,
     checked: Checked<'a>,
     found: Trace<'a>,
 }
@@ -318,17 +318,17 @@ pub fn trace<'a>(
         checked: find_checks(p, number, false),
         found: Trace::default(),
     };
-    for (position, (name, kind)) in (1..).zip(func.params.iter().copied().zip(func.types.iter().copied())) {
+    for (position, (name, kind)) in (1..).zip(func.names.iter().copied().zip(func.types.iter().copied())) {
         tracer.declared.insert(name);
-        if position <= skip && name != "..." || name == "self" {
+        if position <= skip && name.text != "..." || name.text == "self" {
             continue;
         }
         tracer.chosen.insert(name, bit(position));
-        if !matches!(kind, "boolean" | "Instance" | "Player") && !player_like(name) {
+        if !matches!(kind, "boolean" | "Instance" | "Player") && !player_like(name.text) {
             let text = match kind {
                 "number" => Text::No,
                 "string" => Text::Yes,
-                _ if has(name, util::TEXT) => Text::Yes,
+                _ if has(name.text, util::TEXT) => Text::Yes,
                 _ => Text::Maybe,
             };
             let known = Known {
@@ -344,7 +344,7 @@ pub fn trace<'a>(
         }
     }
     tracer.run();
-    tracer.found.cleaned = tracer.from.get(func.param(1)).and_then(|known| known.cleaned.clone());
+    tracer.found.cleaned = tracer.from.get(&func.param_name(1)).and_then(|known| known.cleaned.clone());
     tracer.found
 }
 
@@ -354,11 +354,11 @@ impl<'a> Tracer<'_, 'a> {
     }
 
     /// First name of the path that ends at `at`.
-    fn root_of(&self, mut at: At) -> &'a str {
+    fn root_of(&self, mut at: At) -> Name<'a> {
         while self.p.code(at - 1) == "." {
             at -= 2;
         }
-        self.p.code(at)
+        self.p.name(at)
     }
 
     /// Where the thing that ends at `at` was stored, such as "badUserId" for
@@ -374,7 +374,7 @@ impl<'a> Tracer<'_, 'a> {
         if !p.is_name(at) {
             return None;
         } else if p.code(at - 1) != "." {
-            return if p.code(at - 1) == ":" { None } else { self.kept.get(p.code(at)).cloned() };
+            return if p.code(at - 1) == ":" { None } else { self.kept.get(&p.name(at)).cloned() };
         }
         let name = p.code(at);
         let mut root = at;
@@ -382,10 +382,10 @@ impl<'a> Tracer<'_, 'a> {
             root -= 2;
         }
         let first = p.code(root);
-        if let Some(mark) = self.kept.get(first).filter(|kept| kept.starts_with('&')) {
+        if let Some(mark) = self.kept.get(&p.name(root)).filter(|kept| kept.starts_with('&')) {
             return Some(mark.clone());
         }
-        let is_plain = not_stored(name) || not_data(first) || p.aliases.contains_key(first) || !p.is_name(root);
+        let is_plain = not_stored(name) || not_data(first) || p.aliases.contains(p.name(root)) || !p.is_name(root);
         (!is_plain).then_some(Cow::Borrowed(name))
     }
 
@@ -421,7 +421,7 @@ impl<'a> Tracer<'_, 'a> {
             if matches!(value, ")" | "]") {
                 let open = p.open_of(at)?;
                 for inner in open + 1..at {
-                    if let Some(params) = self.chosen.get(p.code(inner)).filter(|_| !p.is_part(inner)) {
+                    if let Some(params) = self.chosen.get(&p.name(inner)).filter(|_| !p.is_part(inner)) {
                         return Some(*params);
                     }
                 }
@@ -430,11 +430,11 @@ impl<'a> Tracer<'_, 'a> {
                     return None;
                 }
             } else if !p.is_name(at) {
-                return if value == "..." { self.chosen.get("...").copied() } else { None };
+                return if value == "..." { self.chosen.get(&Name::word("...")).copied() } else { None };
             } else if p.is_part(at) {
                 at -= 2;
             } else {
-                return self.chosen.get(value).copied();
+                return self.chosen.get(&p.name(at)).copied();
             }
         }
         None
@@ -456,7 +456,7 @@ impl<'a> Tracer<'_, 'a> {
             }
             if is_write && self.skip == 0 && p.is_name(open + 1) {
                 let inner = p.code(open + 1);
-                let param = self.func.has_param(inner);
+                let param = self.func.has_param(p.name(open + 1));
                 if param.is_some() && !player_like(inner) && (open + 2 == last || p.code(open + 2) == "[") {
                     return Some(Place { key: format!("?{inner}").into(), param });
                 }
@@ -466,7 +466,7 @@ impl<'a> Tracer<'_, 'a> {
                 if is_shared(p.code(open - 3)) {
                     return Some(Key::from(format!("_G.{holder}[]")).into());
                 }
-            } else if let Some(made) = p.assigned.get(holder) {
+            } else if let Some(made) = p.assigned.get(p.name(open - 1)) {
                 if is_shared(p.code(made.first)) && made.last == made.first + 2 {
                     // local titles = _G.Titles
                     return Some(Key::from(format!("_G.{}[]", p.code(made.last))).into());
@@ -609,7 +609,7 @@ impl<'a> Tracer<'_, 'a> {
         // What a getter hands out, such as Mottos.get(player).
         let mut got: Option<(bool, bool, Vec<Key>)> = None;
         // The names and limits of the parts that didn't come from the player.
-        let (mut others, mut other_done): (Vec<&'a str>, Option<Bits>) = (Vec::new(), None);
+        let (mut others, mut other_done): (Vec<Name<'a>>, Option<Bits>) = (Vec::new(), None);
         let mut around: Vec<Around> = Vec::new();
         // Arguments that a helper hands back, so what goes in also comes out.
         let mut starts: Vec<(At, Around)> = Vec::new();
@@ -717,7 +717,7 @@ impl<'a> Tracer<'_, 'a> {
                 None => result.after.extend(known.after.iter().cloned()),
             }
             let names = if is_given { &mut result.names } else { &mut others };
-            known.names.iter().for_each(|name| add(names, name));
+            known.names.iter().for_each(|name| add(names, *name));
         }
         result.parts = (!parts.is_empty() && !parts.contains(&"*")).then(|| Rc::new(parts));
         if result.params == 0 {
@@ -780,7 +780,9 @@ impl<'a> Tracer<'_, 'a> {
         // "Mottos.get(player)" may hand out something that was stored earlier.
         let is_getter = if found.is_empty() {
             let is_other = match call.receiver {
-                Some(holder) => holder == "self" || p.stands_for_module(holder),
+                Some(holder) => {
+                    holder == "self" || p.stands_for_module(p.receiver_of(index).unwrap_or(Name::word(holder)))
+                }
                 None => call.module.is_some(),
             };
             self.is_early && is_other && call.name != "new"
@@ -801,7 +803,7 @@ impl<'a> Tracer<'_, 'a> {
     fn use_of(&self, index: At, last: At, outer: &Around<'a>) -> Option<Used<'a>> {
         let p = self.p;
         let value = p.code(index);
-        let mut known = self.from.get(value).cloned();
+        let mut known = self.from.get(&p.name(index)).cloned();
         let (mut field, mut last_field, mut cursor) = (None, "", index);
         while p.code(cursor + 1) == "." && p.is_name(cursor + 2) {
             cursor += 2;
@@ -844,12 +846,12 @@ impl<'a> Tracer<'_, 'a> {
                 key = self.key_of(finish, false).map(|place| place.key);
             } else if known.is_none()
                 && value != "..."
-                && p.function_named(value).is_none()
-                && !p.aliases.contains_key(value)
+                && p.function_of(index).is_none()
+                && !p.aliases.contains(p.name(index))
             {
-                if p.fills.contains(value) {
+                if p.fills.contains(p.name(index)) {
                     key = Some(format!("{value}[]").into());
-                } else if p.top_locals.contains(value) && !self.declared.contains(value) {
+                } else if p.top_locals.contains(p.name(index)) && !self.declared.contains(&p.name(index)) {
                     key = Some(format!("${value}").into());
                 }
             }
@@ -859,7 +861,7 @@ impl<'a> Tracer<'_, 'a> {
             (None, Some(key)) => Rc::new(Known {
                 text: if names_text(key) { Text::Yes } else { Text::Maybe },
                 amount: true,
-                names: vec![value],
+                names: vec![p.name(index)],
                 field: true,
                 ..Known::default()
             }),
@@ -872,7 +874,7 @@ impl<'a> Tracer<'_, 'a> {
         }
         let mut text = known.text;
         if let (Text::Maybe, Some(field)) = (text, field) {
-            if is_object_field(last_field) && self.checked.type_of(value) != "table" {
+            if is_object_field(last_field) && self.checked.type_of(p.name(index), value) != "table" {
                 text = Text::No;
             } else if has(field, util::TEXT) || has(last_field, util::TEXT) {
                 text = Text::Yes;
@@ -880,7 +882,7 @@ impl<'a> Tracer<'_, 'a> {
         }
         if self.checked.has_types() {
             let path: String = (index..=cursor).map(|at| p.value(at)).collect();
-            match self.checked.type_of(&path) {
+            match self.checked.type_of(p.name(index), &path) {
                 "string" if text != Text::No => text = Text::Yes,
                 "number" | "boolean" => text = Text::No,
                 _ => {}
@@ -890,7 +892,7 @@ impl<'a> Tracer<'_, 'a> {
             let cleaned = known.cleaned.iter().flat_map(|cleaned| cleaned.iter());
             cleaned.into_iter().any(|(part, how)| *part == field && matches!(how, How::Certain))
         };
-        if known.names.iter().any(|name| self.checked.bits(name) & IS_LISTED != 0)
+        if known.names.iter().any(|name| self.checked.bits(*name) & IS_LISTED != 0)
             || field.is_some_and(is_clean)
             || text == Text::Yes && !outer.text
             || text == Text::Maybe && !outer.unknown
@@ -899,7 +901,7 @@ impl<'a> Tracer<'_, 'a> {
         }
         // "item.Price.Value" is only trustworthy if the item is a real object, not a table made to look like one.
         let sent = last_field == "Value" && known.params != 0;
-        let is_real = sent && self.checked.object_at.get(value).is_some_and(|at| *at < index);
+        let is_real = sent && self.checked.object_at.get(&p.name(index)).is_some_and(|at| *at < index);
         let is_indexed = p.code(cursor + 1) == "[";
         let amount =
             known.amount && outer.amount && !is_real && p.code(cursor + 1) != ":" && (!is_indexed || key.is_some());
@@ -965,7 +967,7 @@ impl<'a> Tracer<'_, 'a> {
                 if not_operand(name) && name != "or" {
                     break;
                 }
-                is_known = is_known || known.names.contains(&name);
+                is_known = is_known || p.is_name(cursor) && known.names.contains(&p.name(cursor));
                 is_balance = is_balance || name == balance;
                 cursor += step;
             }
@@ -1151,9 +1153,9 @@ impl<'a> Tracer<'_, 'a> {
         mut known: Option<Value<'a>>,
     ) {
         let p = self.p;
-        let name = p.code(target);
+        let name = p.name(target);
         if p.code(index) != "=" {
-            if let (Some(known), false) = (known, self.from.contains_key(name)) {
+            if let (Some(known), false) = (known, self.from.contains_key(&name)) {
                 self.from.insert(name, known);
             }
             return;
@@ -1161,12 +1163,12 @@ impl<'a> Tracer<'_, 'a> {
         if is_local && range.is_some_and(|range| matches!(p.code(range.first), "{" | "setmetatable")) {
             self.made_here.insert(name);
         } else {
-            self.made_here.remove(name);
+            self.made_here.remove(&name);
         }
         if is_local {
             self.declared.insert(name);
-        } else if p.top_locals.contains(name) && !self.declared.contains(name) {
-            self.store(index, Some(Key::from(format!("${name}")).into()), known.as_ref());
+        } else if p.top_locals.contains(name) && !self.declared.contains(&name) {
+            self.store(index, Some(Key::from(format!("${}", name.text)).into()), known.as_ref());
         }
         if let Some(known) = &mut known {
             // What the code checks about the new name counts for this value as well.
@@ -1175,19 +1177,19 @@ impl<'a> Tracer<'_, 'a> {
         match known {
             Some(known) => _ = self.from.insert(name, known),
             None => {
-                let was_text = self.from.get(name).is_some_and(|before| before.text != Text::No);
+                let was_text = self.from.get(&name).is_some_and(|before| before.text != Text::No);
                 if !(was_text && self.may_keep_old(index)) {
-                    self.from.remove(name);
+                    self.from.remove(&name);
                 }
             }
         }
         match range.and_then(|range| self.is_chosen(range.last)) {
             Some(params) => self.chosen.insert(name, params),
-            None => self.chosen.remove(name),
+            None => self.chosen.remove(&name),
         };
         match range.and_then(|range| self.kept_as(range.last)) {
             Some(key) => _ = self.kept.insert(name, key),
-            None => _ = self.kept.remove(name),
+            None => _ = self.kept.remove(&name),
         }
     }
 
@@ -1200,7 +1202,8 @@ impl<'a> Tracer<'_, 'a> {
             Some(_) => "",
             None => p.code(target),
         };
-        let holder = if open.is_none() && p.code(target - 3) != "." { p.code(target - 2) } else { "" };
+        let is_first = open.is_none() && p.code(target - 3) != ".";
+        let holder = if is_first { p.name(target - 2) } else { Name::word("") };
         if let (Some(range), None, true) = (range, open, is_set) {
             if name == "Value" {
                 self.keep(index, self.key_of(target, false).map(|place| place.key), range.last);
@@ -1209,13 +1212,13 @@ impl<'a> Tracer<'_, 'a> {
             }
         }
         if name == "Value" && p.is_name(target - 2) {
-            if let Some(params) = self.chosen.get(holder) {
+            if let Some(params) = self.chosen.get(&holder) {
                 self.found.values.push(Harmed { index, params: *params, key: None });
             }
         }
         // "action.name = Filter.clean(action.name)" makes only that part safe.
-        if is_set && !holder.is_empty() && has(name, util::TEXT) {
-            if let Some(owner) = self.from.get_mut(holder).filter(|owner| owner.params != 0) {
+        if is_set && !holder.text.is_empty() && has(name, util::TEXT) {
+            if let Some(owner) = self.from.get_mut(&holder).filter(|owner| owner.params != 0) {
                 let mut cleaned = owner.cleaned.as_ref().map_or_else(Vec::new, |cleaned| cleaned.to_vec());
                 cleaned.retain(|(part, _)| *part != name);
                 match &known {
@@ -1258,7 +1261,7 @@ impl<'a> Tracer<'_, 'a> {
                 let place = p.value(at);
                 matches!(place, "Backpack" | "StarterGear")
                     || p.is_name(at)
-                        && (place.eq_ignore_ascii_case("backpack") || p.paths.get(place) == Some(&"Backpack"))
+                        && (place.eq_ignore_ascii_case("backpack") || p.paths.get(p.name(at)) == Some(&"Backpack"))
             };
             if (picked.is_some() || key.is_some()) && (range.first..=range.last).any(is_backpack) {
                 self.found.items.push(Harmed { index, params: picked.unwrap_or(0), key });
@@ -1279,13 +1282,13 @@ impl<'a> Tracer<'_, 'a> {
                 break;
             }
         }
-        let holder = p.code(at);
-        if !self.made_here.contains(holder) {
+        let holder = p.name(at);
+        if !self.made_here.contains(&holder) {
             return;
         }
         let mut whole = (**known).clone();
         let mut parts = Some(Vec::new());
-        if let Some(before) = self.from.get(holder) {
+        if let Some(before) = self.from.get(&holder) {
             if before.params == 0 || !known.through.is_empty() || !before.through.is_empty() {
                 return;
             }
@@ -1313,8 +1316,8 @@ impl<'a> Tracer<'_, 'a> {
         let mut money = name == "Health" || is_money(name);
         let mut keyed = false;
         if let Some(open) = open {
-            let key = p.code(open + 1);
-            money = money || p.path_is_money(open - 1) || adds && self.skip > 0 && self.chosen.contains_key(key);
+            let key = p.name(open + 1);
+            money = money || p.path_is_money(open - 1) || adds && self.skip > 0 && self.chosen.contains_key(&key);
             // "profile[key] = profile[key] + amount" is about money if the caller says so.
             if !money && p.is_name(open + 1) && open + 2 == target && self.func.has_param(key).is_some() {
                 (money, keyed) = (self.skip == 0, true);
@@ -1323,7 +1326,7 @@ impl<'a> Tracer<'_, 'a> {
             money = money || p.path_is_money(target - 1);
         }
         let takes_away = value == "-="
-            || (range.first..=range.last).any(|at| p.code(at) == "-" && self.from.contains_key(p.code(at + 1)));
+            || (range.first..=range.last).any(|at| p.code(at) == "-" && self.from.contains_key(&p.name(at + 1)));
         if !money && takes_away {
             money = self.is_balance(known, open.map_or(name, |open| p.code(open - 1)));
         }
@@ -1337,7 +1340,7 @@ impl<'a> Tracer<'_, 'a> {
         let p = self.p;
         let (mut cursor, mut names) = (index + 1, Vec::new());
         while p.is_name(cursor) && p.code(cursor) != "in" {
-            names.push(p.code(cursor));
+            names.push(p.name(cursor));
             cursor += if p.code(cursor + 1) == "," { 2 } else { 1 };
         }
         if p.code(cursor) != "in" {
@@ -1360,10 +1363,10 @@ impl<'a> Tracer<'_, 'a> {
             self.declared.insert(name);
             match picked {
                 Some(params) => self.chosen.insert(name, params),
-                None => self.chosen.remove(name),
+                None => self.chosen.remove(&name),
             };
             if marks.is_empty() {
-                self.kept.remove(name);
+                self.kept.remove(&name);
             } else {
                 self.kept.insert(name, Cow::Owned(marks.clone()));
             }
@@ -1381,7 +1384,7 @@ impl<'a> Tracer<'_, 'a> {
                     };
                     self.from.insert(name, Rc::new(known));
                 }
-                None => _ = self.from.remove(name),
+                None => _ = self.from.remove(&name),
             }
         }
     }
@@ -1481,7 +1484,7 @@ impl<'a> Tracer<'_, 'a> {
                 }
                 if let Some(params) = self.is_chosen(range.last) {
                     let root = self.root_of(range.last);
-                    let proof = self.checked.names.get(root).cloned().unwrap_or_default();
+                    let proof = self.checked.names.get(&root).cloned().unwrap_or_default();
                     let owner = if self.checked.is_owned(root, index) { HAS_OWNER } else { 0 };
                     let checks = Checks { bits: proof.bits | owner, open: proof.open };
                     for argument in start..=finish {
@@ -1497,17 +1500,17 @@ impl<'a> Tracer<'_, 'a> {
     fn harm(&mut self, index: At, arguments: &[Range]) {
         let (p, func) = (self.p, self.func);
         let value = p.code(index);
-        let holder = if p.is_name(index - 2) { p.code(index - 2) } else { "" };
+        let holder = if p.is_name(index - 2) { p.name(index - 2) } else { Name::word("") };
         let is_delete = deletes(value);
         let deleted = if is_delete && p.code(index - 3) != "." {
             holder
         } else if value == "AddItem" && !is_delete {
-            arguments.first().map_or("", |range| p.single(*range))
+            arguments.first().map_or(Name::word(""), |range| p.single_name(*range))
         } else {
-            ""
+            Name::word("")
         };
-        let picked = self.chosen.get(deleted).copied();
-        let is_owned = |tracer: &Self, name: &str| tracer.checked.is_owned(name, index);
+        let picked = self.chosen.get(&deleted).copied();
+        let is_owned = |tracer: &Self, name: Name<'a>| tracer.checked.is_owned(name, index);
         if let (Some(params), false, Some(_)) = (picked, is_owned(self, deleted), func.has_param(deleted)) {
             self.found.deletes.push(Harmed { index, params, key: None });
         } else if is_delete {
@@ -1517,7 +1520,7 @@ impl<'a> Tracer<'_, 'a> {
                 } else {
                     self.file.records[self.number].own & facts::OWNER != 0
                 };
-                if !is_checked && !(!holder.is_empty() && is_owned(self, holder)) {
+                if !is_checked && !(!holder.text.is_empty() && is_owned(self, holder)) {
                     self.found.deletes.push(Harmed { index, params: 0, key: Some(key) });
                 }
             }
@@ -1533,7 +1536,7 @@ impl<'a> Tracer<'_, 'a> {
                 let inside = index + 2..=p.end_of(index + 1);
                 let picked = inside.into_iter().find_map(|at| {
                     if p.is_name(at) {
-                        self.chosen.get(p.code(at)).copied()
+                        self.chosen.get(&p.name(at)).copied()
                     } else {
                         None
                     }
@@ -1567,7 +1570,9 @@ impl<'a> Tracer<'_, 'a> {
         let first = usize::from(value != "FireAllClients");
         // Sending a player's own text back to them is fine.
         let to_self = value == "FireClient"
-            && arguments.first().is_some_and(|range| range.first == range.last && p.code(range.first) == func.param(1));
+            && arguments
+                .first()
+                .is_some_and(|range| range.first == range.last && p.name(range.first) == func.param_name(1));
         // What goes through a remote called "chat" is almost certainly text, whatever its name.
         let is_chat =
             value != "SetAttribute" && p.is_name(index - 2) && has_any(p.code(index - 2), &["chat", "message"]);
@@ -1587,7 +1592,7 @@ impl<'a> Tracer<'_, 'a> {
                 } else if self.skip == 0
                     && p.is_name(index + 2)
                     && p.code(index + 3) == ","
-                    && func.has_param(p.code(index + 2)).is_some()
+                    && func.has_param(p.name(index + 2)).is_some()
                 {
                     self.amount(index, &known, Need::Limit, true);
                 }

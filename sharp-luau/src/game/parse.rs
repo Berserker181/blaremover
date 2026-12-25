@@ -3,10 +3,11 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use super::facts::{self, At, Call, File, Key, Listener, Need, Record};
+use super::facts::{self, At, Call, File, Key, Listener, Need, Own, Record};
 use super::token::{tokenize, Kind, Token};
 use super::util::{self, has_any, is_money, is_player_name, starts_can, starts_has, Map, Set, Words};
 use crate::budget::Steps;
+use crate::picture::Picture;
 
 /// The first and last token of a value.
 #[derive(Clone, Copy, Debug)]
@@ -15,11 +16,85 @@ pub struct Range {
     pub last: At,
 }
 
+/// A name somewhere in the code. The same word can stand for two variables, which are two names then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Name<'a> {
+    pub text: &'a str,
+    /// One more than the number of the local variable, or 0 for anything else: a field, a global, or a script with a
+    /// mistake, of which nobody knows what belongs to what.
+    variable: u32,
+}
+
+/// Something about names. Whoever asks about a local variable only hears what is known about that very variable. For
+/// everything else the word decides, and the last one of them counts.
+pub struct Names<'a, V> {
+    words: Map<&'a str, V>,
+    variables: Map<u32, V>,
+}
+
+impl<V> Default for Names<'_, V> {
+    fn default() -> Self {
+        Self { words: Map::default(), variables: Map::default() }
+    }
+}
+
+impl<'a> Name<'a> {
+    /// A word that isn't in the code, or of which only the word matters.
+    pub fn word(text: &'a str) -> Self {
+        Self { text, variable: 0 }
+    }
+}
+
+impl<'a, V: Clone> Names<'a, V> {
+    fn insert(&mut self, name: Name<'a>, value: V) {
+        if name.variable > 0 {
+            self.variables.insert(name.variable, value.clone());
+        }
+        self.words.insert(name.text, value);
+    }
+    fn remove(&mut self, name: Name<'a>) {
+        self.variables.remove(&name.variable);
+        self.words.remove(name.text);
+    }
+    /// Changes what is known, starting with nothing.
+    fn change(&mut self, name: Name<'a>, change: impl Fn(&mut V))
+    where
+        V: Default,
+    {
+        if name.variable > 0 {
+            change(self.variables.entry(name.variable).or_default());
+        }
+        change(self.words.entry(name.text).or_default());
+    }
+    fn filter_map<T>(&self, find: impl Fn(&V) -> Option<T>) -> Names<'a, T> {
+        Names {
+            words: self.words.iter().filter_map(|(word, value)| Some((*word, find(value)?))).collect(),
+            variables: self.variables.iter().filter_map(|(number, value)| Some((*number, find(value)?))).collect(),
+        }
+    }
+    pub fn get(&self, name: Name) -> Option<&V> {
+        if name.variable > 0 {
+            self.variables.get(&name.variable)
+        } else {
+            self.words.get(name.text)
+        }
+    }
+    pub fn contains(&self, name: Name) -> bool {
+        self.get(name).is_some()
+    }
+    /// What is known about anything with this name.
+    pub fn of_word(&self, word: &str) -> Option<&V> {
+        self.words.get(word)
+    }
+}
+
 pub struct Func<'a> {
     pub name: Option<&'a str>,
     pub owner: Option<&'a str>,
     pub method: bool,
     pub params: Vec<&'a str>,
+    /// The same, and which variables they are.
+    pub names: Vec<Name<'a>>,
     /// The first word of each parameter's type, or "".
     pub types: Vec<&'a str>,
     /// The word "function", the first token after the parameters, and "end".
@@ -34,8 +109,11 @@ impl<'a> Func<'a> {
     pub fn param(&self, number: At) -> &'a str {
         usize::try_from(number - 1).ok().and_then(|at| self.params.get(at)).copied().unwrap_or("")
     }
-    pub fn has_param(&self, name: &str) -> Option<At> {
-        self.params.iter().position(|param| *param == name).map(|at| at as At + 1)
+    pub fn param_name(&self, number: At) -> Name<'a> {
+        usize::try_from(number - 1).ok().and_then(|at| self.names.get(at)).copied().unwrap_or(Name::word(""))
+    }
+    pub fn has_param(&self, name: Name) -> Option<At> {
+        self.names.iter().position(|param| *param == name).map(|at| at as At + 1)
     }
     pub fn holds(&self, index: At) -> bool {
         index >= self.first && index <= self.last
@@ -65,7 +143,8 @@ pub struct Parsed<'a> {
     opens: Vec<u32>,
     in_table: Vec<bool>,
     in_function: Vec<bool>,
-    owner_at: Map<At, &'a str>,
+    /// For what is right inside "Shop = { ... }", where the word "Shop" is.
+    owner_at: Map<At, At>,
     pub mentions: Set<&'a str>,
     /// The functions in order. The last one stands for the code outside every function.
     pub functions: Vec<Func<'a>>,
@@ -76,32 +155,36 @@ pub struct Parsed<'a> {
     firsts: Vec<At>,
     /// The functions of each table, in order.
     owned: Map<&'a str, Vec<usize>>,
-    function_named: Map<&'a str, usize>,
+    /// For each token, which name it is if it is a local variable. Nothing for a script with a mistake.
+    variables: Vec<u32>,
+    function_named: Names<'a, usize>,
+    /// For each function that shares its name with others, which of them it is.
+    which: Map<usize, u32>,
     /// Which function each "return" belongs to.
     pub returns_from: Map<At, usize>,
     pub return_at: Option<At>,
     /// What "local x = a.b.C" is really called.
-    pub paths: Map<&'a str, &'a str>,
+    pub paths: Names<'a, &'a str>,
     /// Which module each "local X = require(...)" name stands for, and which one made each object.
-    pub aliases: Map<&'a str, &'a str>,
-    made_by: Map<&'a str, &'a str>,
-    pub loop_names: Set<&'a str>,
+    pub aliases: Names<'a, &'a str>,
+    made_by: Names<'a, &'a str>,
+    pub loop_names: Names<'a, ()>,
     /// "for name, handler in handlers do": both names stand for everything in that table.
-    pub loop_table: Map<&'a str, &'a str>,
-    pub top_locals: Set<&'a str>,
+    pub loop_table: Names<'a, Name<'a>>,
+    pub top_locals: Names<'a, ()>,
     /// Names of tables that values are put into.
-    pub fills: Set<&'a str>,
-    pub assigned: Map<&'a str, Range>,
+    pub fills: Names<'a, ()>,
+    pub assigned: Names<'a, Range>,
     /// "local move = Moves[name]" and "routes = { Buy = Shop.buy }": which table a function comes out of.
-    pub picked_from: Map<&'a str, &'a str>,
-    pub refs: Map<&'a str, Vec<At>>,
+    pub picked_from: Names<'a, Name<'a>>,
+    pub refs: Names<'a, Vec<At>>,
     /// The modules that are loaded right away, and where.
     pub loads: Vec<(&'a str, u32)>,
     /// Names for a part of a module or for what one of its functions gives, as in: require(Data).client
-    pub parts: Set<&'a str>,
+    pub parts: Names<'a, ()>,
     pub loads_in_loop: bool,
     /// Short names for a player's stats: "local c = player.leaderstats.Coins".
-    money_names: Set<&'a str>,
+    money_names: Names<'a, ()>,
     calls: RefCell<Vec<Option<Arc<Call<'a>>>>>,
 }
 
@@ -274,16 +357,33 @@ fn without_types(all: Vec<Token<'_>>) -> Vec<Token<'_>> {
     kept
 }
 
+/// For each token, counted from 1, one more than the number of the local variable that it is, or 0.
+fn variables_of(tokens: &[Token], picture: &Picture) -> Vec<u32> {
+    if picture.mentions.is_empty() {
+        return Vec::new();
+    }
+    let mut variables = vec![0; tokens.len() + 1];
+    let mut mentions = picture.mentions.iter().peekable();
+    for (token, variable) in tokens.iter().zip(&mut variables[1..]) {
+        // A name inside a type isn't among the tokens.
+        while mentions.next_if(|mention| (mention.at as usize) < token.start()).is_some() {}
+        if let Some(mention) = mentions.next_if(|mention| mention.at as usize == token.start()) {
+            *variable = mention.variable + 1;
+        }
+    }
+    variables
+}
+
 /// The part of a path after its last "/".
 fn after_slash(path: &str) -> Option<&str> {
     path.rsplit('/').next().filter(|name| !name.is_empty())
 }
 
-struct Blocks<'a> {
+struct Blocks {
     ends: Vec<u32>,
     opens: Vec<u32>,
     in_table: Vec<bool>,
-    owner_at: Map<At, &'a str>,
+    owner_at: Map<At, At>,
     /// The most blocks and brackets that are open at the same time.
     depth: usize,
 }
@@ -292,12 +392,12 @@ struct Blocks<'a> {
 const DEEPEST: usize = 100;
 
 /// Matches every block and bracket with its end, in one pass.
-fn match_blocks<'a>(tokens: &[Token<'a>]) -> Blocks<'a> {
+fn match_blocks<'a>(tokens: &[Token<'a>]) -> Blocks {
     struct Frame<'a> {
         index: usize,
         kind: &'a str,
         values: u32,
-        owner: Option<&'a str>,
+        owner: Option<At>,
     }
     let size = tokens.len() + 1;
     let mut blocks = Blocks {
@@ -328,7 +428,7 @@ fn match_blocks<'a>(tokens: &[Token<'a>]) -> Blocks<'a> {
         match value {
             "(" | "[" | "{" => {
                 let is_owned = value == "{" && previous == "=" && is_name(index.saturating_sub(2));
-                let owner = is_owned.then(|| code(index - 2));
+                let owner = is_owned.then(|| index as At - 2);
                 stack.push(Frame { index, kind: value, values: 0, owner });
             }
             ")" => close = Some("("),
@@ -433,12 +533,23 @@ impl<'a> Parsed<'a> {
         let at = usize::try_from(index).ok()?;
         self.function_at.get(at).filter(|func| **func > 0).map(|func| *func as usize - 1)
     }
-    pub fn function_named(&self, name: &str) -> Option<usize> {
-        self.function_named.get(name).copied()
+    /// The word at `index`, and which variable it is.
+    #[inline]
+    pub fn name(&self, index: At) -> Name<'a> {
+        let variable = usize::try_from(index).ok().and_then(|at| self.variables.get(at)).copied().unwrap_or(0);
+        Name { text: self.code(index), variable }
+    }
+    /// The function that the name at `index` stands for.
+    pub fn function_of(&self, index: At) -> Option<usize> {
+        self.function_named.get(self.name(index)).copied()
+    }
+    /// Any function with this name.
+    pub fn function_named(&self, word: &str) -> Option<usize> {
+        self.function_named.of_word(word).copied()
     }
     /// The function written at `index`, or the one that the name there stands for.
     pub fn function_here(&self, index: At) -> Option<usize> {
-        self.function_at(index).or_else(|| self.function_named(self.code(index)))
+        self.function_at(index).or_else(|| self.function_of(index))
     }
     pub fn main(&self) -> usize {
         self.functions.len() - 1
@@ -456,7 +567,21 @@ impl<'a> Parsed<'a> {
         }
     }
 
-    pub fn new(source: &'a str, module: Option<&'a str>) -> (Self, File<'a>) {
+    pub fn single_name(&self, range: Range) -> Name<'a> {
+        if range.first == range.last {
+            self.name(range.first)
+        } else {
+            Name::word("")
+        }
+    }
+
+    /// The module that a range stands for, if it is just a name for one.
+    pub fn alias_of(&self, range: Range) -> Option<&'a str> {
+        self.aliases.get(self.name(range.first)).filter(|_| range.first == range.last).copied()
+    }
+
+    /// Without a picture, the word decides what a name stands for.
+    pub fn new(source: &'a str, module: Option<&'a str>, picture: &Picture) -> (Self, File<'a>) {
         let tokens = without_types(tokenize(source));
         let mut known: Map<&str, Words> = Map::default();
         let mut words = Vec::with_capacity(tokens.len());
@@ -470,7 +595,7 @@ impl<'a> Parsed<'a> {
         }
         let blocks = match_blocks(&tokens);
         if blocks.depth > DEEPEST {
-            let (nothing, file) = Self::new("", module);
+            let (nothing, file) = Self::new("", module, &Picture::default());
             return (Self { too_deep: true, ..nothing }, file);
         }
         let size = tokens.len() + 1;
@@ -492,25 +617,28 @@ impl<'a> Parsed<'a> {
             owned: Map::default(),
             functions: Vec::new(),
             function_at: vec![0; size],
-            function_named: Map::default(),
+            variables: Vec::new(),
+            function_named: Names::default(),
+            which: Map::default(),
             returns_from: Map::default(),
             return_at: None,
-            paths: Map::default(),
-            aliases: Map::default(),
-            made_by: Map::default(),
-            loop_names: Set::default(),
-            loop_table: Map::default(),
-            top_locals: Set::default(),
-            fills: Set::default(),
-            assigned: Map::default(),
-            picked_from: Map::default(),
-            refs: Map::default(),
+            paths: Names::default(),
+            aliases: Names::default(),
+            made_by: Names::default(),
+            loop_names: Names::default(),
+            loop_table: Names::default(),
+            top_locals: Names::default(),
+            fills: Names::default(),
+            assigned: Names::default(),
+            picked_from: Names::default(),
+            refs: Names::default(),
             loads: Vec::new(),
-            parts: Set::default(),
+            parts: Names::default(),
             loads_in_loop: false,
-            money_names: Set::default(),
+            money_names: Names::default(),
             calls: RefCell::new(vec![None; size]),
         };
+        parsed.variables = variables_of(&parsed.tokens, picture);
         let mut file = File { module, ..File::default() };
         parsed.find_functions();
         parsed.find_names(&mut file);
@@ -522,16 +650,39 @@ impl<'a> Parsed<'a> {
                 params: func.params.clone(),
                 line: func.line,
                 method: func.method,
-                rest: func.has_param("..."),
+                rest: func.has_param(Name::word("...")),
                 ..Record::default()
             });
         }
-        file.siblings.clone_from(&parsed.function_named);
+        file.siblings.clone_from(&parsed.function_named.words);
+        file.twins = parsed.find_twins();
         parsed.find_listeners(&mut file);
         parsed.find_whole(&mut file);
         parsed.find_facts(&mut file);
         parsed.find_money();
         (parsed, file)
+    }
+
+    /// The functions that share their name with others.
+    fn find_twins(&mut self) -> Vec<((&'a str, u32), usize)> {
+        let mut all: Vec<((&str, u32), usize)> = Vec::new();
+        for (number, func) in self.real_functions().iter().enumerate() {
+            all.extend(func.name.map(|name| ((name, 0), number)));
+        }
+        all.sort_unstable();
+        for at in 1..all.len() {
+            let (name, which) = all[at - 1].0;
+            if all[at].0 .0 == name {
+                all[at].0 .1 = which + 1;
+            }
+        }
+        let is_twin = |at: &usize| {
+            let ((name, which), _) = all[*at];
+            which > 0 || all.get(at + 1).is_some_and(|((next, _), _)| *next == name)
+        };
+        let twins: Vec<_> = (0..all.len()).filter(is_twin).map(|at| all[at]).collect();
+        self.which = twins.iter().map(|((_, which), number)| (*number, *which)).collect();
+        twins
     }
 
     fn find_functions(&mut self) {
@@ -545,15 +696,17 @@ impl<'a> Parsed<'a> {
                 owner: None,
                 method: false,
                 params: Vec::new(),
+                names: Vec::new(),
                 types: Vec::new(),
                 start: index,
                 first: index + 1,
                 last: self.end_of(index),
                 line: self.line(index),
             };
-            let mut cursor = index + 1;
+            let (mut cursor, mut name) = (index + 1, None);
             while self.is_name(cursor) || matches!(self.code(cursor), "." | ":") {
                 if self.is_name(cursor) {
+                    name = Some(self.name(cursor));
                     func.owner = func.name;
                     func.name = Some(self.code(cursor));
                 } else if self.code(cursor) == ":" {
@@ -564,10 +717,11 @@ impl<'a> Parsed<'a> {
             if func.name.is_none() && self.code(index - 1) == "=" {
                 if self.is_name(index - 2) {
                     func.name = Some(self.code(index - 2));
+                    name = Some(self.name(index - 2));
                     func.owner = if self.code(index - 3) == "." {
                         Some(self.code(index - 4)).filter(|owner| !owner.is_empty())
                     } else {
-                        self.owner_at.get(&index).copied()
+                        self.owner_at.get(&index).map(|owner| self.code(*owner))
                     };
                 } else if self.code(index - 2) == "]" {
                     // actions["rename"] = function() ... end
@@ -575,9 +729,10 @@ impl<'a> Parsed<'a> {
                     func.owner = if self.is_name(open - 1) && self.code(open) == "[" {
                         Some(self.code(open - 1))
                     } else {
-                        self.owner_at.get(&index).copied()
+                        self.owner_at.get(&index).map(|owner| self.code(*owner))
                     };
                     func.name = self.text(open + 1);
+                    name = func.name.map(Name::word);
                 }
             }
             if self.code(cursor) == "<" {
@@ -595,6 +750,7 @@ impl<'a> Parsed<'a> {
                         expect_name = true;
                     } else if expect_name && (self.is_name(cursor) || value == "...") {
                         func.params.push(value);
+                        func.names.push(self.name(cursor));
                         func.types.push(if self.code(cursor + 1) == ":" { self.code(cursor + 2) } else { "" });
                         expect_name = false;
                     } else if matches!(value, "(" | "{" | "<") {
@@ -608,7 +764,7 @@ impl<'a> Parsed<'a> {
             }
             let number = self.functions.len();
             self.function_at[index as usize] = number as u32 + 1;
-            if let Some(name) = func.name {
+            if let Some(name) = name {
                 self.function_named.insert(name, number);
             }
             if let Some(owner) = func.owner {
@@ -648,6 +804,7 @@ impl<'a> Parsed<'a> {
             owner: None,
             method: false,
             params: Vec::new(),
+            names: Vec::new(),
             types: Vec::new(),
             start: 0,
             first: 1,
@@ -724,7 +881,7 @@ impl<'a> Parsed<'a> {
     pub fn name_ending(&self, index: At) -> Option<&'a str> {
         if self.is_name(index) {
             let name = self.code(index);
-            return Some(self.paths.get(name).copied().unwrap_or(name));
+            return Some(self.paths.get(self.name(index)).copied().unwrap_or(name));
         }
         let open = self.open_of(index)?;
         let inner = self.text(open + 1)?;
@@ -744,9 +901,9 @@ impl<'a> Parsed<'a> {
         is_child.then(|| after_slash(inner).unwrap_or(inner))
     }
 
-    fn add_ref(&mut self, holder: &'a str, at: At) {
+    fn add_ref(&mut self, holder: At, at: At) {
         // Only "Module.function" that isn't called on the spot.
-        if holder.is_empty() || !self.is_name(at) || self.code(at + 1) != "." || !self.is_name(at + 2) {
+        if self.code(holder).is_empty() || !self.is_name(at) || self.code(at + 1) != "." || !self.is_name(at + 2) {
             return;
         }
         let ends = match self.token(at + 3) {
@@ -754,7 +911,8 @@ impl<'a> Parsed<'a> {
             Some(next) => matches!(self.code(at + 3), "," | "}" | ";") || next.line > self.line(at),
         };
         if ends {
-            self.refs.entry(holder).or_default().push(at + 2);
+            let holder = self.name(holder);
+            self.refs.change(holder, |refs| refs.push(at + 2));
         }
     }
 
@@ -767,7 +925,7 @@ impl<'a> Parsed<'a> {
                 "local" if !self.in_function(index) && self.code(index + 1) != "function" => {
                     let mut cursor = index + 1;
                     while self.is_name(cursor) {
-                        self.top_locals.insert(self.code(cursor));
+                        self.top_locals.insert(self.name(cursor), ());
                         if self.code(cursor + 1) != "," {
                             break;
                         }
@@ -781,11 +939,11 @@ impl<'a> Parsed<'a> {
                     while self.code(last + 1) == "." {
                         last += 2;
                     }
-                    self.fills.insert(self.code(last));
+                    self.fills.insert(self.name(last), ());
                 }
                 "=" if self.code(index - 1) == "]" => {
-                    let holder = self.code(self.open_of(index - 1).unwrap_or(index) - 1);
-                    self.fills.insert(holder);
+                    let holder = self.open_of(index - 1).unwrap_or(index) - 1;
+                    self.fills.insert(self.name(holder), ());
                     self.add_ref(holder, index + 1);
                 }
                 "=" if self.in_table(index) && self.owner_at.contains_key(&index) => {
@@ -803,7 +961,7 @@ impl<'a> Parsed<'a> {
                             start -= 2;
                         }
                         if self.code(start - 1) == "=" && self.is_name(start - 2) {
-                            self.aliases.insert(self.code(start - 2), service);
+                            self.aliases.insert(self.name(start - 2), service);
                             file.requires.insert(service);
                         }
                     }
@@ -812,20 +970,17 @@ impl<'a> Parsed<'a> {
                 _ => {}
             }
         }
-        for (name, range) in &self.assigned {
-            // local pet = Pet.new(...)
-            if let Some(module) = self.aliases.get(self.code(range.first)) {
-                if matches!(self.code(range.first + 1), "." | ":") && self.code(range.first + 3) == "(" {
-                    self.made_by.insert(name, module);
-                }
-            }
-        }
+        // local pet = Pet.new(...)
+        self.made_by = self.assigned.filter_map(|range| {
+            let is_call = matches!(self.code(range.first + 1), "." | ":") && self.code(range.first + 3) == "(";
+            self.aliases.get(self.name(range.first)).filter(|_| is_call).copied()
+        });
     }
 
     fn find_loop(&mut self, index: At) {
         let mut cursor = index + 1;
         while self.is_name(cursor) && self.code(cursor) != "in" && cursor < index + 8 {
-            self.loop_names.insert(self.code(cursor));
+            self.loop_names.insert(self.name(cursor), ());
             cursor += if self.code(cursor + 1) == "," { 2 } else { 1 };
         }
         let is_pairs = matches!(self.code(cursor + 1), "pairs" | "ipairs") && self.code(cursor + 2) == "(";
@@ -833,8 +988,8 @@ impl<'a> Parsed<'a> {
         if self.code(cursor) == "in" && self.is_name(list) && matches!(self.code(list + 1), "do" | ")") {
             for at in index + 1..cursor {
                 if self.is_name(at) {
-                    self.loop_table.insert(self.code(at), self.code(list));
-                    self.picked_from.insert(self.code(at), self.code(list));
+                    self.loop_table.insert(self.name(at), self.name(list));
+                    self.picked_from.insert(self.name(at), self.name(list));
                 }
             }
         }
@@ -845,7 +1000,7 @@ impl<'a> Parsed<'a> {
         if self.function_at(range.first).is_some() {
             return;
         }
-        let name = self.code(index - 1);
+        let name = self.name(index - 1);
         self.assigned.insert(name, range);
         let is_field = self.code(index - 2) == ".";
         let last = self.code(range.last);
@@ -861,13 +1016,13 @@ impl<'a> Parsed<'a> {
             self.is_name(open - 1) && matches!(self.kind(open + 1), Some(Kind::Name | Kind::Symbol))
         });
         if let (Some(open), true, false) = (open, is_picked, is_field) {
-            self.picked_from.insert(name, self.code(open - 1));
+            self.picked_from.insert(name, self.name(open - 1));
         } else if is_field {
-            let holder = self.code(index - 3);
-            self.add_ref(holder, index + 1);
+            let holder = self.name(index - 3);
+            self.add_ref(index - 3, index + 1);
             let is_instance = self.assigned.get(holder).is_some_and(|made| self.code(made.first) == "Instance");
             if let (true, true, Some(text)) =
-                (name == "Name" && range.first == range.last, is_instance, self.text(range.first))
+                (name.text == "Name" && range.first == range.last, is_instance, self.text(range.first))
             {
                 self.paths.insert(holder, text);
             }
@@ -876,7 +1031,7 @@ impl<'a> Parsed<'a> {
 
     fn find_require(&mut self, index: At, file: &mut File<'a>) {
         let last = self.end_of(index + 1) - 1;
-        if last == index + 2 && self.loop_names.contains(self.code(last)) {
+        if last == index + 2 && self.loop_names.contains(self.name(last)) {
             self.loads_in_loop = true;
             return;
         }
@@ -896,10 +1051,10 @@ impl<'a> Parsed<'a> {
             }
         }
         if self.code(index - 1) == "=" && self.is_name(index - 2) {
-            let alias = self.code(index - 2);
+            let alias = self.name(index - 2);
             self.aliases.insert(alias, name);
             if matches!(self.code(last + 2), "." | ":" | "[" | "(") {
-                self.parts.insert(alias);
+                self.parts.insert(alias, ());
             }
         }
     }
@@ -907,7 +1062,7 @@ impl<'a> Parsed<'a> {
     /// Which classes this one is built on: "Spell.extend(...)" or "{ __index = Spell }".
     fn find_bases(&self, file: &mut File<'a>) {
         for index in 1..=self.size() {
-            let Some(base) = self.aliases.get(self.code(index)) else { continue };
+            let Some(base) = self.aliases.get(self.name(index)) else { continue };
             if self.is_part(index) {
                 continue;
             }
@@ -932,7 +1087,7 @@ impl<'a> Parsed<'a> {
     /// "string.sub(text)" and "text:sub()" give the same text back, but "Shop.remove(text)" may do anything.
     pub fn keeps_text(&self, index: At) -> bool {
         let (name, before) = (self.code(index), self.code(index - 1));
-        if !keeps_text(name) || self.function_named(name).is_some() {
+        if !keeps_text(name) || self.function_of(index).is_some() {
             return false;
         } else if before == "." {
             return matches!(self.code(index - 2), "string" | "table" | "utf8" | "math");
@@ -941,27 +1096,30 @@ impl<'a> Parsed<'a> {
     }
 
     /// Does this name stand for another script, or for an object that one made?
-    pub fn stands_for_module(&self, name: &str) -> bool {
-        self.aliases.contains_key(name) || self.made_by.contains_key(name)
+    pub fn stands_for_module(&self, name: Name) -> bool {
+        self.aliases.contains(name) || self.made_by.contains(name)
     }
 
     // Calls -------------------------------------------------------------------------------------
 
     /// A call to one function out of a table: "Moves[name](...)" or "local move = Moves[name] move.run(...)".
-    fn any_of(&self, holder: &'a str, name: &'a str, line: u32) -> Option<Call<'a>> {
+    fn any_of(&self, holder: Name<'a>, name: &'a str, line: u32) -> Option<Call<'a>> {
         let module = self.aliases.get(holder).copied();
         let refs = self.refs.get(holder);
-        if holder.is_empty() || module.is_none() && refs.is_none() {
+        if holder.text.is_empty() || module.is_none() && refs.is_none() {
             return None;
         }
         let mut options = Vec::new();
         for at in refs.into_iter().flatten().filter(|_| name == "*") {
             let root = self.code(at - 2);
-            let module =
-                if root == "self" { self.module } else { Some(self.aliases.get(root).copied().unwrap_or(root)) };
+            let module = if root == "self" {
+                self.module
+            } else {
+                Some(self.aliases.get(self.name(at - 2)).copied().unwrap_or(root))
+            };
             options.push(Call { name: self.code(*at), module, receiver: Some(root), line, ..Call::default() });
         }
-        Some(Call { name, module, receiver: Some(holder), line, any: true, options, ..Call::default() })
+        Some(Call { name, module, receiver: Some(holder.text), line, any: true, options, ..Call::default() })
     }
 
     /// The call whose function's name (or "]") is at `index`.
@@ -977,43 +1135,59 @@ impl<'a> Parsed<'a> {
         call
     }
 
+    /// What the function at `index` is taken out of: "pets" for pets.add, pets:add and pets[id]:add.
+    pub fn receiver_of(&self, index: At) -> Option<Name<'a>> {
+        let mut at = index - 2;
+        if let ("]", Some(open)) = (self.code(at), self.open_of(at)) {
+            at = open - 1; // pets[id]:SetName(...)
+        }
+        if self.code(at) == "Server" && self.code(at - 1) == "." && self.code(at - 2) == "self" {
+            at -= 2; // Knit: self.Server is the service itself.
+        }
+        self.is_name(at).then(|| self.name(at))
+    }
+
+    /// Which function of this script the name at `index` stands for.
+    fn own(&self, index: At) -> Own {
+        let Some(last) = self.function_named(self.code(index)).filter(|_| self.name(index).variable > 0) else {
+            return Own::Last;
+        };
+        match self.function_of(index) {
+            None => Own::Other,
+            Some(func) if func == last => Own::Last,
+            Some(func) => self.which.get(&func).map_or(Own::Last, |which| Own::Nth(*which)),
+        }
+    }
+
     fn read_call(&self, index: At) -> Call<'a> {
         let (name, line) = (self.code(index), self.line(index));
-        if name == "]" || self.picked_from.contains_key(name) && !self.is_part(index) {
+        if name == "]" || self.picked_from.contains(self.name(index)) && !self.is_part(index) {
             let open = if name == "]" { self.open_of(index) } else { None };
-            let holder = open.map(|open| self.code(open - 1)).or(self.picked_from.get(name).copied());
-            if let Some(call) = self.any_of(holder.unwrap_or(""), "*", line) {
+            let holder = open.map(|open| self.name(open - 1)).or(self.picked_from.get(self.name(index)).copied());
+            if let Some(call) = holder.and_then(|holder| self.any_of(holder, "*", line)) {
                 return call;
             } else if open.is_some() {
                 return Call { name: "[]", receiver: Some("?"), line, ..Call::default() };
             }
-        } else if let (Some(holder), true) = (self.picked_from.get(self.code(index - 2)), self.is_part(index)) {
+        } else if let (Some(holder), true) = (self.picked_from.get(self.name(index - 2)), self.is_part(index)) {
             if self.code(index - 3) != "." {
-                if let Some(call) = self.any_of(holder, name, line).filter(|call| call.module.is_some()) {
+                if let Some(call) = self.any_of(*holder, name, line).filter(|call| call.module.is_some()) {
                     return Call { colon: self.code(index - 1) == ":", ..call };
                 }
             }
         }
-        let mut receiver = None;
+        let (mut receiver, mut owner) = (None, Name::word(""));
         if self.is_part(index) {
-            let mut at = index - 2;
-            if let ("]", Some(open)) = (self.code(at), self.open_of(at)) {
-                at = open - 1; // pets[id]:SetName(...)
-            }
-            receiver = Some(if self.is_name(at) { self.code(at) } else { "?" });
-            if receiver == Some("Server") && self.code(at - 1) == "." && self.code(at - 2) == "self" {
-                receiver = Some("self"); // Knit: self.Server is the service itself.
-            }
+            owner = self.receiver_of(index).unwrap_or(Name::word("?"));
+            receiver = Some(owner.text);
         }
         let module = match receiver {
             Some("self") => self.module,
-            Some(receiver) => {
-                Some(self.aliases.get(receiver).or(self.made_by.get(receiver)).copied().unwrap_or(receiver))
-            }
-            None => self.aliases.get(name).copied(),
+            Some(receiver) => Some(self.aliases.get(owner).or(self.made_by.get(owner)).copied().unwrap_or(receiver)),
+            None => self.aliases.get(self.name(index)).copied(),
         };
         let colon = self.code(index - 1) == ":";
-        let mut call = Call { name, module, receiver, colon, line, ..Call::default() };
+        let mut call = Call { name, module, receiver, colon, own: self.own(index), line, ..Call::default() };
         call.money = self.has(index, util::MONEY) || is_money(name) || module.is_some_and(is_money);
         if self.code(index + 1) == "(" {
             let close = self.end_of(index + 1);
@@ -1024,7 +1198,7 @@ impl<'a> Parsed<'a> {
                 if colon && matches!(name, "Fire" | "FireDeferred") {
                     call.key = Some(format!("@{}", self.name_ending(index - 2).unwrap_or(receiver)).into());
                 } else if let Some(topic) = self.text(index + 2) {
-                    let holder = self.aliases.get(receiver).copied().unwrap_or(receiver);
+                    let holder = self.aliases.get(owner).copied().unwrap_or(receiver);
                     call.key = Some(format!("@{holder}:{topic}").into());
                     call.shift = 1;
                 }
@@ -1078,7 +1252,7 @@ impl<'a> Parsed<'a> {
         if !self.is_name(last) || self.code(last + 1) == "(" {
             return None;
         } else if last == index {
-            return self.function_named(self.code(last)).map(Listener::Here);
+            return self.function_of(last).map(Listener::Here);
         }
         let call = self.reference_to(last);
         if let Some(own) = self.function_named(call.name) {
@@ -1116,7 +1290,7 @@ impl<'a> Parsed<'a> {
                 match self.listener_at(index + 4) {
                     Some(Listener::There(call))
                         if root != "self"
-                            && !self.aliases.contains_key(root)
+                            && !self.aliases.contains(self.name(index + 4))
                             && self.function_named(call.name).is_none() => {}
                     Some(listener) => listen(key, listener),
                     None => {}
@@ -1130,7 +1304,7 @@ impl<'a> Parsed<'a> {
         let size = self.size();
         self.return_at = (1..=size).rev().find(|at| self.code(*at) == "return" && !self.in_function(*at));
         if let Some(at) = self.return_at {
-            let named = || if at + 1 == size { self.function_named(self.code(at + 1)) } else { None };
+            let named = || if at + 1 == size { self.function_of(at + 1) } else { None };
             file.whole = self.function_at(at + 1).or_else(named);
         }
     }
@@ -1209,7 +1383,9 @@ impl<'a> Parsed<'a> {
         if name == player {
             return root < index - 2;
         }
-        let Some(range) = self.assigned.get(name).filter(|range| range.last - range.first < 12) else { return false };
+        let Some(range) = self.assigned.get(self.name(root)).filter(|range| range.last - range.first < 12) else {
+            return false;
+        };
         let mut is_theirs = false;
         for at in range.first..=range.last {
             if matches!(self.value(at), "Character" | "Backpack") {
@@ -1248,7 +1424,9 @@ impl<'a> Parsed<'a> {
                             return true;
                         }
                         if deep && p.code(index - 1) != "." {
-                            if let Some(range) = p.assigned.get(name).filter(|range| range.last - range.first < 20) {
+                            if let Some(range) =
+                                p.assigned.get(p.name(index)).filter(|range| range.last - range.first < 20)
+                            {
                                 if look(p, func, *range, false, weak, looks) {
                                     return true;
                                 }
@@ -1271,13 +1449,7 @@ impl<'a> Parsed<'a> {
             if matches!(self.code(index), "OnServerEvent" | "OnServerInvoke") {
                 let near = index + 1..=(index + 8).min(self.size());
                 let found = near.into_iter().find_map(|at| {
-                    self.function_at(at).or_else(|| {
-                        if self.is_name(at) {
-                            self.function_named(self.code(at))
-                        } else {
-                            None
-                        }
-                    })
+                    self.function_at(at).or_else(|| if self.is_name(at) { self.function_of(at) } else { None })
                 });
                 queue.extend(found);
             }
@@ -1289,7 +1461,7 @@ impl<'a> Parsed<'a> {
                 for index in func.first..=func.last {
                     if self.is_name(index) {
                         uses.insert(self.code(index));
-                        queue.extend(self.function_named(self.code(index)));
+                        queue.extend(self.function_of(index));
                     }
                 }
             }
@@ -1307,7 +1479,7 @@ impl<'a> Parsed<'a> {
         let is_equal = |at: At| matches!(self.code(at), "==" | "~=");
         if is_equal(first - 1) || is_equal(index + 1) {
             let other = if is_equal(index + 1) { index + 2 } else { first - 2 };
-            return func.has_param(self.code(other)).is_none();
+            return func.has_param(self.name(other)).is_none();
         }
         let open = self.outer_open(index);
         match self.code(open) {
@@ -1383,7 +1555,7 @@ impl<'a> Parsed<'a> {
                 if is_call && (matches!(name, "type" | "typeof") || self.has(index, util::INSPECTS)) {
                     // It looks at what was sent, not only at the player or the name of the route.
                     for inner in index + 2..self.end_of(index + 1) {
-                        let position = func.has_param(self.code(inner)).unwrap_or(0);
+                        let position = func.has_param(self.name(inner)).unwrap_or(0);
                         if position > 1
                             && (position > 2 || func.params.len() == 2)
                             && self.code(inner - 1) != "."
@@ -1423,7 +1595,7 @@ impl<'a> Parsed<'a> {
                 }
                 if func.name != Some(name)
                     && self.code(index - 1) != "function"
-                    && (is_call || self.function_named(name).is_some())
+                    && (is_call || self.function_of(index).is_some())
                 {
                     record.calls.push(self.call_at(index));
                 }
@@ -1500,10 +1672,10 @@ impl<'a> Parsed<'a> {
                     self.is_name(range.last) && range.last == range.first + 2 && self.code(range.last - 1) == ".";
                 if func.is_none() && self.is_name(range.last) && (is_path || range.first == range.last) {
                     func = self
-                        .function_named(self.code(range.last))
+                        .function_of(range.last)
                         .filter(|func| !is_path || self.functions[*func].owner == Some(self.code(range.first)));
                 }
-                if func.is_some() || is_path && self.aliases.contains_key(self.code(range.first)) {
+                if func.is_some() || is_path && self.aliases.contains(self.name(range.first)) {
                     all.push(Handed { index, range: *range, count: ranges.len(), func });
                 }
             }
@@ -1524,7 +1696,7 @@ impl<'a> Parsed<'a> {
             if range.last - range.first < 14 && self.function_at(range.first).is_none() {
                 let is_money = |at: At| self.kind(at) != Some(Kind::Symbol) && self.is_money(at);
                 if (range.first..=range.last).any(is_money) {
-                    self.money_names.insert(self.code(index - 1));
+                    self.money_names.insert(self.name(index - 1), ());
                 }
             }
         }
@@ -1551,7 +1723,7 @@ impl<'a> Parsed<'a> {
                 return false;
             }
             if token.kind != Kind::Symbol
-                && (self.is_money(at) || token.kind == Kind::Name && self.money_names.contains(token.value))
+                && (self.is_money(at) || token.kind == Kind::Name && self.money_names.contains(self.name(at)))
             {
                 return true;
             }

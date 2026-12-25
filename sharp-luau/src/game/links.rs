@@ -162,7 +162,7 @@ pub fn learn<'a>(p: &Parsed<'a>, file: &File<'a>) -> Learned<'a> {
         } else if matches!(value, "OnServerEvent" | "OnServerInvoke") && p.code(index - 1) == "." {
             learn_listener(p, index, &mut all);
         } else if p.code(index + 1) == "." && (p.code(index + 3) == "=" || p.code(index - 1) == "function") {
-            if let Some(patched) = p.aliases.get(value) {
+            if let Some(patched) = p.aliases.get(p.name(index)) {
                 all.patched.push((patched, p.code(index + 2)));
             }
         }
@@ -174,14 +174,14 @@ pub fn learn<'a>(p: &Parsed<'a>, file: &File<'a>) -> Learned<'a> {
 fn learn_listener<'a>(p: &Parsed<'a>, index: At, all: &mut Learned<'a>) {
     // for name, handler in handlers do folder[name].OnServerEvent:Connect(handler) end
     let open = p.open_of(index - 2).filter(|open| p.is_name(open + 1) && p.end_of(*open) == open + 2);
-    if let Some(holder) = open.and_then(|open| p.loop_table.get(p.code(open + 1))) {
+    if let Some(holder) = open.and_then(|open| p.loop_table.get(p.name(open + 1))) {
         let before = all.heard.len();
-        for func in p.owned_by(holder).iter().map(|number| &p.functions[*number]) {
+        for func in p.owned_by(holder.text).iter().map(|number| &p.functions[*number]) {
             if let Some(name) = func.name {
                 all.heard.push((name, Heard { params: func.params.clone(), call: None }));
             }
         }
-        for at in p.refs.get(holder).into_iter().flatten() {
+        for at in p.refs.get(*holder).into_iter().flatten() {
             if p.code(at - 3) == "=" && p.is_name(at - 4) {
                 let heard = Heard { params: Vec::new(), call: Some(p.call_at(*at)) };
                 all.heard.push((p.code(at - 4), heard));
@@ -192,7 +192,7 @@ fn learn_listener<'a>(p: &Parsed<'a>, index: At, all: &mut Learned<'a>) {
         }
     }
     let remote = p.name_ending(index - 2);
-    let is_unknown = is_bare(p, index - 2) && !p.paths.contains_key(p.code(index - 2));
+    let is_unknown = is_bare(p, index - 2) && !p.paths.contains(p.name(index - 2));
     let Some(remote) = remote.filter(|_| !is_unknown) else {
         all.hears_any = true;
         return;
@@ -269,8 +269,8 @@ impl<'a> Checking<'_, 'a> {
                 let separator = p.code(index + 1);
                 let is_first = !p.is_part(index) && p.code(index - 1) != "function";
                 if is_call && matches!(separator, "." | ":") {
-                    match p.aliases.get(p.code(index)) {
-                        Some(module) if is_first && !p.parts.contains(p.code(index)) => {
+                    match p.aliases.get(p.name(index)) {
+                        Some(module) if is_first && !p.parts.contains(p.name(index)) => {
                             self.check_module_call(index, module)
                         }
                         None if is_first && separator == "." => self.check_object_call(index),
@@ -409,7 +409,7 @@ impl<'a> Checking<'_, 'a> {
 
     fn check_message(&mut self, index: At, remote: &str, game: Ask<'_, 'a>) {
         let p = self.p;
-        let is_known = !is_bare(p, index - 2) || p.paths.contains_key(p.code(index - 2));
+        let is_known = !is_bare(p, index - 2) || p.paths.contains(p.name(index - 2));
         let Some((file, listener)) = game.heard(remote) else {
             if is_known && !game.hears_any() && !game.is_mentioned(remote) {
                 self.report(Problem::new("unheard-remote", p.line(index)));
@@ -433,7 +433,7 @@ impl<'a> Checking<'_, 'a> {
         }
         let Some(sent) = p.arguments(index + 1).into_iter().next() else { return };
         let is_local = |range: &Range| p.code(range.last) == "LocalPlayer";
-        if is_local(&sent) || p.assigned.get(p.single(sent)).is_some_and(is_local) {
+        if is_local(&sent) || sent.first == sent.last && p.assigned.get(p.name(sent.first)).is_some_and(is_local) {
             let todo =
                 format!("Leave the player out: start with \"{second}\", because Roblox adds the player for you.");
             self.report(Problem { todo: Some(todo), ..Problem::new("player-sent-twice", p.line(index)) });

@@ -87,6 +87,7 @@ const CASES: &[Case] = &[
     Case { kind: CHILDREN, rule: "unfiltered-text", why: &[(1, CHILDREN)], is_connected: true },
     Case { kind: HEAD, rule: "no-minute-limit", why: &[(1, HEAD)], is_connected: true },
     Case { kind: SIBLING, rule: "unfiltered-text", why: &[(1, SIBLING)], is_connected: true },
+    Case { kind: SIBLING, rule: "unfiltered-text", why: &[(1, SIBLING)], is_connected: true },
     Case { kind: INSIDE, rule: "client-amount", why: &[(1, INSIDE)], is_connected: false },
     Case { kind: INSIDE, rule: "client-amount", why: &[(1, INSIDE)], is_connected: true },
     Case { kind: READERS, rule: "unfiltered-text", why: &[(1, READERS)], is_connected: false },

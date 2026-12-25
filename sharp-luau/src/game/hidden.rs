@@ -2,7 +2,7 @@
 
 use super::checker::{Checking, Problem};
 use super::facts::{self, At, OWN};
-use super::parse::{Parsed, Range};
+use super::parse::{Name, Parsed, Range};
 use super::timings::{self, Part};
 use super::token::{Kind, Token};
 use super::util::{self, add, Set};
@@ -96,7 +96,7 @@ fn is_called(p: &Parsed, open: At) -> bool {
 
 /// "script", or another name for it.
 fn is_script(p: &Parsed, index: At) -> bool {
-    let is_alias = || p.assigned.get(p.code(index)).is_some_and(|value| p.single(*value) == "script");
+    let is_alias = || p.assigned.get(p.name(index)).is_some_and(|value| p.single(*value) == "script");
     p.code(index) == "script" || p.is_name(index) && is_alias()
 }
 
@@ -205,7 +205,7 @@ fn hides_names(p: &Parsed, index: At) -> bool {
 
 /// Which lists of numbers a script turns into text with "string.char".
 struct Decoded<'a> {
-    names: Set<&'a str>,
+    names: Set<Name<'a>>,
     any: bool,
 }
 
@@ -239,7 +239,7 @@ impl<'a> Decoded<'a> {
         all
     }
     fn take(&mut self, p: &Parsed<'a>, first: At, last: At) {
-        self.names.extend((first..=last).filter(|at| p.is_name(*at)).map(|at| p.code(at)));
+        self.names.extend((first..=last).filter(|at| p.is_name(*at)).map(|at| p.name(at)));
     }
     /// Is this about the list with the number at `index`?
     fn has(&self, p: &Parsed, index: At) -> bool {
@@ -247,9 +247,8 @@ impl<'a> Decoded<'a> {
         while p.code(p.outer_open(open)) == "{" {
             open = p.outer_open(open);
         }
-        let name = p.code(open - 2);
         let is_named = p.code(open) == "{" && p.code(open - 1) == "=" && p.is_name(open - 2);
-        self.any && (!is_named || self.names.contains(name))
+        self.any && (!is_named || self.names.contains(&p.name(open - 2)))
     }
 }
 

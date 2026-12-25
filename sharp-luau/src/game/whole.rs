@@ -17,7 +17,7 @@ use std::hash::Hash;
 use std::hash::Hasher;
 use std::sync::{Arc, OnceLock};
 
-use super::facts::{Dispatch, Facts, File, FileId, Given, How, Id, Key, Listener, Reader, Record};
+use super::facts::{Dispatch, Facts, File, FileId, Given, How, Id, Key, Listener, Own, Reader, Record};
 use super::follow::{is_for_all, related, says_little};
 use super::known::Known;
 use super::learn::Learned;
@@ -547,9 +547,9 @@ impl<'w, 'a> Ask<'w, 'a> {
         self.asker.note(HEAD, self.number(id));
         Head::new(self.file(id))
     }
-    pub fn sibling(self, id: FileId, name: &str) -> Option<usize> {
+    pub fn sibling(self, id: FileId, name: &str, own: Own) -> Option<usize> {
         self.asker.note(SIBLING, (self.number(id), name));
-        self.file(id).siblings.get(name).copied()
+        self.file(id).sibling(name, own)
     }
     pub fn readers_in(self, id: FileId, key: &Key) -> &'w [Arc<Reader<'a>>] {
         self.asker.note(INSIDE, (0u8, self.number(id), key));
@@ -825,6 +825,9 @@ fn parts(script: &Learned, number: usize, marks: &[u32]) -> Vec<(Cell, u64)> {
     for (name, index) in &file.siblings {
         put!(SIBLING, (number, name), function(*index));
     }
+    for ((name, which), index) in &file.twins {
+        put!(SIBLING, (number, name), print(&(which, function(*index))));
+    }
     let head = shape::head(file);
     put!(HEAD, number, head);
     for (key, listeners) in &file.listeners.items {
@@ -910,6 +913,7 @@ pub fn has_same_names(old: &Learned, new: &Learned) -> bool {
     let is_same = |(old, new): (&Record, &Record)| (old.name, old.owner) == (new.name, new.owner);
     (old.module, old.whole, &old.extends) == (new.module, new.whole, &new.extends)
         && old.siblings == new.siblings
+        && old.twins == new.twins
         && old.records.len() == new.records.len()
         && old.records.iter().zip(&new.records).all(is_same)
 }

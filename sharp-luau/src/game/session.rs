@@ -29,7 +29,8 @@ use super::whole::{
     changed, has_same_functions, has_same_names, kinds, number_cell, text_cell, Asker, Cell, Game, Old, CHECK, FOLLOWS,
 };
 use super::{
-    check_fix, check_one, may_stay, mistakes, on_all_cores, parse, read, Finding, Mistake, Read, Script, STACK,
+    check_fix, check_one, may_stay, mistakes, on_all_cores, parse, read, tree, Finding, Mistake, Read, Reading, Script,
+    STACK,
 };
 use crate::budget::{within, Budget, Over};
 
@@ -220,8 +221,12 @@ struct Index<'a> {
 /// What an update finds out about one script before anything is changed.
 enum Plan<'a> {
     Keep(Item),
-    Learn(Item, Script<'a>),
+    /// And whether its text has to be looked at for mistakes.
+    Learn(Item, Script<'a>, bool),
 }
+
+/// What was read, if it can stay, the mistakes, if they weren't known, and what was learned.
+type Lesson<'a> = (Option<Read<'a>>, Option<Vec<Mistake>>, Learned<'a>);
 
 impl<'a> Index<'a> {
     fn new(texts: &'a Texts) -> Self {
@@ -322,22 +327,31 @@ impl<'a> Index<'a> {
                         path: None,
                         runs: item.runs,
                     };
-                    Plan::Learn(item, script)
+                    let is_text_new = old.is_none_or(|old| old.source != script.source || old.mistakes.is_none());
+                    Plan::Learn(item, script, is_text_new)
                 }
             })
             .collect();
-        let scripts =
-            plans
-                .iter()
-                .filter_map(|plan| if let Plan::Learn(item, script) = plan { Some((item, *script)) } else { None });
+        let scripts = plans.iter().filter_map(|plan| {
+            if let Plan::Learn(item, script, is_new) = plan {
+                Some((item, *script, *is_new))
+            } else {
+                None
+            }
+        });
         let mut kept = 0;
-        let work = scripts.map(|(item, script)| (&*item.path, script, may_stay(&mut kept, script.source))).collect();
-        let learned = on_all_cores(work, |(path, script, stays): (&str, Script<'a>, bool)| {
+        let work = scripts
+            .map(|(item, script, is_new)| (&*item.path, script, is_new, may_stay(&mut kept, script.source)))
+            .collect();
+        let learned = on_all_cores(work, |(path, script, is_new, stays): (&str, Script<'a>, bool, bool)| {
             let _timer = timings::script(Some(path));
             within(budget, || {
-                let (parsed, file) = read(&script);
+                let tree = tree(script.source);
+                let (parsed, file) = read(&script, &tree, Reading::ByMeaning);
                 let learned = learn(&parsed, file.clone());
-                (stays.then_some((parsed, file)), learned)
+                // Counted apart: a script that takes too long for this can still tell others what it does.
+                let mistakes = if is_new { within(budget, || mistakes(script.source, &tree)).ok() } else { None };
+                (stays.then_some((parsed, file)), mistakes, learned)
             })
         });
         if budget.is_cancelled() {
@@ -356,7 +370,7 @@ impl<'a> Index<'a> {
         &mut self,
         plans: Vec<Plan<'a>>,
         steps: u64,
-        mut learned: impl Iterator<Item = Result<(Option<Read<'a>>, Learned<'a>), Over>>,
+        mut learned: impl Iterator<Item = Result<Lesson<'a>, Over>>,
         counts: &mut Counts,
     ) -> (News<'a>, Vec<Option<Read<'a>>>) {
         let mut old = std::mem::take(&mut self.entries).into_iter().enumerate().peekable();
@@ -365,7 +379,7 @@ impl<'a> Index<'a> {
         for plan in plans {
             let (item, script) = match plan {
                 Plan::Keep(item) => (item, None),
-                Plan::Learn(item, script) => (item, Some(script)),
+                Plan::Learn(item, script, _) => (item, Some(script)),
             };
             while let Some((at, gone)) = old.next_if(|(_, entry)| entry.item.number < item.number) {
                 news.leave(at, &gone);
@@ -390,19 +404,21 @@ impl<'a> Index<'a> {
             };
             counts.changed += 1;
             let (mut is_unread, mut gave_up) = (false, None);
-            let (read, new) = match learned.next().expect("one for each") {
+            let (read, new_mistakes, new) = match learned.next().expect("one for each") {
                 Ok(done) => done,
                 // The others see an empty script for now.
                 Err(over) => {
                     (is_unread, gave_up) = (true, (over == Over::Steps).then_some(steps));
-                    let (parsed, file) = parse(&Script { source: "", ..script });
-                    (None, learn(&parsed, file))
+                    let nothing = Script { source: "", ..script };
+                    let (parsed, file) = parse(&nothing, &tree(""), Reading::ByMeaning);
+                    (None, None, learn(&parsed, file))
                 }
             };
             let (told, mistakes) = before.map_or((None, None), |before| {
                 // The mistakes only depend on the text.
                 (Some(before.learned), if is_text_new { None } else { before.mistakes })
             });
+            let mistakes = new_mistakes.or(mistakes);
             // If it says exactly the same as before, the game as a whole stays as it is.
             let learned = match &told {
                 Some(told) if **told == new => told.clone(),
@@ -552,8 +568,12 @@ impl<'a> Index<'a> {
             let is_given = given.is_some();
             let asker = Asker::noting(&CHECK);
             let result = within(budget, || {
-                let read = given.unwrap_or_else(|| read(&entry.text()));
-                let made = if entry.mistakes.is_none() { Some(mistakes(entry.source)) } else { None };
+                // Most scripts have both already. Then nobody needs the tree.
+                let is_needed = given.is_none() || entry.mistakes.is_none();
+                let tree = if is_needed { Some(tree(entry.source)) } else { None };
+                let made = tree.as_ref().filter(|_| entry.mistakes.is_none()).map(|tree| mistakes(entry.source, tree));
+                let again = || read(&entry.text(), tree.as_ref().expect("it is needed"), Reading::ByMeaning);
+                let read = given.unwrap_or_else(again);
                 let known = entry.mistakes.as_ref().or(made.as_ref()).map_or(&[][..], Vec::as_slice);
                 (check_one(&scripts, at, read, known, game, &asker), made)
             });

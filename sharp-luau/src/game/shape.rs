@@ -39,6 +39,7 @@ impl Hash for Call<'_> {
             module,
             receiver,
             colon,
+            own,
             guess,
             money,
             key,
@@ -50,7 +51,7 @@ impl Hash for Call<'_> {
             argument,
             certain,
         } = self;
-        (name, module, receiver, colon, guess, money, key).hash(state);
+        (name, module, receiver, colon, own, guess, money, key).hash(state);
         (shift, any, options, strings, argument, certain).hash(state);
     }
 }
@@ -146,6 +147,7 @@ pub fn head(file: &File) -> u64 {
         script: _,
         records: _,
         siblings: _,
+        twins: _,
         requires,
         extends: _, // The bases are asked for their children.
         cleans: _,

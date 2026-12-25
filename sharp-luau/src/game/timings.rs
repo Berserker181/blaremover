@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 /// A part of the work, and the rules that it finds problems for.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Part {
+    Tree,
     Read,
     Learn,
     Compare,
@@ -32,8 +33,9 @@ pub enum Part {
 }
 
 /// In the order of the work.
-const PARTS: [(Part, &str, &[&str]); 16] = [
-    (Part::Read, "read a script", &["unread-script"]),
+const PARTS: [(Part, &str, &[&str]); 17] = [
+    (Part::Tree, "read a script as Luau does", &[]),
+    (Part::Read, "read it for the checks", &["unread-script"]),
     (Part::Learn, "learn what it does", &[]),
     (Part::Compare, "compare with the last check", &[]),
     (Part::Join, "put all scripts together", &[]),

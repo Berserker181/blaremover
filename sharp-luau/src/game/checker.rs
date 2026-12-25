@@ -372,10 +372,10 @@ impl<'a> Checking<'_, 'a> {
         let (p, func) = (self.p, &self.p.functions[number]);
         for index in func.first..=func.last {
             let is_looped = p.is_name(index) && p.code(index + 1) == "(" && !p.is_part(index);
-            let looped = if is_looped { p.loop_table.get(p.code(index)).copied() } else { None };
+            let looped = if is_looped { p.loop_table.get(p.name(index)).copied() } else { None };
             let is_lookup = p.code(index) == "[" && p.is_name(index - 1) && p.is_name(index + 1);
-            let Some(owner) = looped.or(is_lookup.then(|| p.code(index - 1))) else { continue };
-            for &other in p.owned_by(owner) {
+            let Some(owner) = looped.or(is_lookup.then(|| p.name(index - 1))) else { continue };
+            for &other in p.owned_by(owner.text) {
                 if other != number {
                     let skip = match p.functions[other].param(1) {
                         "self" => 2,
@@ -389,7 +389,7 @@ impl<'a> Checking<'_, 'a> {
             }
             if let (Some(module), None) = (p.aliases.get(owner), looped) {
                 if p.code(p.end_of(index) + 1) == "(" {
-                    self.check_module(index, module, owner);
+                    self.check_module(index, module, owner.text);
                 }
             }
         }
@@ -439,7 +439,7 @@ impl<'a> Checking<'_, 'a> {
             let func = &p.functions[current];
             for index in (func.first..=func.last).filter(|index| p.is_name(*index)) {
                 used.insert(p.code(index));
-                queue.extend(p.function_named(p.code(index)).filter(|called| visited.insert(*called)));
+                queue.extend(p.function_of(index).filter(|called| visited.insert(*called)));
             }
         }
         used
@@ -463,15 +463,15 @@ impl<'a> Checking<'_, 'a> {
         }
         if p.code(last + 1) == "(" {
             for range in p.arguments(last + 1) {
-                let inner = p.function_at(range.first).or_else(|| p.function_named(p.code(range.last)));
+                let inner = p.function_at(range.first).or_else(|| p.function_of(range.last));
                 all.extend(inner.map(Handler::Here));
             }
-        } else if let Some(func) = p.function_named(p.code(last)) {
+        } else if let Some(func) = p.function_of(last) {
             all.push(Handler::Here(func));
-        } else if let Some(holder) = p.loop_table.get(p.code(last)).filter(|_| last == start) {
+        } else if let Some(holder) = p.loop_table.get(p.name(last)).filter(|_| last == start) {
             // for name, handler in handlers do remotes[name].OnServerEvent:Connect(handler) end
-            all.extend(p.owned_by(holder).iter().map(|number| Handler::Here(*number)));
-            all.extend(p.refs.get(holder).into_iter().flatten().map(|at| Handler::Elsewhere(*at)));
+            all.extend(p.owned_by(holder.text).iter().map(|number| Handler::Here(*number)));
+            all.extend(p.refs.get(*holder).into_iter().flatten().map(|at| Handler::Elsewhere(*at)));
         } else {
             all.push(Handler::Elsewhere(last));
         }
@@ -534,7 +534,7 @@ impl<'a> Checking<'_, 'a> {
             for index in 1..=p.size() {
                 if p.is_name(index) && p.code(index + 1) == "(" && p.code(index - 1) != "function" {
                     let name = p.code(index);
-                    let own = p.function_named(name).map(|own| &self.file.records[own]);
+                    let own = p.function_of(index).map(|own| &self.file.records[own]);
                     if self.game.is_some_and(|game| game.is_registrar(name))
                         || own.is_some_and(|own| !own.registers.is_empty())
                     {
@@ -588,7 +588,7 @@ impl<'a> Checking<'_, 'a> {
                             at = p.functions[func].last;
                         }
                     }
-                } else if let (Some(module), true) = (p.aliases.get(p.single(*range)), self.game.is_some()) {
+                } else if let (Some(module), true) = (p.alias_of(*range), self.game.is_some()) {
                     self.check_module(range.first, module, module);
                 } else {
                     let mut handlers = Vec::new();

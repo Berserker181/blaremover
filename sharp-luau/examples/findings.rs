@@ -1,11 +1,12 @@
 //! Checks whole projects from a folder, for `tests/accuracy/projects.mjs`.
 //! With `--timings` it says on standard error where the time went.
+//! With `--by-words` two variables with the same name are one to see what the difference is.
 //! Reads lines of "project TAB full name of the script TAB file", and prints each finding as a line of JSON.
 
 use std::collections::BTreeMap;
 use std::io::{BufWriter, Read, Write};
 
-use sharp_luau::game::{check, timings, Place, Script};
+use sharp_luau::game::{check, check_by_words, timings, Place, Script};
 use sharp_luau::json::Json;
 
 fn main() {
@@ -13,6 +14,7 @@ fn main() {
     if measures {
         timings::turn_on();
     }
+    let by_words = std::env::args().any(|arg| arg == "--by-words");
     let mut list = String::new();
     std::io::stdin().read_to_string(&mut list).expect("a list");
     let mut projects: BTreeMap<&str, Vec<(&str, String)>> = BTreeMap::new();
@@ -33,7 +35,7 @@ fn main() {
                 ..Script::default()
             })
             .collect();
-        let found = check(&scripts, &[]);
+        let found = if by_words { check_by_words(&scripts, &[]) } else { check(&scripts, &[]) };
         if measures {
             eprintln!("{project}, {} scripts\n{}", scripts.len(), timings::take());
         }

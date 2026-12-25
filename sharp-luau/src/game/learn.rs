@@ -258,24 +258,24 @@ impl<'a> Guards<'a> {
             }
             for range in p.arguments(index + 1) {
                 if let Some(func) = p.function_at(range.first) {
-                    all.guard(p, world.own, func);
+                    all.guard(world.own, func);
                 } else if is_pcall && p.is_name(range.last) {
                     let given = p.code(range.last);
                     all.names.insert(given);
-                    if let Some(func) = p.function_named(given) {
-                        all.guard(p, world.own, func);
+                    if let Some(func) = p.function_of(range.last) {
+                        all.guard(world.own, func);
                     }
                 }
             }
         }
         all
     }
-    fn guard(&mut self, p: &Parsed<'a>, file: &File<'a>, func: usize) {
+    fn guard(&mut self, file: &File<'a>, func: usize) {
         if self.functions.insert(func) {
             for call in &file.records[func].calls {
                 self.names.insert(call.name);
-                if let Some(func) = p.function_named(call.name) {
-                    self.guard(p, file, func);
+                if let Some(func) = file.sibling(call.name, call.own) {
+                    self.guard(file, func);
                 }
             }
         }
@@ -417,14 +417,14 @@ fn learn_dispatch<'a>(p: &Parsed<'a>, file: &File<'a>, all: &mut Dispatch<'a>) {
                 learn_gate(number, p.code(index - 3), all);
             } else if p.code(index) == "("
                 && (file.hears_players
-                    || is_path && p.code(index - 3) != "self" && !p.aliases.contains_key(p.code(index - 3)))
+                    || is_path && p.code(index - 3) != "self" && !p.aliases.contains(p.name(index - 3)))
             {
                 if is_path {
                     learn_gate(number, p.code(index - 3), all);
                 }
                 let callee = p.code(index - 1);
                 let is_direct = callee == "]"
-                    || p.is_name(index - 1) && !p.is_part(index - 1) && p.function_named(callee).is_none();
+                    || p.is_name(index - 1) && !p.is_part(index - 1) && p.function_of(index - 1).is_none();
                 if is_direct {
                     all.any = true;
                 } else {

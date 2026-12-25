@@ -217,17 +217,17 @@ impl<'a> Checking<'_, 'a> {
                 if matches!(value, "break" | "return" | "error") || p.is_pause(index) {
                     return false;
                 }
-                let is_named = p.function_named(value).is_some();
-                if is_call && p.assigned.contains_key(value) && !is_named && !p.is_part(index) {
+                let is_named = p.function_of(index).is_some();
+                if is_call && p.assigned.contains(p.name(index)) && !is_named && !p.is_part(index) {
                     return false; // A function kept in a variable.
                 } else if is_call || is_named {
                     if world.call_has(&p.call_at(index), facts::WAITS, OWN) {
                         return false;
                     }
                     // We can't see inside a required module that wasn't read, so don't guess.
-                    let receiver = if p.is_part(index) { p.code(index - 2) } else { value };
+                    let receiver = p.name(if p.is_part(index) { index - 2 } else { index });
                     let is_known = self.game.is_some_and(|game| game.named(value).is_some());
-                    if p.aliases.contains_key(receiver) && !is_known {
+                    if p.aliases.contains(receiver) && !is_known {
                         return false;
                     }
                 }
@@ -254,8 +254,8 @@ impl<'a> Checking<'_, 'a> {
 
     /// "local always = true", and this name is never written again.
     fn stays_true(&self, index: At) -> bool {
-        let (p, name) = (self.p, self.p.code(index));
-        let is_name = |at: &At| p.code(*at) == name && p.is_name(*at) && !p.is_part(*at);
+        let (p, name) = (self.p, self.p.name(index));
+        let is_name = |at: &At| p.name(*at) == name && p.is_name(*at) && !p.is_part(*at);
         let mut writes =
             (1..=p.size()).filter(is_name).filter(|at| p.code(at - 1) == "local" || !reads(p.code(at + 1)));
         let first = writes.next().filter(|at| p.code(at - 1) == "local" && p.code(at + 1) == "=");

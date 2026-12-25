@@ -1,0 +1,215 @@
+=== a parameter with the name of a module
+by word: missing-function Main:4
+by meaning: nothing
+--- Shop
+local Shop = {}
+function Shop.buy(player) end
+return Shop
+--- Main
+local shop = require(script.Parent.Shop)
+shop.buy(1)
+local function open(shop)
+	shop.close()
+end
+open({ close = print })
+=== a loop that waits, next to a function of the same name that doesn't
+by word: freezing-loop Main:3
+by meaning: nothing
+--- Main
+local function a()
+	local function step() task.wait(1) end
+	while true do step() end
+end
+local function b()
+	local function step() print(1) end
+	step()
+end
+a() b()
+=== a loop that never waits, next to a function of the same name that does
+by word: nothing
+by meaning: freezing-loop Main:3
+--- Main
+local function a()
+	local function step() print(1) end
+	while true do step() end
+end
+local function b()
+	local function step() task.wait(1) end
+	step()
+end
+a() b()
+=== a condition that never changes, next to a variable of the same name that does
+by word: nothing
+by meaning: freezing-loop Main:3
+--- Main
+local function a()
+	local on = true
+	while on do print(1) end
+end
+local function b()
+	local on = false
+	on = not on
+	return on
+end
+a() b()
+=== two remotes that are both heard
+by word: nothing
+by meaning: nothing
+--- Client.LocalScript
+local function a() local remote = game.ReplicatedStorage.Buy remote:FireServer(1) end
+local function b() local remote = game.ReplicatedStorage.Sell remote:FireServer(1) end
+--- Server
+game.ReplicatedStorage.Buy.OnServerEvent:Connect(function(player, x) end)
+game.ReplicatedStorage.Sell.OnServerEvent:Connect(function(player, x) end)
+=== two remotes of which one is heard
+by word: nothing
+by meaning: unheard-remote Client:1
+--- Client
+local function a() local remote = game.ReplicatedStorage.Buy remote:FireServer(1) end
+local function b() local remote = game.ReplicatedStorage.Sell remote:FireServer(1) end
+a() b()
+--- Server
+game.ReplicatedStorage.Sell.OnServerEvent:Connect(function(player, x) end)
+=== a player and a text with the same name, and the text is sent
+by word: nothing
+by meaning: nothing
+--- Client
+local function a() local who = game.Players.LocalPlayer print(who) end
+local function b() local who = "x" game.ReplicatedStorage.Buy:FireServer(who, 1) end
+--- Server
+game.ReplicatedStorage.Buy.OnServerEvent:Connect(function(player, item, x) end)
+=== a player and a text with the same name, and the player is sent
+by word: nothing
+by meaning: player-sent-twice Client:1
+--- Client
+local function a() local who = game.Players.LocalPlayer game.ReplicatedStorage.Buy:FireServer(who, 1) end
+local function b() local who = "x" print(who) end
+--- Server
+game.ReplicatedStorage.Buy.OnServerEvent:Connect(function(player, item, x) end)
+=== a data store and an object with the same name
+by word: unprotected-save Main:3
+by meaning: unprotected-save Main:3
+--- Main
+local function load(id)
+	local store = game:GetService("DataStoreService"):GetDataStore("A")
+	return store:GetAsync(id)
+end
+local function show()
+	local store = script.Parent.Store
+	store:Destroy()
+end
+=== two modules with the same name inside two functions
+by word: nothing
+by meaning: nothing
+--- Pets
+local Pets = {}
+function Pets.add(a) end
+return Pets
+--- Toys
+local Toys = {}
+function Toys.add(a, b, c) end
+return Toys
+--- Main
+local function a() local m = require(script.Parent.Toys) m.add(1, 2, 3) end
+local function b() local m = require(script.Parent.Pets) m.add(1) end
+a() b()
+=== a handler that adds money, next to a harmless one
+by word: nothing
+by meaning: client-amount Main:2
+--- Main
+local function shop()
+	local function onEvent(player, amount) player.leaderstats.Coins.Value += amount end
+	script.Buy.OnServerEvent:Connect(onEvent)
+end
+local function other()
+	local function onEvent(player) print(player) end
+	script.Look.OnServerEvent:Connect(onEvent)
+end
+=== a harmless handler, next to one that adds money
+by word: client-amount Main:6
+by meaning: nothing
+--- Main
+local function other()
+	local function onEvent(player, amount) print(player) end
+	script.Look.OnServerEvent:Connect(onEvent)
+end
+local function shop()
+	local function onEvent(player, amount) player.leaderstats.Coins.Value += amount end
+	return onEvent
+end
+=== a helper that doesn't filter, next to one that does
+by word: no-minute-limit Main:1
+by meaning: unfiltered-text Main:3
+--- Main
+script.Say.OnServerEvent:Connect(function(player, text)
+	local function clean(t) return t end
+	workspace.Sign.Gui.Label.Text = clean(text)
+end)
+local function other()
+	local function clean(t, p) return game:GetService("TextService"):FilterStringAsync(t, p.UserId):GetNonChatStringForBroadcastAsync() end
+	return clean
+end
+=== a helper that filters, next to one that doesn't
+by word: unfiltered-text Main:3
+by meaning: no-minute-limit Main:1
+--- Main
+script.Say.OnServerEvent:Connect(function(player, text)
+	local function clean(t, p) return game:GetService("TextService"):FilterStringAsync(t, p.UserId):GetNonChatStringForBroadcastAsync() end
+	workspace.Sign.Gui.Label.Text = clean(text, player)
+end)
+local function other()
+	local function clean(t) return t end
+	return clean
+end
+=== a helper that adds money, next to one that prints
+by word: nothing
+by meaning: client-amount Main:3
+--- Main
+local function a()
+	local function give(player, n) player.leaderstats.Coins.Value += n end
+	script.Buy.OnServerEvent:Connect(function(player, n) give(player, n) end)
+end
+local function b()
+	local function give(player, n) print(n) end
+	give(1, 2)
+end
+=== a helper that prints, next to one that adds money
+by word: client-amount Main:3
+by meaning: nothing
+--- Main
+local function a()
+	local function give(player, n) print(n) end
+	script.Buy.OnServerEvent:Connect(function(player, n) give(player, n) end)
+end
+local function b()
+	local function give(player, n) player.leaderstats.Coins.Value += n end
+	return give
+end
+=== a parameter with the name of a function
+by word: client-amount Main:3
+by meaning: nothing
+--- Main
+local function give(player, n) player.leaderstats.Coins.Value += n end
+local function run(give)
+	script.Buy.OnServerEvent:Connect(function(player, n) give(player, n) end)
+end
+run(print)
+give(1, 1)
+=== a new variable with the name of a parameter
+by word: nothing
+by meaning: nothing
+--- Main
+script.Buy.OnServerEvent:Connect(function(player, amount)
+	for _, item in script.Items:GetChildren() do
+		local amount = 5
+		player.leaderstats.Coins.Value += amount
+	end
+end)
+=== a parameter that is used after a block with a variable of its name
+by word: nothing
+by meaning: client-amount Main:3
+--- Main
+script.Buy.OnServerEvent:Connect(function(player, amount)
+	do local amount = 5 print(amount) end
+	player.leaderstats.Coins.Value += amount
+end)

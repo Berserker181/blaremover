@@ -49,6 +49,8 @@ use whole::{Asker, Game, Old, CHECK};
 use crate::diag::LineMap;
 use crate::lexer;
 use crate::lint;
+use crate::parser;
+use crate::picture::Picture;
 
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Script<'a> {
@@ -169,15 +171,33 @@ fn finding(scripts: &[Script], lines: &mut Lines, script: usize, problem: Proble
 
 type Read<'a> = (Parsed<'a>, File<'a>);
 
-fn parse<'a>(script: &Script<'a>) -> Read<'a> {
+/// How the names in a script are understood.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Reading {
+    /// Each one stands for the variable that Luau would take. Only in a script with a mistake, which has no variables,
+    /// the word decides.
+    ByMeaning,
+    /// Only the word decides, as it was before there was a [`Picture`]. For comparing the two in tests.
+    ByWord,
+}
+
+/// Reads a script as Luau does. Both the picture and the mistakes come from this one tree.
+fn tree(source: &str) -> parser::Parsed {
+    let _timer = timings::part(Part::Tree);
+    parser::parse(source.as_bytes())
+}
+
+fn parse<'a>(script: &Script<'a>, tree: &parser::Parsed, reading: Reading) -> Read<'a> {
     let _timer = timings::part(Part::Read);
-    let (parsed, file) = Parsed::new(script.source, script.name);
+    let is_known = tree.errors.is_empty() && reading == Reading::ByMeaning;
+    let picture = if is_known { Picture::new(&tree.ast) } else { Picture::default() };
+    let (parsed, file) = Parsed::new(script.source, script.name, &picture);
     (parsed, File { side: script.runs.side, ..file })
 }
 
-fn read<'a>(script: &Script<'a>) -> Read<'a> {
+fn read<'a>(script: &Script<'a>, tree: &parser::Parsed, reading: Reading) -> Read<'a> {
     work::count(|work| work.scripts += 1);
-    parse(script)
+    parse(script, tree, reading)
 }
 
 /// What was read takes about 20 times as much room as the text. The check needs it again after everything is learned,
@@ -192,18 +212,26 @@ fn may_stay(kept: &mut usize, source: &str) -> bool {
 }
 
 /// Learns every script. `numbers` are the names of value objects that hold an asset number.
-fn learn<'a>(scripts: &[Script<'a>], numbers: &[&str], keeps: bool) -> (Vec<Option<Read<'a>>>, Game<'a>) {
+fn learn<'a>(
+    scripts: &[Script<'a>],
+    numbers: &[&str],
+    keeps: bool,
+    reading: Reading,
+) -> (Vec<Option<Read<'a>>>, Vec<Vec<Mistake>>, Game<'a>) {
     let mut kept = 0;
     let work = scripts.iter().map(|script| (script, keeps && may_stay(&mut kept, script.source))).collect();
     let all = on_all_cores(work, |(script, stays)| {
         let _timer = timings::script(script.path);
-        let (parsed, file) = read(script);
+        let tree = tree(script.source);
+        let (parsed, file) = read(script, &tree, reading);
         let learned = Arc::new(learn::learn(&parsed, file.clone()));
-        (stays.then_some((parsed, file)), learned)
+        let mistakes = if keeps { mistakes(script.source, &tree) } else { Vec::new() };
+        ((stays.then_some((parsed, file)), mistakes), learned)
     });
     let (reads, learned): (Vec<_>, Vec<Arc<Learned>>) = all.into_iter().unzip();
+    let (reads, mistakes) = reads.into_iter().unzip();
     let numbers: Set<String> = numbers.iter().map(|name| (*name).to_owned()).collect();
-    (reads, Game::new(learned, (0..scripts.len()).collect(), numbers.into(), Old::Nothing))
+    (reads, mistakes, Game::new(learned, (0..scripts.len()).collect(), numbers.into(), Old::Nothing))
 }
 
 /// A mistake that stops a script. It only depends on the text of that script.
@@ -221,13 +249,13 @@ fn end_of_code(source: &str) -> Option<(u32, u32)> {
     }
 }
 
-fn mistakes(source: &str) -> Vec<Mistake> {
+fn mistakes(source: &str, tree: &parser::Parsed) -> Vec<Mistake> {
     let _timer = timings::part(Part::Lint);
     let lines = LineMap::new(source.as_bytes());
     let mut found: Vec<Mistake> = Vec::new();
     // Read once, and only for a script with a mistake: there can be thousands of them.
     let end = OnceCell::new();
-    for error in lint::check_errors(source.as_bytes()) {
+    for error in lint::errors_in(source.as_bytes(), tree) {
         let unreadable = error.rule == "Syntax";
         // A script that stops in the middle of something is shown where its code ends. Otherwise one more empty line
         // or note at the end would look like another problem.
@@ -287,11 +315,24 @@ pub fn check(scripts: &[Script], numbers: &[&str]) -> Vec<Finding> {
 
 /// The same with the rules that are still being tried out, to measure them.
 pub fn check_with_all(scripts: &[Script], numbers: &[&str]) -> Vec<Finding> {
-    let (reads, game) = learn(scripts, numbers, true);
+    check_all(scripts, numbers, Reading::ByMeaning)
+}
+
+/// The same with only words, as it was before there was a [`Picture`]. The tests compare the two.
+#[doc(hidden)]
+pub fn check_by_words(scripts: &[Script], numbers: &[&str]) -> Vec<Finding> {
+    let mut found = check_all(scripts, numbers, Reading::ByWord);
+    found.retain(|finding| finding.rule.on);
+    found
+}
+
+fn check_all(scripts: &[Script], numbers: &[&str], reading: Reading) -> Vec<Finding> {
+    let (reads, mistakes, game) = learn(scripts, numbers, true, reading);
     let checked = on_all_cores(reads.into_iter().enumerate().collect(), |(index, read)| {
-        let _timer = timings::script(scripts[index].path);
-        let read = read.unwrap_or_else(|| self::read(&scripts[index]));
-        check_one(scripts, index, read, &mistakes(scripts[index].source), &game, &Asker::new(&CHECK))
+        let script = &scripts[index];
+        let _timer = timings::script(script.path);
+        let read = read.unwrap_or_else(|| self::read(script, &tree(script.source), reading));
+        check_one(scripts, index, read, &mistakes[index], &game, &Asker::new(&CHECK))
     });
     checked.into_iter().flatten().collect()
 }
@@ -313,7 +354,7 @@ fn apply(source: &str, finding: &Finding) -> Option<String> {
 /// Whether each finding can be fixed with its edits: the problem must be gone, nothing new may appear, and the
 /// script must still be readable. Each one is tried apart from the others.
 pub fn check_fixes(scripts: &[Script], numbers: &[&str], findings: &[&Finding]) -> Vec<bool> {
-    let (_, game) = learn(scripts, numbers, false);
+    let (_, _, game) = learn(scripts, numbers, false, Reading::ByMeaning);
     on_all_cores(findings.to_vec(), |finding| {
         let index = finding.place.script;
         scripts.get(index).is_some_and(|script| check_fix(script, index, finding, &game))
@@ -323,10 +364,11 @@ pub fn check_fixes(scripts: &[Script], numbers: &[&str], findings: &[&Finding]) 
 fn check_fix(script: &Script, index: usize, finding: &Finding, game: &Game) -> bool {
     let Some(fixed) = apply(script.source, finding) else { return false };
     let count = |source: &str| {
-        let (parsed, file) = parse(&Script { source, ..*script });
+        let tree = tree(source);
+        let (parsed, file) = parse(&Script { source, ..*script }, &tree, Reading::ByMeaning);
         let asker = Asker::new(&CHECK);
         let problems = checker::check(&parsed, File { script: index, ..file }, Some(game.ask(&asker)));
-        let errors = lint::check_errors(source.as_bytes());
+        let errors = lint::errors_in(source.as_bytes(), &tree);
         // An unreadable script shows no other errors, so the two are counted apart.
         let unreadable = errors.iter().filter(|error| error.rule == "Syntax").count();
         let same = problems.iter().filter(|problem| problem.rule == finding.rule.name).count();
