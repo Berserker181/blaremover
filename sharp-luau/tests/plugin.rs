@@ -53,10 +53,14 @@ fn the_plugin_passes_its_tests() {
 #[ignore = "needs the files that tests/studio-test.mjs makes"]
 fn the_self_test_passes_in_the_stand_in() {
     let folder = std::env::var("CRC_SELF_TEST").expect("CRC_SELF_TEST: the folder that tests/studio-test.mjs wrote to");
-    let read = |name: &str| std::fs::read_to_string(format!("{folder}/{name}")).expect("run tests/studio-test.mjs first");
+    let read =
+        |name: &str| std::fs::read_to_string(format!("{folder}/{name}")).expect("run tests/studio-test.mjs first");
     let place = format!("local PLACE = [==[{}]==]", read("TestGame.rbxlx"));
     let test = read("SelfTest.rbxmx");
-    support::run("self-test", &with_plugin(script(&test), "", &[&place, include_str!("../../tests/self-test-here.luau")]));
+    support::run(
+        "self-test",
+        &with_plugin(script(&test), "", &[&place, include_str!("../../tests/self-test-here.luau")]),
+    );
 }
 
 /// Measures how long the plugin takes. See docs/testing.md.

@@ -41,6 +41,35 @@ first, so that a test fails.
 The self-test only starts in its own test place, and uses its own port and settings. An installed plugin and its program
 can stay as they are. `studio-run.mjs` stops its copy of the program halfway and starts it again, to test the recovery.
 
+`node tests/run-all.mjs` also runs the self-test in the stand-in. That finds mistakes in the self-test, but proves
+nothing about Studio.
+
+## How Studio behaves
+
+Measured in Studio 0.751 on Windows, 2026-12-25. The stand-in does the same.
+
+Undo (`ChangeHistoryService`):
+
+- The history never has the text of a script in it: not with `UpdateSourceAsync`, `Source =` or `EditTextAsync`, not in
+  a recording, and not with a waypoint before or after it. Undo then goes to the step before, and undoes that instead.
+- Setting `Source` on a script that is open leaves the old text in the editor, and the next typed letter brings it back.
+- A change that nobody recorded is undone together with the step before or after it. `SetWaypoint` ends the step, and
+  makes none if nothing changed.
+- What comes and goes in the same moment makes no step. An attribute that is set, and removed 0.1 seconds later in the
+  same recording, does.
+- Things with `Archivable = false` aren't in the history.
+- `FinishRecording` with `Append` makes a step of its own, although the manual says that it joins the one before.
+- `Cancel` puts things back, but not the text of scripts.
+- `OnUndo` and `OnRedo` give the first name from `TryBeginRecording`. Quick steps arrive in the right order.
+- A second recording can't start before the first one has ended.
+
+Playtests:
+
+- The game's scripts start before the plugins: 0.16 seconds on the server, and 0.57 for the player. `ScriptContext.Error`
+  says nothing about errors from before.
+- `LogService:GetLogHistory` has them: the error, then `Stack Begin`, a line for each place, and `Stack End`. It keeps
+  the newest 512 lines, so in a game that prints more than that at once, the first errors can be lost.
+
 ## Measuring
 
     cd sharp-luau

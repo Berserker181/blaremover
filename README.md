@@ -167,7 +167,7 @@ Windows may warn that it doesn't know who made the program, because it isn't sig
 | Keep a search | Click **Save this search** |
 | Check a part of the game | Select it in the Explorer, then tick **Only what is selected in the Explorer** |
 | Fix many problems at once | Click **Fix all**. You can stop halfway, and undo everything in one step |
-| Take a fix back | Click **Undo last fix**, or press Ctrl+Z in Studio |
+| Take a fix back | Click **Undo last fix**, or press Ctrl+Z in Studio while no script is open in front |
 | Stop seeing a kind of problem | Click **Turn this check off** under it. **Settings** has a link to turn it on again |
 | Work with keys | Choose your own in **File > Customize Shortcuts**: check, search, next and previous problem, undo and redo |
 | Use the same settings on another computer | **Settings > Copy my settings**, then paste them there |

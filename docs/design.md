@@ -116,10 +116,11 @@ These replace anything above that says otherwise.
 - **The list follows the game.** After the first check, edits, new things, new names and moved spawns update it. Studio has no event for some of these, so the plugin also looks every three seconds while its window is open, for a tenth of the time at most and in pieces of 5 ms.
 - **The plugin writes exactly what it showed.** The program sends small text edits with a finding (`edits`, protocol 3). The plugin shows them, and applies those same edits. Before that it asks `/fix`, which refuses a fix that leaves the problem, causes another one or breaks the script.
 - **The plugin owns undo.** It keeps the text before and after each fix, so undo works without the program. A script that the person edited afterwards is never overwritten. Every fix, also one of many scripts, is one step in Studio's own history (`ChangeHistoryService`).
+- **Studio's Undo needs our help.** Its history never has the text of scripts in it, whatever writes it. So a fix records an attribute that is there for a tenth of a second, which makes a named step. When Studio undoes that step, the plugin moves the text (`Session.record`, `Session.follow`). [testing.md](testing.md) has what was measured.
 - **Interruptions are normal.** The program can stop at any moment. The session keeps what it couldn't send, notices a restarted program (answer 410) and sends everything again.
 - **What the person clicks comes first.** Clicks wait for quiet work instead of being ignored, and an update doesn't close an open preview or wipe an answer.
 - **A model is checked when it's added,** apart from the rest of the game. Only hidden and hackable code gives a warning.
-- **A playtest is another copy of the game,** with its own copy of the plugin. That copy leaves errors and wrong spawns with the program (`/report`), and the copy in the editor picks them up (`/reports`).
+- **A playtest is another copy of the game,** with its own copy of the plugin. That copy leaves errors and wrong spawns with the program (`/report`), and the copy in the editor picks them up (`/reports`). Studio starts the game's scripts before the plugins, so the first errors come from the output (`LogService:GetLogHistory`). Each event has a time, because an older playtest can leave some behind.
 - **Presets are saved searches that come with the plugin.** Both are the same kind of table, so a preset is a few words in `Report.PRESETS`.
 - **`if local` and `while local`** are read like any other code.
 - **Left out on purpose:** templates for building things. The plugin reads a game and changes script text, nothing else. Undo steps aren't kept after Studio closes, because the scripts may have changed in the meantime.
@@ -165,4 +166,3 @@ These replace anything above that says otherwise.
 - `sharp-luau/tests/big_game.rs`: speed, and problems buried in 2,000 scripts
 - `sharp-luau/tests/server.rs`: the connection, and who may use it
 - [testing.md](testing.md): the tests of the plugin, in the stand-in for Studio and in the real one
-@@STUDIO@@
