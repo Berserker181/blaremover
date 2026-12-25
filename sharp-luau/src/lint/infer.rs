@@ -122,8 +122,8 @@ impl Linter<'_> {
             ExprKind::Group(inner) => self.infer(inner),
             ExprKind::Local(id) => self.facts[*id].ty,
             ExprKind::Global(name) if self.is_builtin(name) => match &**name {
-                "game" => Type::Object("DataModel", true),
-                "workspace" => Type::Object("Workspace", true),
+                "game" | "Game" => Type::Object("DataModel", true),
+                "workspace" | "Workspace" => Type::Object("Workspace", true),
                 "script" => Type::Object("LuaSourceContainer", false),
                 "plugin" => Type::Object("Plugin", true),
                 "Enum" => Type::Object("Enums", true),

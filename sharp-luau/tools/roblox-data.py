@@ -28,6 +28,10 @@ FIXED = set("""BrickColor CFrame Color3 ColorSequence ColorSequenceKeypoint Date
 NumberSequenceKeypoint PhysicalProperties Ray RaycastResult Rect Region3 Region3int16 TweenInfo UDim UDim2 Vector2
 Vector2int16 Vector3 Vector3int16""".split())
 
+# Old spellings that still work. The reference leaves them out, but Roblox's own type definitions have most of them.
+OLD = {"Delay": "task.delay", "ElapsedTime": "elapsedTime", "Game": "game", "Spawn": "task.spawn", "Stats": "stats",
+       "Version": "version", "Wait": "task.wait", "Workspace": "workspace"}
+
 
 def load(folder):
     return [yaml.load(path.read_text(encoding="utf-8"), LOADER) for path in sorted(folder.glob("*.yaml"))]
@@ -87,6 +91,7 @@ def main():
         for item in (entry.get("properties") or []) + (entry.get("functions") or []):
             old = "Deprecated" in item["tags"]
             lines.append(f"G {item['name']}{replacement(item, deprecated) if old else ''}")
+    lines.extend(f"G {name}!{new}" for name, new in OLD.items())
     statics = ("constructors", "constants", "functions")
     for entry in kinds["libraries"] + kinds["datatypes"]:
         keys = statics if entry["type"] == "datatype" else ("properties", "functions")

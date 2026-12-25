@@ -148,6 +148,9 @@ pub fn find_checks<'a>(p: &Parsed<'a>, number: usize, is_option: bool) -> Checke
             _ => false,
         }
     };
+    for (name, index) in only_words(p, func) {
+        all.mark(name, IS_LISTED, index);
+    }
     for index in func.first..=func.last {
         let value = p.code(index);
         if value.is_empty() {
@@ -246,6 +249,63 @@ pub fn find_checks<'a>(p: &Parsed<'a>, number: usize, is_option: bool) -> Checke
         }
     }
     all
+}
+
+/// `if kind ~= "House" and kind ~= "Hotel" then return end`: after that, the text is one of the script's own words.
+/// Only for an "if" that every run of the function comes to, and that ends the function.
+fn only_words<'a>(p: &Parsed<'a>, func: &Func) -> Vec<(&'a str, At)> {
+    let mut found = Vec::new();
+    let mut index = func.first;
+    while index < func.last {
+        if p.is_name(index) && p.code(index) == "if" && !p.is_part(index) {
+            let then = (index..(index + 40).min(func.last)).find(|at| p.code(*at) == "then");
+            if let Some(then) = then.filter(|then| matches!(p.code(then + 1), "return" | "error")) {
+                found.extend(refused_unless(p, index + 1, then - 1).map(|name| (name, index)));
+            }
+        }
+        let is_block =
+            matches!(p.code(index), "if" | "function" | "do" | "repeat" | "(" | "[" | "{") && !p.is_part(index);
+        index = if is_block { p.end_of(index).max(index) + 1 } else { index + 1 };
+    }
+    found
+}
+
+/// The name that makes this condition true with any text but some fixed ones.
+fn refused_unless<'a>(p: &Parsed<'a>, first: At, last: At) -> Option<&'a str> {
+    // Each part between "or" is enough on its own to refuse.
+    let mut start = first;
+    let mut at = first;
+    while at <= last + 1 {
+        if at == last + 1 || p.code(at) == "or" {
+            let (mut from, mut to) = (start, at - 1);
+            while p.code(from) == "(" && p.end_of(from) == to {
+                (from, to) = (from + 1, to - 1);
+            }
+            if (from, to) != (start, at - 1) {
+                if let Some(name) = refused_unless(p, from, to) {
+                    return Some(name);
+                }
+            } else if let Some(name) = is_none_of(p, from, to) {
+                return Some(name);
+            }
+            start = at + 1;
+        }
+        at = if matches!(p.code(at), "(" | "[" | "{") { p.end_of(at).max(at) + 1 } else { at + 1 };
+    }
+    None
+}
+
+/// `kind ~= "House" and kind ~= "Hotel"`, and nothing else.
+fn is_none_of<'a>(p: &Parsed<'a>, first: At, last: At) -> Option<&'a str> {
+    let name = p.code(first);
+    let is_right = |at: At| {
+        p.is_name(at)
+            && p.code(at) == name
+            && p.code(at + 1) == "~="
+            && p.text(at + 2).is_some()
+            && (at + 2 == last || p.code(at + 3) == "and")
+    };
+    ((last - first) % 4 == 2 && (first..=last).step_by(4).all(is_right)).then_some(name)
 }
 
 fn starts_lower_can(name: &str) -> bool {

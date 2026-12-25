@@ -58,6 +58,14 @@ G version!
 G wait!task.wait
 G warn
 G ypcall!
+G Delay!task.delay
+G ElapsedTime!elapsedTime
+G Game!game
+G Spawn!task.spawn
+G Stats!stats
+G Version!version
+G Wait!task.wait
+G Workspace!workspace
 L bit32 arshift band bnot bor btest bxor byteswap countlz countrz extract replace lrotate lshift rrotate rshift
 L buffer create fromstring tostring len readbits readi8 readu8 readi16 readu16 readi32 readu32 readf32 readvectorf32x2 readvectorf32x3 readf64 writebits writei8 writeu8 writei16 writeu16 writei32 writeu32 writef32 writevectorf32x2 writevectorf32x3 writef64 readstring writestring copy fill
 L coroutine close create finally isyieldable resume running status wrap yield

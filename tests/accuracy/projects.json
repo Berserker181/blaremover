@@ -284,7 +284,7 @@
 		"repo": "MaximumADHD/Super-Nostalgia-Zone",
 		"commit": "bd97c5742d20bd6194b1fa38bc559056c6bbd14c",
 		"licence": "MPL-2.0",
-		"set": "reserved",
+		"set": "open",
 		"about": "game: old maps",
 		"scripts": 100,
 		"sha256": "88d56178606702950a9f84b85c2870170bb30f8c128382d660bd9f4d4e7174ba"
@@ -294,7 +294,7 @@
 		"repo": "thegamerbay/simple-roblox-game",
 		"commit": "4956ffbc3051bf72586d83ba4c1d4b4fd2897836",
 		"licence": "MIT",
-		"set": "reserved",
+		"set": "open",
 		"about": "game: a template with services",
 		"scripts": 21,
 		"sha256": "ac688486bd236244708551ad64a2a089d736b9266a7d1940284c0879756e6c70"
@@ -304,7 +304,7 @@
 		"repo": "DLinacre/slime-factory-tycoon",
 		"commit": "67dae480587a2960554e822cdb547716736f4a9b",
 		"licence": "MIT",
-		"set": "reserved",
+		"set": "open",
 		"about": "game: a tycoon",
 		"scripts": 25,
 		"sha256": "ccc6ea38582eff0fa1779afffc5f8dbde16371f13002ec1efdcece0da0aa40cf"
@@ -314,7 +314,7 @@
 		"repo": "MayGo/maze-world",
 		"commit": "2dba386aaa66c3351087ae5848bc5f6bf7a832b8",
 		"licence": "MIT",
-		"set": "reserved",
+		"set": "open",
 		"about": "game: mazes",
 		"scripts": 185,
 		"sha256": "9ea95a5856ab1b8a004dc0251a6bdd3f65c29bb0531bfc670490b859e74ff976"
@@ -324,7 +324,7 @@
 		"repo": "Skekdog/Imperium",
 		"commit": "ff2ba4e0e30b92ffbdd9a9acaae23b23ea0c20bf",
 		"licence": "MPL-2.0",
-		"set": "reserved",
+		"set": "open",
 		"about": "game: a board game",
 		"scripts": 103,
 		"sha256": "30e84bbe07b6326142b8c82c741861c5ee9bd9c2edc066acf13a4712e2cf4215"
@@ -334,7 +334,7 @@
 		"repo": "metauni/metaboard",
 		"commit": "35dc776255569a177983a3f757b18655253cc19c",
 		"licence": "MPL-2.0",
-		"set": "reserved",
+		"set": "open",
 		"about": "game part: drawing boards",
 		"scripts": 89,
 		"sha256": "c2d1db8a9efc18720807ddc2c4d0e8506c78be2565598f0f1a01ec218deb86e3"
@@ -344,7 +344,7 @@
 		"repo": "traderxael/calama-tycoon",
 		"commit": "429f1e3d128a94fd450cd99b00c998a173a26aab",
 		"licence": "MIT",
-		"set": "reserved",
+		"set": "open",
 		"about": "game: a tycoon",
 		"scripts": 8,
 		"sha256": "2b014242a1d30bfda8c4becd25d21fd98b5decc661013c583902710c283a6ab0"

@@ -7,6 +7,19 @@
 #   cause of a false alarm: check not seen, name guess, wrong side, wrong module, value replaced, library or other
 #   note
 # A label only counts for findings that somebody has seen: those are in judged.tsv.
+calama-tycoon	failing-line	src.server.TycoonSetup:179	wrong	check not seen	only runs when it is not nil
+calama-tycoon	failing-line	*	right		used above its own line
+imperium	unfiltered-text	src.ServerScriptService.Game.Start:235	wrong	check not seen	only House or Hotel come through
+imperium	unfiltered-text	src.ServerScriptService.Game.Start:347	wrong	other	the name of the server's own asset
+imperium	unfiltered-text	src.ServerScriptService.Lobby.Start:55	wrong	check not seen	the password only goes back to the owner
+maze-world	failing-line	src.serverStorage.GameAnalytics.HttpApi.HashLib:*	wrong	check not seen	a branch that never runs here
+maze-world	failing-line	note~'Game'	wrong	library	an old spelling that still works
+nostalgia-zone	failing-line	note~'Game'	wrong	library	an old spelling that still works
+nostalgia-zone	failing-line	note~'Spawn'	wrong	library	an old spelling that still works
+nostalgia-zone	failing-line	Client.Camera.Popper:84	wrong	check not seen	only runs when it is not nil
+simple-game	no-shutdown-save	*	right		nothing saves when the server closes
+maze-world	client-amount	*	wrong	name guess	a number for statistics, not money
+maze-world	hidden-code	~require(4664437268)	right		loads something from outside the game
 fusion	hidden-code	~getfenv	wrong	library	a test asks for "it" and "expect" by their plain names
 *	hidden-code	~LoadAsset	right		loads something from outside the game
 *	hidden-code	~setfenv(1	unsure		the names in this script come from somewhere else, here openly
