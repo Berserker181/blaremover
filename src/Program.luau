@@ -25,7 +25,7 @@ Program.RESTARTED = "The checker program was restarted. Check your game again."
 Program.OUT_OF_STEP = "The plugin and the checker program lost track of each other. Check your game again."
 local OLD_PROGRAM = "The checker program is older than this plugin. Open the newest ChatRuleChecker, then press Check my game again."
 
--- How many seconds went by while nobody answered. On Windows, each try can take two.
+-- How many seconds went by for requests without a good answer. On Windows, each try can take two.
 Program.waited = 0
 
 -- What the program is told about a script, or about something around it. See Tree.
@@ -44,8 +44,10 @@ local function ask(path: string, body: string): any
 			Body = body,
 		})
 	end)
-	if not ok then
+	if not ok or not response.Success then
 		Program.waited += os.clock() - started
+	end
+	if not ok then
 		local problem = tostring(response)
 		error(if string.find(problem, "ConnectFail", 1, true) then Program.NOT_RUNNING else `{Program.NOT_RUNNING} (Studio said: {problem})`, 0)
 	end
