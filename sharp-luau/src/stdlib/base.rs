@@ -5,7 +5,7 @@ use std::path::Path;
 use super::set_native;
 use crate::table::Table;
 use crate::value::*;
-use crate::vm::{Args, Res, Vm};
+use crate::vm::{c_text, Args, Res, Vm};
 
 pub(super) fn install(vm: &mut Vm) {
     let functions: [(&'static str, NativeFn); 24] = [
@@ -57,8 +57,8 @@ fn assert(vm: &mut Vm, args: Args) -> Res<()> {
         return Ok(());
     }
     let message = match vm.opt_str(args, 1)? {
-        Some(id) => String::from_utf8_lossy(vm.heap.bytes(id)).into_owned(),
-        None => "assertion failed!".into(),
+        Some(id) => c_text(vm.heap.bytes(id)).to_vec(),
+        None => b"assertion failed!".to_vec(),
     };
     Err(vm.error(message))
 }
@@ -66,9 +66,11 @@ fn assert(vm: &mut Vm, args: Args) -> Res<()> {
 fn error(vm: &mut Vm, args: Args) -> Res<()> {
     let level = vm.opt_int(args, 1, 1)?;
     let mut value = vm.arg(args, 0);
-    if let (Value::Str(id), 1..) = (value, level) {
+    // Numbers become texts too, as everywhere that Luau wants a text.
+    if let (Value::Str(_) | Value::Number(_), 1..) = (value, level) {
+        let message = vm.check_str(args, 0)?;
         let mut text = vm.where_(level as usize).into_bytes();
-        text.extend_from_slice(vm.heap.bytes(id));
+        text.extend_from_slice(vm.heap.bytes(message));
         value = Value::Str(vm.heap.string(&text));
     }
     Err(vm.error_value(value))
@@ -171,7 +173,7 @@ fn setmetatable(vm: &mut Vm, args: Args) -> Res<()> {
     }
     let object = vm.heap.tables.get_mut(table);
     if object.readonly {
-        return Err(vm.error("attempt to modify a readonly table"));
+        return Err(vm.engine_error("attempt to modify a readonly table"));
     }
     object.meta = meta;
     vm.ret(Value::Table(table));
@@ -319,18 +321,7 @@ fn tonumber(vm: &mut Vm, args: Args) -> Res<()> {
     if !(2..=36).contains(&base) {
         return Err(vm.arg_error(1, "base out of range"));
     }
-    let text = String::from_utf8_lossy(vm.heap.bytes(text)).trim().to_ascii_lowercase();
-    let (negative, digits) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, text.strip_prefix('+').unwrap_or(&text)),
-    };
-    let digits = if base == 16 { digits.strip_prefix("0x").unwrap_or(digits) } else { digits };
-    let valid = !digits.is_empty() && digits.chars().all(|c| c.is_digit(base as u32));
-    let value = valid.then(|| {
-        let n = u64::from_str_radix(digits, base as u32).unwrap_or(u64::MAX);
-        // Like C's strtoull, which wraps negative numbers around.
-        (if negative { n.wrapping_neg() } else { n }) as f64
-    });
+    let value = crate::number::parse_in_base(vm.heap.bytes(text), base as u32);
     vm.ret(value.map_or(Value::Nil, Value::Number));
     Ok(())
 }

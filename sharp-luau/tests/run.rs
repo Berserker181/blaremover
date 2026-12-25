@@ -48,6 +48,8 @@ fn prints() {
     let cases = [
         ("print(1, 0.1, 1e100, -0, 1/0, 2^53)", "1\t0.1\t1e+100\t-0\tinf\t9007199254740992\n"),
         ("print(7 // 2, -7 // 2, -7 % 3, 7 / 2)", "3\t-4\t2\t3.5\n"),
+        // Luau's remainder is a - floor(a / b) * b, whatever that loses.
+        ("print(5 % math.huge, 1e300 % 255, -0 % 3)", "nan\t0\t0\n"),
         ("print('a' .. 1, #'abc', 'x' < 'y', '10' + 5)", "a1\t3\ttrue\t15\n"),
         ("local t = { 1, 2, a = 3 } for k, v in t do print(k, v) end", "1\t1\n2\t2\na\t3\n"),
         ("local x = 5 print(`x is {x}`, if x > 3 then 'big' else 'small')", "x is 5\tbig\n"),
@@ -179,21 +181,4 @@ fn values_pass_in_and_out() {
     assert_eq!(results[0], Value::Number(2.0));
     assert_eq!(vm.to_bytes(results[1]).expect("text"), b"hi!");
     assert_eq!(results[2..], [Value::Nil, Value::Bool(true)]);
-}
-
-/// Mistakes of ours that nobody has corrected yet: the script, what Luau prints, and what we print. When one of these
-/// fails because we print the same as Luau, move it to `prints`.
-#[test]
-fn known_differences_from_luau() {
-    // Luau works out a % b as a - floor(a / b) * b.
-    let cases = [
-        ("print(5 % math.huge)", "nan\n", "5\n"),
-        ("print(1e300 % 255)", "0\n", "210\n"),
-        ("print(-0.0 % 3)", "0\n", "-0\n"),
-    ];
-    for (source, luau, ours) in cases {
-        let got = run(source);
-        assert_ne!(got.as_deref(), Ok(luau), "{source}: right now, so take it off this list");
-        assert_eq!(got.as_deref(), Ok(ours), "{source}");
-    }
 }

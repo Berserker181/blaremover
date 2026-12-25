@@ -80,10 +80,13 @@ pub enum Op {
         b: u8,
         c: u8,
     },
-    /// Prepares `b:k()`: the function goes to `a` and the object after it.
+    /// Prepares `b:k()`, whose arguments are already in place: the function
+    /// goes to `a` and the object after it. With `multi`, the arguments end
+    /// where the last multi-value instruction left them.
     Method {
         a: u8,
         b: u8,
+        multi: bool,
         k: u32,
     },
     Arith {

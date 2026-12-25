@@ -209,6 +209,24 @@ impl Table {
         }
     }
 
+    /// Makes the list part at least `size` long, with `nil` where nothing is.
+    pub(crate) fn grow_list(&mut self, size: usize) {
+        let old = self.array.len();
+        if size <= old {
+            return;
+        }
+        self.array.resize(size, Value::Nil);
+        for entry in 0..self.entries.len() {
+            if let (Value::Number(n), value) = self.entries[entry] {
+                if let Some(index) = array_index(n).filter(|index| (old..size).contains(index)) {
+                    self.array[index] = value;
+                    self.entries[entry].1 = Value::Nil;
+                }
+            }
+        }
+        self.absorb_following();
+    }
+
     fn is_mostly_cleared(&self) -> bool {
         self.array.iter().filter(|v| !v.is_nil()).count() * 4 < self.array.len()
     }

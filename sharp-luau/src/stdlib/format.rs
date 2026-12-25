@@ -1,7 +1,7 @@
 //! `string.format`, with the conversions of C's `printf`.
 
 use crate::value::Value;
-use crate::vm::{Args, Res, Vm};
+use crate::vm::{c_text, Args, Res, Vm};
 
 #[derive(Default)]
 struct Spec {
@@ -85,13 +85,17 @@ pub(super) fn format(vm: &mut Vm, args: Args) -> Res<()> {
             }
             b's' => {
                 let text = vm.check_str(args, arg)?;
-                let text = vm.heap.bytes(text);
+                let mut text = vm.heap.bytes(text);
+                // Luau hands a text that has to be changed on to C, where it ends at a zero byte.
+                if spec.precision.is_some() || (!spec.is_plain() && text.len() < 100) {
+                    text = c_text(text);
+                }
                 let text = &text[..text.len().min(spec.precision.unwrap_or(usize::MAX))];
                 spec.pad(&mut out, "", text, false);
             }
             b'*' => return Err(vm.error("'%*' does not take a form")),
             other => {
-                return Err(vm.error(format!("invalid option '%{}' to 'format'", char::from(other))));
+                return Err(vm.error([b"invalid option '%", c_text(&[other]), b"' to 'format'"].concat()));
             }
         }
     }
@@ -127,6 +131,11 @@ pub(crate) fn count_values(template: &[u8]) -> Result<usize, String> {
 }
 
 impl Spec {
+    /// Whether nothing stands between the `%` and the conversion.
+    fn is_plain(&self) -> bool {
+        !(self.left || self.plus || self.space || self.alternate || self.zero) && self.width == 0
+    }
+
     /// Parses the flags, width and precision between `%` and the conversion.
     fn parse(template: &[u8], at: &mut usize) -> Result<Self, &'static str> {
         let mut spec = Spec::default();

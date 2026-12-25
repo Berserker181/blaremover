@@ -11,6 +11,7 @@ use crate::code::*;
 use crate::diag::{Diagnostic, Severity, Span};
 use crate::heap::Heap;
 use crate::value::Value;
+use crate::vm::arithmetic;
 
 const MAX_REGISTERS: usize = 250;
 /// Values of a table constructor stored per instruction.
@@ -18,10 +19,12 @@ const LIST_BATCH: usize = 32;
 
 type Res<T> = Result<T, Box<Diagnostic>>;
 
-pub fn compile(ast: &Ast, source: Rc<Source>, heap: &mut Heap) -> Res<Rc<Proto>> {
+pub fn compile(ast: &Ast, source: Rc<Source>, heap: &mut Heap, optimize: bool) -> Res<Rc<Proto>> {
     let mut compiler = Compiler {
         locals: &ast.locals,
         homes: vec![(usize::MAX, 0); ast.locals.len()],
+        known: HashMap::new(),
+        optimize,
         functions: Vec::new(),
         source,
         heap,
@@ -36,6 +39,18 @@ enum ConstantKey {
     Number(u64),
     Str(Rc<[u8]>),
 }
+
+/// A value that is known before the script runs.
+#[derive(Clone, PartialEq)]
+enum Known {
+    Nil,
+    Bool(bool),
+    Number(f64),
+    Str(Rc<[u8]>),
+}
+
+/// Luau doesn't work out longer texts in advance.
+const LONGEST_KNOWN_TEXT: usize = 4096;
 
 #[derive(Default)]
 struct FunctionState {
@@ -63,6 +78,9 @@ struct Compiler<'a> {
     locals: &'a [Local],
     /// The function depth and register each local was given.
     homes: Vec<(usize, u8)>,
+    /// Locals that never change and whose value is known already. Empty without `optimize`.
+    known: HashMap<LocalId, Known>,
+    optimize: bool,
     functions: Vec<FunctionState>,
     source: Rc<Source>,
     heap: &'a mut Heap,
@@ -295,6 +313,14 @@ impl Compiler<'_> {
                 let first = self.values_to(values, vars.len())?;
                 for (offset, var) in vars.iter().enumerate() {
                     self.bind(*var, first + offset as u8);
+                    if self.optimize && !self.locals[*var].assigned {
+                        let value = match values.get(offset) {
+                            Some(value) => self.known(value),
+                            None if values.last().is_some_and(Expr::is_multi) => None,
+                            None => Some(Known::Nil),
+                        };
+                        self.known.extend(value.map(|value| (*var, value)));
+                    }
                 }
             }
             StatKind::LocalFunction { var, func } => {
@@ -548,8 +574,14 @@ impl Compiler<'_> {
         }
         let places = targets.iter().map(|t| self.target(t, true)).collect::<Res<Vec<_>>>()?;
         let first = self.values_to(values, targets.len())?;
-        for (offset, place) in places.iter().enumerate().rev() {
-            self.store(place, first + offset as u8)?;
+        let depth = self.functions.len() - 1;
+        // From left to right, with the function's own locals last, as they can't be seen by a metamethod.
+        for own in [false, true] {
+            for (place, from) in places.iter().zip(first..) {
+                if own == matches!(place.kind, TargetKind::Local(id) if self.homes[id].0 == depth) {
+                    self.store(place, from)?;
+                }
+            }
         }
         self.f().top = top;
         Ok(())
@@ -656,6 +688,77 @@ impl Compiler<'_> {
         Ok(())
     }
 
+    // --------------------------------------------------------- known values
+
+    /// The value of an expression, if Luau's compiler knows it at level 1. This only has to be right for powers, the one
+    /// operation that gives something else when a value is known. Not covered: fields of constant tables.
+    fn known(&self, expr: &Expr) -> Option<Known> {
+        let truthy = |value: &Known| !matches!(value, Known::Nil | Known::Bool(false));
+        Some(match &expr.kind {
+            ExprKind::Nil => Known::Nil,
+            ExprKind::Bool(value) => Known::Bool(*value),
+            ExprKind::Number(n) => Known::Number(*n),
+            ExprKind::Str(text) => Known::Str(text.clone()),
+            ExprKind::Local(id) => self.known.get(id)?.clone(),
+            ExprKind::Group(inner) => self.known(inner)?,
+            ExprKind::Unary(op, operand) => match (op, self.known(operand)?) {
+                (UnOp::Not, value) => Known::Bool(!truthy(&value)),
+                (UnOp::Neg, Known::Number(n)) => Known::Number(-n),
+                (UnOp::Len, Known::Str(text)) => Known::Number(text.len() as f64),
+                _ => return None,
+            },
+            ExprKind::Binary(op, left, right) => {
+                let left = self.known(left)?;
+                match op {
+                    BinOp::And if !truthy(&left) => return Some(left),
+                    BinOp::Or if truthy(&left) => return Some(left),
+                    _ => {}
+                }
+                let right = self.known(right)?;
+                match (op, &left, &right) {
+                    (BinOp::And | BinOp::Or, ..) => right,
+                    (BinOp::Eq, ..) => Known::Bool(left == right),
+                    (BinOp::Ne, ..) => Known::Bool(left != right),
+                    (BinOp::Concat, Known::Str(a), Known::Str(b)) if a.len() + b.len() <= LONGEST_KNOWN_TEXT => {
+                        Known::Str([&**a, &**b].concat().into())
+                    }
+                    (_, Known::Number(a), Known::Number(b)) => match op {
+                        BinOp::Lt => Known::Bool(a < b),
+                        BinOp::Le => Known::Bool(a <= b),
+                        BinOp::Gt => Known::Bool(a > b),
+                        BinOp::Ge => Known::Bool(a >= b),
+                        _ => Known::Number(arithmetic(arithmetic_op(*op)?, *a, *b)),
+                    },
+                    _ => return None,
+                }
+            }
+            ExprKind::IfElse(parts) => {
+                let [cond, yes, no] = &**parts;
+                self.known(if truthy(&self.known(cond)?) { yes } else { no })?
+            }
+            ExprKind::Interp(strings, values) => {
+                let mut text = strings.first()?.to_vec();
+                for (value, after) in values.iter().zip(&strings[1..]) {
+                    let Known::Str(value) = self.known(value)? else { return None };
+                    text.extend_from_slice(&value);
+                    text.extend_from_slice(after);
+                }
+                if text.len() > LONGEST_KNOWN_TEXT {
+                    return None;
+                }
+                Known::Str(text.into())
+            }
+            _ => return None,
+        })
+    }
+
+    fn known_number(&self, expr: &Expr) -> Option<f64> {
+        match self.known(expr) {
+            Some(Known::Number(n)) if self.optimize => Some(n),
+            _ => None,
+        }
+    }
+
     // ----------------------------------------------------------- expressions
 
     /// Evaluates to some register: a local's own, or a new temporary.
@@ -671,18 +774,15 @@ impl Compiler<'_> {
     }
 
     fn arith(&mut self, op: BinOp, a: u8, b: u8, right: &Expr, position: u32) -> Res<()> {
-        let op = match op {
-            BinOp::Add => Arith::Add,
-            BinOp::Sub => Arith::Sub,
-            BinOp::Mul => Arith::Mul,
-            BinOp::Div => Arith::Div,
-            BinOp::FloorDiv => Arith::FloorDiv,
-            BinOp::Mod => Arith::Mod,
-            BinOp::Pow => Arith::Pow,
-            _ => unreachable!("{op:?} is not arithmetic"),
+        let op = arithmetic_op(op).expect("only arithmetic is compiled here");
+        let constant = match right.kind {
+            // A known exponent can change the result, so it has to be known exactly where Luau knows it.
+            _ if op == Arith::Pow => self.known_number(right),
+            ExprKind::Number(n) => Some(n),
+            _ => None,
         };
-        let compiled = match right.kind {
-            ExprKind::Number(n) => {
+        let compiled = match constant {
+            Some(n) => {
                 let k = self.constant(ConstantKey::Number(n.to_bits()));
                 Op::ArithK { op, a, b, k }
             }
@@ -798,6 +898,11 @@ impl Compiler<'_> {
                     parts.push(rest);
                     self.concat(&parts, dst, expr.span.start)?;
                 }
+                BinOp::Pow if self.known_number(expr).is_some() => {
+                    let n = self.known_number(expr).unwrap_or_default();
+                    let k = self.constant(ConstantKey::Number(n.to_bits()));
+                    self.emit(Op::LoadK { a: dst, k });
+                }
                 _ => {
                     let b = self.any(left)?;
                     self.arith(*op, dst, b, right, expr.span.start)?;
@@ -814,6 +919,7 @@ impl Compiler<'_> {
             }
             ExprKind::Interp(strings, values) => {
                 let first = self.top() as u8;
+                let mut parts = Vec::with_capacity(values.len());
                 for (index, text) in strings.iter().enumerate() {
                     if !text.is_empty() || index == 0 {
                         let a = self.allocate(1)?;
@@ -823,9 +929,13 @@ impl Compiler<'_> {
                     if let Some(value) = values.get(index) {
                         let a = self.allocate(1)?;
                         self.expr_to(value, a)?;
-                        self.position = value.span.start;
-                        self.emit(Op::ToString { a });
+                        parts.push((a, value.span.start));
                     }
+                }
+                // Only once all values are there does any `__tostring` run.
+                for (a, position) in parts {
+                    self.position = position;
+                    self.emit(Op::ToString { a });
                 }
                 let n = self.top() as u8 - first;
                 self.emit(Op::Concat { a: dst, b: first, n });
@@ -868,6 +978,10 @@ impl Compiler<'_> {
         let top = self.top();
         let mut stored = 0;
         for (index, item) in items.iter().enumerate() {
+            // A later item wins over an earlier one with the same key, so the positional ones can't wait any longer.
+            if !matches!(item, TableItem::Positional(_)) || self.top() - top == LIST_BATCH {
+                stored += self.store_list(dst, top, stored);
+            }
             match item {
                 TableItem::Positional(value) => {
                     if index + 1 == items.len() && value.is_multi() {
@@ -878,12 +992,6 @@ impl Compiler<'_> {
                     }
                     let register = self.allocate(1)?;
                     self.expr_to(value, register)?;
-                    let waiting = self.top() - top;
-                    if waiting == LIST_BATCH {
-                        self.emit(Op::SetList { a: dst, b: top as u8, n: waiting as u8, start: stored + 1 });
-                        stored += waiting as u32;
-                        self.f().top = top;
-                    }
                 }
                 TableItem::Named(name, span, value) => {
                     let temps = self.top();
@@ -903,12 +1011,18 @@ impl Compiler<'_> {
                 }
             }
         }
-        let waiting = self.top() - top;
-        if waiting > 0 {
-            self.emit(Op::SetList { a: dst, b: top as u8, n: waiting as u8, start: stored + 1 });
-        }
-        self.f().top = top;
+        self.store_list(dst, top, stored);
         Ok(())
+    }
+
+    /// Stores the values from register `first` on, after the `stored` ones that the list already has.
+    fn store_list(&mut self, list: u8, first: usize, stored: u32) -> u32 {
+        let waiting = self.top() - first;
+        if waiting > 0 {
+            self.emit(Op::SetList { a: list, b: first as u8, n: waiting as u8, start: stored + 1 });
+            self.f().top = first;
+        }
+        waiting as u32
     }
 
     /// Compiles a call. Results go to the top of the stack, and the first one
@@ -928,19 +1042,16 @@ impl Compiler<'_> {
             _ => top,
         };
         let a = self.allocate(1)?;
-        let position = match &call.method {
-            Some((name, span)) => {
+        let object = match &call.method {
+            Some(_) => {
                 let object = self.any(&call.func)?;
-                let k = self.string(name.as_bytes());
                 self.f().top = base + 1;
                 self.allocate(1)?;
-                self.position = span.start;
-                self.emit(Op::Method { a, b: object, k });
-                span.start
+                object
             }
             None => {
                 self.expr_to(&call.func, a)?;
-                focus(&call.func).start
+                a
             }
         };
         let first_arg = self.top();
@@ -948,6 +1059,16 @@ impl Compiler<'_> {
         if args != MULTI {
             args += (first_arg - base - 1) as u8;
         }
+        let position = match &call.method {
+            // The arguments come first, so an object without the method is noticed only after them.
+            Some((name, span)) => {
+                let k = self.string(name.as_bytes());
+                self.position = span.start;
+                self.emit(Op::Method { a, b: object, multi: args == MULTI, k });
+                span.start
+            }
+            None => focus(&call.func).start,
+        };
         // Room for the results.
         if results != MULTI {
             self.f().top = base;
@@ -1033,6 +1154,19 @@ impl Compiler<'_> {
         self.f().top = top;
         Ok(jumps)
     }
+}
+
+fn arithmetic_op(op: BinOp) -> Option<Arith> {
+    Some(match op {
+        BinOp::Add => Arith::Add,
+        BinOp::Sub => Arith::Sub,
+        BinOp::Mul => Arith::Mul,
+        BinOp::Div => Arith::Div,
+        BinOp::FloorDiv => Arith::FloorDiv,
+        BinOp::Mod => Arith::Mod,
+        BinOp::Pow => Arith::Pow,
+        _ => return None,
+    })
 }
 
 struct Target {

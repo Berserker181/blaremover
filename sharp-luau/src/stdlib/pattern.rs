@@ -183,10 +183,10 @@ impl<'a> Matcher<'a> {
                     p = end;
                 }
                 (b'%', digit @ b'0'..=b'9') => {
-                    let text = self.earlier_capture(digit)?;
-                    if !self.source[s..].starts_with(text) {
+                    let Some(text) = self.earlier_capture(digit)?.filter(|text| self.source[s..].starts_with(text))
+                    else {
                         return Ok(None);
-                    }
+                    };
                     (s, p) = (s + text.len(), p + 2);
                 }
                 _ => {
@@ -342,11 +342,12 @@ impl<'a> Matcher<'a> {
     }
 
     /// The text of the capture that `%1` to `%9` refer back to.
-    fn earlier_capture(&self, digit: u8) -> Matched<&'a [u8]> {
+    fn earlier_capture(&self, digit: u8) -> Matched<Option<&'a [u8]>> {
         let number = usize::from(digit - b'0');
         match number.checked_sub(1).and_then(|index| self.captures.get(index)) {
-            Some((at, Length::Closed(length))) => Ok(&self.source[*at..at + length]),
-            Some((_, Length::Position)) => Ok(&[]),
+            Some((at, Length::Closed(length))) => Ok(Some(&self.source[*at..at + length])),
+            // A place in the text has no length, so nothing is equal to it.
+            Some((_, Length::Position)) => Ok(None),
             _ => failure(format!("invalid capture index %{number}")),
         }
     }

@@ -165,6 +165,12 @@ pub(super) fn pack(vm: &mut Vm, args: Args) -> Res<()> {
         vm.check_allocation(out.len() + size)?;
         out.resize(out.len() + item.padding, 0);
         arg += 1;
+        if arg == args.count && !matches!(item.kind, Kind::Padding | Kind::Align | Kind::Nothing) {
+            // Luau puts a nil of its own after the arguments, and reads it.
+            let is_text = matches!(item.kind, Kind::Chars | Kind::Prefixed | Kind::Terminated);
+            let expected = if is_text { "string" } else { "number" };
+            return Err(vm.arg_error(arg, &format!("{expected} expected, got nil")));
+        }
         match item.kind {
             Kind::Signed => {
                 let n = vm.check_number(args, arg)? as i64;

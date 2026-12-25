@@ -112,6 +112,14 @@ pub(crate) struct Exec {
     unyieldable: u32,
 }
 
+/// The longest message that Luau gives an error of its own.
+const LONGEST_MESSAGE: usize = 511;
+
+/// The part of a text that Luau's messages show: they end at a zero byte.
+pub(crate) fn c_text(bytes: &[u8]) -> &[u8] {
+    bytes.split(|&b| b == 0).next().unwrap_or_default()
+}
+
 impl Exec {
     fn live_top(&self) -> usize {
         self.frames.last().map_or(self.top, |f| f.top)
@@ -209,6 +217,7 @@ pub struct Vm {
     limits: Limits,
     pub(crate) steps_left: u64,
     pub(crate) random: u64,
+    optimize: bool,
     pub(crate) started: std::time::Instant,
     output: Box<dyn Write>,
 }
@@ -255,11 +264,18 @@ impl Vm {
             steps_left: limits.steps,
             limits,
             random: 0,
+            optimize: true,
             started: std::time::Instant::now(),
             output: Box::new(std::io::stdout()),
         };
         crate::stdlib::install(&mut vm);
         vm
+    }
+
+    /// Whether scripts that are loaded from now on are compiled like Luau's levels 1 and 2 do it (the normal way), or
+    /// like level 0. The only difference is in powers, where Luau itself gives other results without this.
+    pub fn set_optimize(&mut self, optimize: bool) {
+        self.optimize = optimize;
     }
 
     /// Sends what scripts print somewhere other than standard output.
@@ -290,7 +306,7 @@ impl Vm {
             return Err(parsed.errors);
         }
         let source = Rc::new(Source { name: name.into(), lines: LineMap::new(source) });
-        let proto = compile(&parsed.ast, source, &mut self.heap).map_err(|e| vec![*e])?;
+        let proto = compile(&parsed.ast, source, &mut self.heap, self.optimize).map_err(|e| vec![*e])?;
         let function = Function::Lua { proto, upvalues: Box::default(), env };
         Ok(Value::Function(self.heap.function(function)))
     }
@@ -315,7 +331,7 @@ impl Vm {
         if self.native_depth >= MAX_NATIVE_DEPTH {
             // The first error handler gets some room to work with.
             if self.handling_errors == 0 {
-                return Err(self.error("C stack overflow"));
+                return Err(self.engine_error("C stack overflow"));
             }
             if self.native_depth >= MAX_NATIVE_DEPTH + MAX_NATIVE_DEPTH / 8 {
                 let message = Value::Str(self.heap.string(b"error in error handling"));
@@ -354,14 +370,29 @@ impl Vm {
         Box::new(LuaError { value, fatal: false, handled: false, traceback: Vec::new() })
     }
 
+    /// An error of Luau's own, such as a wrong operand. If a library function
+    /// caused it, as `table.sort` does with `<`, it has no place.
+    pub(crate) fn engine_error(&mut self, message: impl AsRef<[u8]>) -> Box<LuaError> {
+        match self.x.frames.last() {
+            Some(frame) if frame.kind != FrameKind::Lua => {
+                let message = message.as_ref();
+                let value = self.heap.string(&message[..message.len().min(LONGEST_MESSAGE)]);
+                self.error_value(Value::Str(value))
+            }
+            _ => self.error(message),
+        }
+    }
+
     /// An error message, prefixed with the script position it arose at.
-    pub(crate) fn error(&mut self, message: impl AsRef<str>) -> Box<LuaError> {
-        let place = self.where_(match self.x.frames.last() {
-            Some(frame) if frame.kind != FrameKind::Lua => 1,
-            _ => 0,
-        });
-        let text = format!("{place}{}", message.as_ref());
-        let value = Value::Str(self.heap.string(text.as_bytes()));
+    pub(crate) fn error(&mut self, message: impl AsRef<[u8]>) -> Box<LuaError> {
+        let native = self.x.frames.last().is_some_and(|frame| frame.kind != FrameKind::Lua);
+        let mut text = self.where_(usize::from(native)).into_bytes();
+        let message = message.as_ref();
+        // Luau writes a message into a buffer of this size. The place shares
+        // the buffer unless a library function made the message.
+        let room = LONGEST_MESSAGE - if native { 0 } else { text.len().min(LONGEST_MESSAGE) };
+        text.extend_from_slice(&message[..message.len().min(room)]);
+        let value = Value::Str(self.heap.string(&text));
         self.error_value(value)
     }
 
@@ -423,22 +454,34 @@ impl Vm {
     fn arith_error(&mut self, op: &str, a: Value, b: Value) -> Box<LuaError> {
         let (a, b) = (self.describe_type(a), self.describe_type(b));
         if a == b {
-            self.error(format!("attempt to perform arithmetic ({op}) on {a}"))
+            self.engine_error(format!("attempt to perform arithmetic ({op}) on {a}"))
         } else {
-            self.error(format!("attempt to perform arithmetic ({op}) on {a} and {b}"))
+            self.engine_error(format!("attempt to perform arithmetic ({op}) on {a} and {b}"))
         }
+    }
+
+    /// Like `index`, but keeps the values from `start` to the end of the last
+    /// multi-value instruction, which a metamethod could overwrite.
+    fn index_beside(&mut self, object: Value, key: Value, start: usize) -> Res<Value> {
+        let (kept, end) = (self.pinned.len(), self.x.top);
+        self.pinned.extend_from_slice(&self.x.stack[start..end]);
+        let value = self.index(object, key);
+        self.x.stack[start..end].copy_from_slice(&self.pinned[kept..]);
+        self.pinned.truncate(kept);
+        value
     }
 
     fn index_error(&mut self, object: Value, key: Value) -> Box<LuaError> {
         let object = self.describe_type(object);
         match key {
             Value::Str(id) if self.heap.bytes(id).len() <= 64 => {
-                let key = String::from_utf8_lossy(self.heap.bytes(id)).into_owned();
-                self.error(format!("attempt to index {object} with '{key}'"))
+                let key = c_text(self.heap.bytes(id));
+                let message = [b"attempt to index ", object.as_bytes(), b" with '", key, b"'"].concat();
+                self.engine_error(message)
             }
             _ => {
                 let key = self.describe_type(key);
-                self.error(format!("attempt to index {object} with {key}"))
+                self.engine_error(format!("attempt to index {object} with {key}"))
             }
         }
     }
@@ -448,7 +491,7 @@ impl Vm {
     fn reserve_stack(&mut self, size: usize) -> Res<()> {
         if size > self.x.stack.len() {
             if size > MAX_STACK + self.handling_errors * 10_000 {
-                return Err(self.error("stack overflow"));
+                return Err(self.engine_error("stack overflow"));
             }
             self.x.stack.resize((size + 64).max(self.x.stack.len() * 3 / 2).min(size + MAX_STACK / 8), Value::Nil);
         }
@@ -611,7 +654,7 @@ impl Vm {
             }
             object = handler;
         }
-        Err(self.error("'__index' chain too long; possible loop"))
+        Err(self.engine_error("'__index' chain too long; possible loop"))
     }
 
     /// `object[key] = value`, with `__newindex`.
@@ -647,19 +690,19 @@ impl Vm {
             }
             object = handler;
         }
-        Err(self.error("'__newindex' chain too long; possible loop"))
+        Err(self.engine_error("'__newindex' chain too long; possible loop"))
     }
 
     /// Stores without metamethods, but refuses bad keys and frozen tables.
     pub(crate) fn checked_raw_set(&mut self, table: TableId, key: Value, value: Value) -> Res<()> {
         if self.heap.tables.get(table).readonly {
-            return Err(self.error("attempt to modify a readonly table"));
+            return Err(self.engine_error("attempt to modify a readonly table"));
         }
         match key {
-            Value::Nil => return Err(self.error("table index is nil")),
-            Value::Number(n) if n.is_nan() => return Err(self.error("table index is NaN")),
+            Value::Nil => return Err(self.engine_error("table index is nil")),
+            Value::Number(n) if n.is_nan() => return Err(self.engine_error("table index is NaN")),
             Value::Vector(v) if v.iter().any(|c| c.is_nan()) => {
-                return Err(self.error("table index contains NaN"));
+                return Err(self.engine_error("table index contains NaN"));
             }
             _ => {}
         }
@@ -693,7 +736,8 @@ impl Vm {
                     Arith::Sub => Some(|x, y| x - y),
                     Arith::Mul => Some(|x, y| x * y),
                     Arith::Div => Some(|x, y| x / y),
-                    Arith::FloorDiv => Some(|x, y| (x / y).floor()),
+                    // Luau works this one out with doubles.
+                    Arith::FloorDiv => Some(|x, y| (f64::from(x) / f64::from(y)).floor() as f32),
                     _ => None,
                 };
                 if let Some(apply) = apply {
@@ -738,7 +782,7 @@ impl Vm {
         if !handler.is_nil() {
             let result = self.call_one(handler, &[value])?;
             if !matches!(result, Value::Number(_)) {
-                return Err(self.error("'__len' must return a number"));
+                return Err(self.engine_error("'__len' must return a number"));
             }
             return Ok(result);
         }
@@ -746,7 +790,7 @@ impl Vm {
             Value::Table(id) => Ok(Value::Number(self.heap.tables.get(id).len() as f64)),
             _ => {
                 let kind = self.describe_type(value);
-                Err(self.error(format!("attempt to get length of a {kind} value")))
+                Err(self.engine_error(format!("attempt to get length of a {kind} value")))
             }
         }
     }
@@ -799,7 +843,7 @@ impl Vm {
             }
         }
         let (a, b) = (self.describe_type(a), self.describe_type(b));
-        Err(self.error(format!("attempt to compare {a} {symbol} {b}")))
+        Err(self.engine_error(format!("attempt to compare {a} {symbol} {b}")))
     }
 
     fn compare(&mut self, op: Cmp, a: Value, b: Value) -> Res<bool> {
@@ -843,7 +887,7 @@ impl Vm {
                 }
                 if handler.is_nil() {
                     let (a, b) = (self.describe_type(left), self.describe_type(right));
-                    return Err(self.error(format!("attempt to concatenate {a} with {b}")));
+                    return Err(self.engine_error(format!("attempt to concatenate {a} with {b}")));
                 }
                 right = self.call_one(handler, &[left, right])?;
             }
@@ -890,7 +934,7 @@ impl Vm {
         let mut at = at;
         loop {
             if self.x.frames.len() >= MAX_FRAMES + self.handling_errors * 200 {
-                return Err(self.error("stack overflow"));
+                return Err(self.engine_error("stack overflow"));
             }
             self.steps_left = match self.steps_left.checked_sub(1) {
                 Some(left) => left,
@@ -946,10 +990,10 @@ impl Vm {
                 Native::Yield => {
                     self.x.frames.push(frame);
                     if self.current.is_none() {
-                        return Err(self.error("attempt to yield from outside a coroutine"));
+                        return Err(self.engine_error("attempt to yield from outside a coroutine"));
                     }
                     if self.x.unyieldable > 0 {
-                        return Err(self.error("attempt to yield across metamethod/C-call boundary"));
+                        return Err(self.engine_error("attempt to yield across metamethod/C-call boundary"));
                     }
                     let values = &self.x.stack[at + 1..at + 1 + args];
                     self.results.extend_from_slice(values);
@@ -1006,18 +1050,13 @@ impl Vm {
         });
         if let (Some(Value::Str(name)), Value::Nil) = (method, function) {
             let object = self.describe_type(self.x.stack[at + 1]);
-            let name = String::from_utf8_lossy(self.heap.bytes(name)).into_owned();
-            return self.error(format!("attempt to call missing method '{name}' of {object}"));
+            let name = c_text(self.heap.bytes(name));
+            let message = [b"attempt to call missing method '", name, b"' of ", object.as_bytes()].concat();
+            return self.engine_error(message);
         }
         let kind = self.describe_type(function);
         let message = format!("attempt to call a {kind} value");
-        match self.x.frames.last() {
-            Some(frame) if frame.kind != FrameKind::Lua => {
-                let message = Value::Str(self.heap.string(message.as_bytes()));
-                self.error_value(message)
-            }
-            _ => self.error(message),
-        }
+        self.engine_error(message)
     }
 
     fn enter(&mut self, mut frame: Frame, proto: Rc<Proto>, args: usize) -> Res<()> {
@@ -1329,10 +1368,14 @@ impl Vm {
                         save!();
                         self.set_index(reg!(a), reg!(b), reg!(c))?;
                     }
-                    Op::Method { a, b, k } => {
+                    Op::Method { a, b, multi, k } => {
                         save!();
                         let object = reg!(b);
-                        let method = self.index(object, constant!(k))?;
+                        let method = if multi {
+                            self.index_beside(object, constant!(k), base + a as usize + 2)?
+                        } else {
+                            self.index(object, constant!(k))?
+                        };
                         reg!(a) = method;
                         reg!(a + 1) = object;
                     }
@@ -1348,7 +1391,11 @@ impl Vm {
                     Op::ArithK { op, a, b, k } => {
                         let (x, y) = (reg!(b), constant!(k));
                         if let (Value::Number(x), Value::Number(y)) = (x, y) {
-                            reg!(a) = Value::Number(arithmetic(op, x, y));
+                            let result = match op {
+                                Arith::Pow => power_by_constant(x, y),
+                                _ => arithmetic(op, x, y),
+                            };
+                            reg!(a) = Value::Number(result);
                         } else {
                             save!();
                             reg!(a) = self.arith(op, x, y)?;
@@ -1503,7 +1550,9 @@ impl Vm {
                             let value = reg!(a + offset);
                             let Some(n) = self.to_number(value) else {
                                 let kind = self.describe_type(value);
-                                return Err(self.error(format!("invalid 'for' {what} (number expected, got {kind})")));
+                                return Err(
+                                    self.engine_error(format!("invalid 'for' {what} (number expected, got {kind})"))
+                                );
                             };
                             range[offset as usize] = n;
                             reg!(a + offset) = Value::Number(n);
@@ -1606,7 +1655,7 @@ impl Vm {
                         self.x.stack[at + offset] = results.get(offset).copied().unwrap_or(Value::Nil);
                     }
                     if self.x.stack[at].is_nil() {
-                        return Err(self.error("attempt to call a nil value"));
+                        return Err(self.engine_error("attempt to call a nil value"));
                     }
                     return Ok(());
                 }
@@ -1623,7 +1672,7 @@ impl Vm {
             _ => {}
         }
         let kind = self.describe_type(subject);
-        Err(self.error(format!("attempt to iterate over a {kind} value")))
+        Err(self.engine_error(format!("attempt to iterate over a {kind} value")))
     }
 
     /// `None` if the loop has to call an iterator function.
@@ -1697,35 +1746,32 @@ fn in_range(i: f64, limit: f64, step: f64) -> bool {
     }
 }
 
+/// Every calculation of the interpreter and of its compiler is done here.
 #[inline]
-fn arithmetic(op: Arith, a: f64, b: f64) -> f64 {
+pub(crate) fn arithmetic(op: Arith, a: f64, b: f64) -> f64 {
     match op {
         Arith::Add => a + b,
         Arith::Sub => a - b,
         Arith::Mul => a * b,
         Arith::Div => a / b,
         Arith::FloorDiv => (a / b).floor(),
-        Arith::Mod => modulo(a, b),
-        Arith::Pow => power(a, b),
+        // Not the exact remainder, which `a % b` is in Rust. This is how Luau defines it. When `a / b` is rounded or
+        // infinite, the two are far apart.
+        Arith::Mod => a - (a / b).floor() * b,
+        Arith::Pow => a.powf(b),
     }
 }
 
-/// The remainder with the sign of the divisor.
-fn modulo(a: f64, b: f64) -> f64 {
-    let r = a % b;
-    if r != 0.0 && (r < 0.0) != (b < 0.0) {
-        r + b
-    } else {
-        r
-    }
-}
-
-fn power(a: f64, b: f64) -> f64 {
-    if b == 2.0 {
+/// `a ^ exponent` for an exponent that the compiler knew. Luau takes shortcuts there, and they don't always give what
+/// `powf` gives: the square root of minus infinity is NaN, but minus infinity to the power 0.5 is infinity.
+fn power_by_constant(a: f64, exponent: f64) -> f64 {
+    if exponent == 2.0 {
         a * a
-    } else if b == 0.5 {
+    } else if exponent == 0.5 {
         a.sqrt()
+    } else if exponent == 3.0 {
+        a * a * a
     } else {
-        a.powf(b)
+        a.powf(exponent)
     }
 }

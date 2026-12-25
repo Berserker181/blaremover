@@ -35,7 +35,7 @@ pub(super) fn install(vm: &mut Vm) {
 
 fn check_writable(vm: &mut Vm, table: TableId) -> Res<()> {
     if vm.heap.tables.get(table).readonly {
-        return Err(vm.error("attempt to modify a readonly table"));
+        return Err(vm.engine_error("attempt to modify a readonly table"));
     }
     Ok(())
 }
@@ -171,9 +171,16 @@ fn move_(vm: &mut Vm, args: Args) -> Res<()> {
         check_writable(vm, target)?;
         let array = vm.heap.tables.get(target).array().len() as i64;
         if start > 0 && start - 1 <= array && start - 1 + count > MAX_SIZE as i64 {
-            return Err(vm.error("table overflow"));
+            return Err(vm.engine_error("table overflow"));
         }
+        // Luau makes room for all of them at once, which `#` can notice.
+        let end = (start - 1 + count) as usize;
+        let grows = start > 0 && start - 1 <= array && end as i64 > array;
         let size = vm.heap.tables.get(source).size().max(vm.heap.tables.get(target).size());
+        if grows {
+            vm.check_allocation(end * size_of::<Value>())?;
+            vm.heap.tables.get_mut(target).grow_list(end);
+        }
         if count > 32 && count / 2 > size as i64 {
             move_sparse(vm, source, target, from..=to, start);
         } else if start > to || start <= from || source != target {
@@ -271,7 +278,7 @@ fn create(vm: &mut Vm, args: Args) -> Res<()> {
         return Err(vm.arg_error(0, "size out of range"));
     };
     if size > MAX_SIZE {
-        return Err(vm.error("table overflow"));
+        return Err(vm.engine_error("table overflow"));
     }
     vm.check_allocation(size * size_of::<Value>())?;
     let table = vm.heap.table(Table::from_array(vec![vm.arg(args, 1); size]));

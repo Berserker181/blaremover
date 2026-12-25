@@ -19,7 +19,7 @@ runs plain Luau scripts.
 
 Usage:
   sharp-luau check [--json] [--strict] [--errors] PATH...
-  sharp-luau run [--steps N] [--memory MEGABYTES] FILE [ARGUMENT...]
+  sharp-luau run [--steps N] [--memory MEGABYTES] [--no-optimize] FILE [ARGUMENT...]
   sharp-luau rules
   sharp-luau serve [--port N]
   sharp-luau
@@ -36,6 +36,8 @@ check   Looks for mistakes without running anything. PATH is a script, a folder
 run     Runs a script. It has the language and its libraries, but no `game`.
           --steps    stop after this many loop rounds and calls (default no limit)
           --memory   the most memory that values may use (default 1024)
+          --no-optimize
+                     work out powers such as `x ^ 0.5` like Luau's level 0
 rules   Lists the rules. A line `--!nolint RULE` at the top of a script turns
         one off, and `--!nolint` all of them.
 
@@ -248,6 +250,7 @@ fn to_json(file: &str, lines: &LineMap, diagnostic: &Diagnostic) -> String {
 
 fn run(args: &[String]) -> Outcome {
     let mut limits = Limits::default();
+    let mut optimize = true;
     let mut rest = args.iter();
     let file = loop {
         let Some(arg) = rest.next() else { return Err("run needs a script".into()) };
@@ -258,6 +261,7 @@ fn run(args: &[String]) -> Outcome {
         match arg.as_str() {
             "--steps" => limits.steps = number("--steps")?,
             "--memory" => limits.memory = (number("--memory")?.min(1 << 20) as usize) << 20,
+            "--no-optimize" => optimize = false,
             option if option.starts_with("--") => return Err(format!("unknown option '{option}'")),
             path => break PathBuf::from(path),
         }
@@ -265,6 +269,7 @@ fn run(args: &[String]) -> Outcome {
     let source = read(&file)?;
     let name = file.display().to_string();
     let mut vm = Vm::with_limits(limits);
+    vm.set_optimize(optimize);
     enable_require(&mut vm);
     let function = match vm.load(&source, &name) {
         Ok(function) => function,

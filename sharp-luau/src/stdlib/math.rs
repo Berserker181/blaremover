@@ -18,7 +18,7 @@ pub(super) fn install(vm: &mut Vm) {
             ("clamp", clamp),
             ("cos", |vm, args| unary(vm, args, f64::cos)),
             ("cosh", |vm, args| unary(vm, args, f64::cosh)),
-            ("deg", |vm, args| unary(vm, args, |n| n * (180.0 / consts::PI))),
+            ("deg", |vm, args| unary(vm, args, |n| n / (consts::PI / 180.0))),
             ("exp", |vm, args| unary(vm, args, f64::exp)),
             ("floor", |vm, args| unary(vm, args, f64::floor)),
             ("fmod", |vm, args| binary(vm, args, |a, b| a % b)),

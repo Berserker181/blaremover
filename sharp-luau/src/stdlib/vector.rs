@@ -117,7 +117,7 @@ fn angle(vm: &mut Vm, args: Args) -> Res<()> {
     let (a, b) = pair(vm, args)?;
     let axis = if vm.arg(args, 2).is_nil() { None } else { Some(check(vm, args, 2)?) };
     let normal = cross(a, b);
-    let angle = f64::from(dot(normal, normal)).sqrt().atan2(f64::from(dot(a, b)));
+    let angle = f64::from(dot(normal, normal).sqrt()).atan2(f64::from(dot(a, b)));
     let is_negative = axis.is_some_and(|axis| dot(normal, axis) < 0.0);
     vm.ret_number(if is_negative { -angle } else { angle });
     Ok(())
