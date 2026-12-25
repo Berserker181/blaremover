@@ -167,12 +167,24 @@ fn read<'a>(script: &Script<'a>) -> Read<'a> {
     parse(script)
 }
 
+/// What was read takes about 20 times as much room as the text. The check needs it again after everything is learned,
+/// but in a large game reading a script twice costs less than keeping all of them: only the first ones are kept.
+const KEPT_TEXT: usize = 2 << 20;
+
+/// For each text, in order, whether what is read of it can stay.
+fn may_stay(kept: &mut usize, source: &str) -> bool {
+    *kept += source.len();
+    *kept <= KEPT_TEXT
+}
+
 /// Learns every script. `numbers` are the names of value objects that hold an asset number.
-fn learn<'a>(scripts: &[Script<'a>], numbers: &[&str]) -> (Vec<Read<'a>>, Game<'a>) {
-    let all = on_all_cores(scripts.iter().collect(), |script| {
+fn learn<'a>(scripts: &[Script<'a>], numbers: &[&str], keeps: bool) -> (Vec<Option<Read<'a>>>, Game<'a>) {
+    let mut kept = 0;
+    let work = scripts.iter().map(|script| (script, keeps && may_stay(&mut kept, script.source))).collect();
+    let all = on_all_cores(work, |(script, stays)| {
         let (parsed, file) = read(script);
         let learned = Arc::new(learn::learn(&parsed, file.clone()));
-        ((parsed, file), learned)
+        (stays.then_some((parsed, file)), learned)
     });
     let (reads, learned): (Vec<_>, Vec<Arc<Learned>>) = all.into_iter().unzip();
     let numbers: Set<String> = numbers.iter().map(|name| (*name).to_owned()).collect();
@@ -218,13 +230,13 @@ fn mistakes(source: &str) -> Vec<Mistake> {
 fn check_one<'a>(
     scripts: &[Script],
     index: usize,
-    (parsed, file): &Read<'a>,
+    (parsed, file): Read<'a>,
     mistakes: &[Mistake],
     game: &Game<'a>,
     asker: &Asker,
 ) -> Vec<Finding> {
-    let file = File { script: index, ..file.clone() };
-    let problems = checker::check(parsed, file, Some(game.ask(asker)));
+    let file = File { script: index, ..file };
+    let problems = checker::check(&parsed, file, Some(game.ask(asker)));
     let mut lines = Lines::default();
     let mut found: Vec<Finding> =
         problems.into_iter().map(|problem| finding(scripts, &mut lines, index, problem)).collect();
@@ -253,9 +265,10 @@ pub fn check(scripts: &[Script], numbers: &[&str]) -> Vec<Finding> {
 
 /// The same with the rules that are still being tried out, to measure them.
 pub fn check_with_all(scripts: &[Script], numbers: &[&str]) -> Vec<Finding> {
-    let (reads, game) = learn(scripts, numbers);
+    let (reads, game) = learn(scripts, numbers, true);
     let checked = on_all_cores(reads.into_iter().enumerate().collect(), |(index, read)| {
-        check_one(scripts, index, &read, &mistakes(scripts[index].source), &game, &Asker::new(&CHECK))
+        let read = read.unwrap_or_else(|| self::read(&scripts[index]));
+        check_one(scripts, index, read, &mistakes(scripts[index].source), &game, &Asker::new(&CHECK))
     });
     checked.into_iter().flatten().collect()
 }
@@ -277,7 +290,7 @@ fn apply(source: &str, finding: &Finding) -> Option<String> {
 /// Whether each finding can be fixed with its edits: the problem must be gone, nothing new may appear, and the
 /// script must still be readable. Each one is tried apart from the others.
 pub fn check_fixes(scripts: &[Script], numbers: &[&str], findings: &[&Finding]) -> Vec<bool> {
-    let (_, game) = learn(scripts, numbers);
+    let (_, game) = learn(scripts, numbers, false);
     on_all_cores(findings.to_vec(), |finding| {
         let index = finding.place.script;
         scripts.get(index).is_some_and(|script| check_fix(script, index, finding, &game))

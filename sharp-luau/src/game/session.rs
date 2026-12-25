@@ -24,7 +24,7 @@ use super::learn::{learn, Learned};
 use super::side::Runs;
 use super::util::Set;
 use super::whole::{changed, has_same_functions, kinds, number_cell, text_cell, Asker, Cell, Game, CHECK, FOLLOWS};
-use super::{check_fix, check_one, mistakes, on_all_cores, parse, read, Finding, Mistake, Read, Script, STACK};
+use super::{check_fix, check_one, may_stay, mistakes, on_all_cores, parse, read, Finding, Mistake, Read, Script, STACK};
 use crate::budget::{within, Budget, Over};
 
 #[cfg(test)]
@@ -315,11 +315,13 @@ impl<'a> Index<'a> {
             .collect();
         let scripts =
             plans.iter().filter_map(|plan| if let Plan::Learn(_, script) = plan { Some(*script) } else { None });
-        let learned = on_all_cores(scripts.collect(), |script| {
+        let mut kept = 0;
+        let work = scripts.map(|script| (script, may_stay(&mut kept, script.source))).collect();
+        let learned = on_all_cores(work, |(script, stays): (Script<'a>, bool)| {
             within(budget, || {
                 let (parsed, file) = read(&script);
                 let learned = learn(&parsed, file.clone());
-                ((parsed, file), learned)
+                (stays.then_some((parsed, file)), learned)
             })
         });
         if budget.is_cancelled() {
@@ -336,7 +338,7 @@ impl<'a> Index<'a> {
         &mut self,
         plans: Vec<Plan<'a>>,
         steps: u64,
-        mut learned: impl Iterator<Item = Result<(Read<'a>, Learned<'a>), Over>>,
+        mut learned: impl Iterator<Item = Result<(Option<Read<'a>>, Learned<'a>), Over>>,
         counts: &mut Counts,
     ) -> (News<'a>, Vec<Option<Read<'a>>>) {
         let mut old = std::mem::take(&mut self.entries).into_iter().enumerate().peekable();
@@ -369,12 +371,12 @@ impl<'a> Index<'a> {
                 continue;
             };
             counts.changed += 1;
-            let mut gave_up = None;
+            let (mut is_unread, mut gave_up) = (false, None);
             let (read, new) = match learned.next().expect("one for each") {
-                Ok((read, new)) => (Some(read), new),
+                Ok(done) => done,
                 // The others see an empty script for now.
                 Err(over) => {
-                    gave_up = (over == Over::Steps).then_some(steps);
+                    (is_unread, gave_up) = (true, (over == Over::Steps).then_some(steps));
                     let (parsed, file) = parse(&Script { source: "", ..script });
                     (None, learn(&parsed, file))
                 }
@@ -396,7 +398,7 @@ impl<'a> Index<'a> {
                 source: script.source,
                 bytes: size(&learned),
                 learned,
-                is_unread: read.is_none(),
+                is_unread,
                 mistakes,
                 findings: Vec::new(),
                 asked: Box::default(),
@@ -529,7 +531,7 @@ impl<'a> Index<'a> {
                 let read = given.unwrap_or_else(|| read(&entry.text()));
                 let made = if entry.mistakes.is_none() { Some(mistakes(entry.source)) } else { None };
                 let known = entry.mistakes.as_ref().or(made.as_ref()).map_or(&[][..], Vec::as_slice);
-                (check_one(&scripts, at, &read, known, game, &asker), made)
+                (check_one(&scripts, at, read, known, game, &asker), made)
             });
             (result, asker.asked(), is_given)
         });

@@ -315,6 +315,11 @@ fn growth(n: usize, only: &str) {
             let row = |i| format!("\t{{ id = {i}, name = \"Item{i}\", price = {} }},\n", i * 3);
             format!("return {{\n{}}}", repeat(&row))
         }
+        "values used twice" => {
+            "local function mix(a) return a end\nlocal function on(player, text)\n\tlocal a = text\n".to_owned()
+                + &repeat(&|_| "\ta = mix(a) .. a\n".into())
+                + "\tscript.Parent.Text = a\nend\nscript.R.OnServerEvent:Connect(on)\n"
+        }
         "problems" => "loadstring(a)\n".repeat(n),
         "modules in circles" => {
             let source = |i: usize| {
