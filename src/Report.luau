@@ -22,7 +22,7 @@ end
 export type Place = { where: string?, line: number?, target: any, finding: any }
 -- `meet` is one line where many of the problems in a group come together.
 export type Meet = { where: string, line: number, count: number, target: any }
-export type Group = { label: string, title: string, why: string, todo: string, places: { Place }, meet: Meet? }
+export type Group = { key: string, label: string, title: string, why: string, todo: string, places: { Place }, meet: Meet? }
 
 -- In a big game, twenty problems can all pass through one function. Fixing it there is far less work.
 local function findMeet(places: { Place }): Meet?
@@ -55,7 +55,7 @@ function Report.group(findings): { Group }
 		local key = finding.rule .. finding.why .. finding.todo
 		local group = byKey[key]
 		if not group then
-			group = { label = finding.label, title = finding.title, why = finding.why, todo = finding.todo, places = {}, meet = nil }
+			group = { key = key, label = finding.label, title = finding.title, why = finding.why, todo = finding.todo, places = {}, meet = nil }
 			byKey[key] = group
 			table.insert(groups, group)
 		end
@@ -80,20 +80,60 @@ function Report.key(finding): string
 	return `{finding.rule}|{finding.where or ""}|{finding.code or ""}`
 end
 
-function Report.summary(findings, scripts: number, unread: number): string
-	local count = {}
+-- Which findings to show. `text` is looked for in everything a person can read about a finding.
+export type Filter = { text: string, label: string?, inside: { Instance }?, new: boolean }
+
+function Report.matches(finding, filter: Filter): boolean
+	if filter.label and finding.label ~= filter.label then
+		return false
+	end
+	if filter.new and not finding.new then
+		return false
+	end
+	if filter.inside then
+		local found = false
+		for _, object in filter.inside do
+			found = found or (finding.target ~= nil and (finding.target == object or finding.target:IsDescendantOf(object)))
+		end
+		if not found then
+			return false
+		end
+	end
+	if filter.text == "" then
+		return true
+	end
+	-- Every word has to be somewhere, in any order.
+	local all = string.lower(table.concat({ finding.title, finding.why, finding.label, finding.where or "", finding.code or "", finding.note or "" }, "\n"))
+	for word in string.gmatch(string.lower(filter.text), "%S+") do
+		if not string.find(all, word, 1, true) then
+			return false
+		end
+	end
+	return true
+end
+
+-- How many findings have each label, with the most urgent label first.
+function Report.count(findings): { { label: string, count: number } }
+	local count, list = {}, {}
 	for _, finding in findings do
 		count[finding.label] = (count[finding.label] or 0) + 1
 	end
+	for _, label in LABELS do
+		if count[label.name] then
+			table.insert(list, { label = label.name, count = count[label.name] })
+		end
+	end
+	return list
+end
+
+function Report.summary(findings, scripts: number, unread: number): string
 	local text = `Checked {scripts} {if scripts == 1 then "script" else "scripts"}. `
 	if #findings == 0 then
 		text ..= "Nothing found by these checks. That doesn't mean Roblox will agree."
 	else
 		local parts = {}
-		for _, label in LABELS do
-			if count[label.name] then
-				table.insert(parts, `{count[label.name]} {label.count}`)
-			end
+		for _, entry in Report.count(findings) do
+			table.insert(parts, `{entry.count} {LABELS[ORDER[entry.label]].count}`)
 		end
 		text ..= table.concat(parts, ", ") .. "."
 	end

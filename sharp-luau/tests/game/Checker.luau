@@ -41,7 +41,7 @@ local function findings(context: Context): { any }
 	for name in context.numbers or {} do
 		table.insert(numbers, name)
 	end
-	local check = ask("/start", { protocol = 1 }).check
+	local check = ask("/start", { protocol = 2 }).check
 	ask("/scripts", { check = check, scripts = scripts })
 	local found = ask("/check", { check = check, numbers = numbers, items = {} }).findings
 	for _, finding in found do

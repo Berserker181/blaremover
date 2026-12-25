@@ -3,12 +3,19 @@
 //! The plugin can't start programs or read files, but it can send web requests. A check goes like this:
 //!
 //! 1. `/start` with `{protocol}` answers `{check}`, a name for this check.
-//! 2. `/scripts` with `{check, scripts: [{id, name, path, source}]}`, as often as needed, because Studio
-//!    limits the size of a request. A script with a known `id` replaces the old one.
-//! 3. `/check` with `{check, numbers, items: [{rule, where}]}` answers `{scripts, findings}`. The items are
-//!    things other than scripts that the plugin noticed.
+//! 2. `/scripts` with `{check, scripts: [{id, name, path, source}], remove: [id]}`, as often as needed, because
+//!    Studio limits the size of a request. A script with a known `id` replaces the old one. `remove` can be left out.
+//! 3. `/check` with `{check, numbers, items: [{rule, where, ...}]}` answers `{scripts, findings}`. The items are
+//!    things that the plugin noticed by itself, such as a spawn. They come back with the words for people, and
+//!    with their `object`, `script`, `line`, `code` and `note`, if they have them.
 //! 4. `/fix` with `{check, finding}`, counted from 1, answers `{source}`: the text of the fixed script, or
 //!    nothing if the fix doesn't work. The plugin is what changes the game, after asking.
+//!
+//! `/finish` with `{check}` forgets a check, to make room.
+//!
+//! During a playtest the plugin runs a second time, inside the running game, and can't talk to its other half.
+//! So it leaves what it sees here: `/report` with `{game, events}` keeps the events, and `/reports` with `{game}`
+//! answers `{events}` and forgets them.
 //!
 //! `/stop` with `{}` ends the program. A newer version sends it, to take over from an older one.
 //!
@@ -29,7 +36,7 @@ use crate::json::{map, Json};
 
 pub const PORT: u16 = 34910;
 /// Goes up when the plugin and the program would no longer understand each other.
-const PROTOCOL: usize = 1;
+const PROTOCOL: usize = 2;
 /// Proves that a request is from the plugin. A web page can't send it without asking first, and gets a no.
 const HEADER: &str = "x-sharp-luau";
 
@@ -41,6 +48,8 @@ const LARGEST_GAME: usize = 512 << 20;
 /// One for each open game. The one that was used longest ago makes room.
 const MOST_CHECKS: usize = 4;
 const MOST_CONNECTIONS: usize = 16;
+/// From playtests that nobody asked about yet. A script that fails in every frame must not fill the memory.
+const MOST_EVENTS: usize = 500;
 const PATIENCE: Duration = Duration::from_secs(20);
 
 /// An answer: its status and its JSON.
@@ -81,6 +90,8 @@ impl Check {
 pub struct Server {
     /// The last used one is at the end.
     checks: Mutex<Vec<Check>>,
+    /// What happened in playtests: the game's name and the event.
+    events: Mutex<Vec<(String, Json)>>,
     connections: AtomicUsize,
     stopped: AtomicBool,
 }
@@ -206,6 +217,9 @@ impl Server {
             self.stopped.store(true, Ordering::Relaxed);
             return Ok(map([]));
         }
+        if path == "/report" || path == "/reports" {
+            return self.events(path == "/report", &body);
+        }
         // One at a time: a check already uses the whole computer.
         let mut checks = self.checks.lock().unwrap_or_else(PoisonError::into_inner);
         if path == "/start" {
@@ -220,13 +234,17 @@ impl Server {
             checks.push(Check { name: name.clone(), ..Check::default() });
             return Ok(map([("check", name.as_str().into())]));
         }
-        if !["/scripts", "/check", "/fix"].contains(&path) {
+        if !["/scripts", "/check", "/fix", "/finish"].contains(&path) {
             return refuse(404, "The checker program doesn't know this request.");
         }
         let name = body.get("check").and_then(Json::text);
         let Some(position) = checks.iter().position(|check| Some(check.name.as_str()) == name) else {
             return refuse(410, "The checker program was restarted. Check your game again.");
         };
+        if path == "/finish" {
+            checks.remove(position);
+            return Ok(map([]));
+        }
         // Move it to the end, as the last used one.
         checks[position..].rotate_left(1);
         let check = checks.last_mut().expect("it was just found");
@@ -235,6 +253,23 @@ impl Server {
             "/check" => check_game(check, &body, tell),
             _ => fix(check, &body),
         }
+    }
+
+    /// Keeps the events of a playtest, or hands them over.
+    fn events(&self, keep: bool, body: &Json) -> Answer {
+        let Some(game) = body.get("game").and_then(Json::text) else { return refuse(400, MISSING) };
+        let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
+        if keep {
+            let Some(new) = body.get("events").and_then(Json::list) else { return refuse(400, MISSING) };
+            events.extend(new.iter().map(|event| (game.to_owned(), event.clone())));
+            let extra = events.len().saturating_sub(MOST_EVENTS);
+            events.drain(..extra);
+            return Ok(map([]));
+        }
+        let (mine, others) = std::mem::take(&mut *events).into_iter().partition(|(name, _)| name == game);
+        *events = others;
+        let mine: Vec<(String, Json)> = mine;
+        Ok(map([("events", Json::List(mine.into_iter().map(|(_, event)| event).collect()))]))
     }
 }
 
@@ -256,8 +291,18 @@ fn add_scripts(check: &mut Check, body: &Json) -> Answer {
     };
     let scripts = body.get("scripts").and_then(Json::list).and_then(|list| list.iter().map(read).collect());
     let Some::<Vec<_>>(scripts) = scripts else { return refuse(400, MISSING) };
+    let gone: Option<Vec<usize>> = match body.get("remove") {
+        Some(ids) => ids.list().and_then(|ids| ids.iter().map(Json::index).collect()),
+        None => Some(Vec::new()),
+    };
+    let Some(gone) = gone else { return refuse(400, MISSING) };
     // They are about the old scripts.
     check.findings.clear();
+    for id in gone {
+        if let Some(old) = check.scripts.remove(&id) {
+            check.size -= old.source.len();
+        }
+    }
     for (id, script) in scripts {
         check.size += script.source.len();
         if let Some(old) = check.scripts.insert(id, script) {
@@ -322,14 +367,21 @@ fn check_game(check: &mut Check, body: &Json, tell: impl Fn(&str)) -> Answer {
 fn item(item: &Json) -> Option<Json> {
     let name = item.get("rule")?.text()?;
     let rule = RULES.iter().find(|rule| rule.name == name)?;
-    Some(map([
+    let known = map([
         ("where", item.get("where")?.text()?.into()),
         ("rule", rule.name.into()),
         ("label", rule.label.name().into()),
         ("title", rule.title.into()),
         ("why", rule.why.into()),
         ("todo", rule.todo.into()),
-    ]))
+    ]);
+    let Json::Map(mut entries) = known else { return None };
+    for name in ["object", "script", "line", "code", "note"] {
+        if let Some(value) = item.get(name) {
+            entries.push((name.to_owned(), value.clone()));
+        }
+    }
+    Some(Json::Map(entries))
 }
 
 fn fix(check: &Check, body: &Json) -> Answer {

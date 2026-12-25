@@ -7,14 +7,15 @@ local Program = {}
 
 -- Studio refuses the address written as numbers.
 local ADDRESS = "http://localhost:34910"
-local PROTOCOL = 1
+local PROTOCOL = 2
 -- Studio refuses requests over 1 MB. Quotes and line ends take twice the space once they're packed.
 local LARGEST_REQUEST, USUAL_BATCH = 1_000_000, 400_000
 
 Program.NOT_RUNNING = "The checker program isn't running. Open ChatRuleChecker, the program you downloaded, then press Check my game again. If Studio asks whether this plugin may use localhost, allow it: that is your own computer."
 
 export type Script = { id: number, name: string, path: string, source: string }
-export type Item = { rule: string, where: string }
+-- Something the plugin noticed by itself. `object` is its place in the session's list of objects.
+export type Item = { rule: string, where: string, object: number?, script: number?, line: number?, note: string? }
 
 -- Sends one request. Stops with an error in plain words if there is no good answer.
 local function ask(path: string, body: string): any
@@ -83,6 +84,25 @@ end
 
 function Program.check(check: string, numbers: { string }, items: { Item }): { scripts: number, findings: { any } }
 	return ask("/check", HttpService:JSONEncode({ check = check, numbers = numbers, items = items }))
+end
+
+-- Forgets scripts that are no longer in the game.
+function Program.remove(check: string, ids: { number })
+	ask("/scripts", HttpService:JSONEncode({ check = check, scripts = {}, remove = ids }))
+end
+
+-- Forgets a whole check. The program only has room for a few.
+function Program.finish(check: string)
+	ask("/finish", HttpService:JSONEncode({ check = check }))
+end
+
+-- During a playtest the plugin runs a second time, inside the running game. The program carries its news to the
+-- plugin in the window where the game is made.
+function Program.report(place: string, events: { any })
+	ask("/report", HttpService:JSONEncode({ game = place, events = events }))
+end
+function Program.reports(place: string): { any }
+	return ask("/reports", HttpService:JSONEncode({ game = place })).events
 end
 
 -- Returns the text of the script with this problem fixed, or nil if that didn't work.

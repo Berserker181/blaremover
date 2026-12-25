@@ -47,7 +47,7 @@ fn script(id: usize, name: &str, source: &str) -> Json {
 }
 
 fn begin(address: SocketAddr) -> Json {
-    ask(address, "/start", &map([("protocol", 1.into())])).get("check").expect("a name").clone()
+    ask(address, "/start", &map([("protocol", 2.into())])).get("check").expect("a name").clone()
 }
 
 fn add(address: SocketAddr, check: &Json, scripts: Vec<Json>) {
@@ -140,7 +140,7 @@ fn keeps_two_games_apart() {
 fn answers_only_the_plugin() {
     let address = start();
     let port = address.port();
-    let body = "{\"protocol\":1}";
+    let body = "{\"protocol\":2}";
     let request = |first: &str, headers: &str| {
         send(
             address,
@@ -205,4 +205,63 @@ fn makes_room_for_a_newer_version() {
 fn starts_when_nothing_else_runs() {
     let port = listen(0).expect("a free port")[0].local_addr().expect("an address").port();
     assert!(take_over(port).is_ok());
+}
+
+#[test]
+fn forgets_scripts_and_checks() {
+    let address = start();
+    let name = begin(address);
+    add(address, &name, vec![script(1, "Loop", "while true do end"), script(2, "Fine", "print('hi')")]);
+    assert_eq!(check(address, &name, Vec::new()).len(), 1);
+    let remove = |ids: Vec<Json>| {
+        map([("check", name.clone()), ("scripts", Json::List(Vec::new())), ("remove", Json::List(ids))])
+    };
+    // An unknown number is fine: the script may never have been sent.
+    let left = ask(address, "/scripts", &remove(vec![1.into(), 77.into()]));
+    assert_eq!(left.get("scripts").and_then(Json::index), Some(1));
+    assert_eq!(check(address, &name, Vec::new()).len(), 0);
+    assert_eq!(post(address, "/scripts", &remove(vec!["one".into()])).0, 400);
+    ask(address, "/finish", &map([("check", name.clone())]));
+    assert_eq!(post(address, "/finish", &map([("check", name)])).0, 410);
+}
+
+#[test]
+fn keeps_what_the_plugin_knows_about_an_item() {
+    let address = start();
+    let name = begin(address);
+    let item = map([
+        ("rule", "test-error".into()),
+        ("where", "ServerScriptService.Shop".into()),
+        ("object", 4.into()),
+        ("line", 12.into()),
+        ("note", "attempt to index nil".into()),
+        ("secret", "not passed on".into()),
+    ]);
+    let found = check(address, &name, vec![item]);
+    assert_eq!(found[0].get("line").and_then(Json::index), Some(12));
+    assert_eq!(found[0].get("object").and_then(Json::index), Some(4));
+    assert_eq!(text(&found[0], "note"), "attempt to index nil");
+    assert_eq!(text(&found[0], "label"), "Bug");
+    assert!(found[0].get("secret").is_none());
+}
+
+#[test]
+fn hands_over_what_happened_in_a_playtest() {
+    let address = start();
+    let events = |game: &str| {
+        let answer = ask(address, "/reports", &map([("game", game.into())]));
+        answer.get("events").and_then(Json::list).expect("events").len()
+    };
+    let report = |game: &str, count: usize| {
+        let events = vec![map([("kind", "error".into())]); count];
+        ask(address, "/report", &map([("game", game.into()), ("events", Json::List(events))]))
+    };
+    assert_eq!(events("a"), 0);
+    report("a", 2);
+    report("b", 1);
+    report("a", 1);
+    assert_eq!((events("a"), events("a"), events("b")), (3, 0, 1), "each event once, and only for its own game");
+    report("a", 2000);
+    assert_eq!(events("a"), 500, "a flood is cut off");
+    assert_eq!(post(address, "/report", &map([("game", "a".into())])).0, 400);
 }
