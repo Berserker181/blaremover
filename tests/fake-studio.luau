@@ -45,7 +45,7 @@ local function class(...): any
 end
 local CLASSES: { [string]: any } = {
 	Script = class(SCRIPT), LocalScript = class(SCRIPT), ModuleScript = class({ Source = "" }),
-	Folder = class(), StarterPlayerScripts = class(), Model = class(), Configuration = class(), RemoteEvent = class(), RemoteFunction = class(), Sound = class(), Humanoid = class({ Health = 100 }),
+	Folder = class(), StarterPlayerScripts = class(), Terrain = class(PART), Camera = class(), Model = class(), Configuration = class(), RemoteEvent = class(), RemoteFunction = class(), Sound = class(), Humanoid = class({ Health = 100 }),
 	Part = class(PART), WedgePart = class(PART), MeshPart = class(PART), UnionOperation = class(PART), Seat = class(PART),
 	SpawnLocation = class(PART, { Enabled = true, Neutral = true, TeamColor = { Number = 194 } }),
 	Team = class({ TeamColor = { Number = 194 } }), Tool = class({ RequiresHandle = true }),
@@ -317,6 +317,7 @@ local function newStudio(options: any?): any
 		return default
 	end
 	function meta.__newindex(self, key, value)
+		if key == "Parent" and inside[self].class == "Terrain" and inside[self].props.Parent then error("Cannot change Parent of type Terrain") end
 		local mine = inside[self]
 		if key == "Parent" then
 			if mine.locked and value ~= nil then error("The Parent property is locked", 2) end

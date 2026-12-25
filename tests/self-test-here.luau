@@ -1,5 +1,7 @@
 -- Runs the self-test for the real Studio (studio-check.luau) in the stand-in. `PLACE` is the test place's file.
 local function fill(studio: any)
+	studio.new("Terrain", "Terrain", studio.services.Workspace)
+	studio.new("Camera", "Camera", studio.services.Workspace)
 	local at: { any } = {}
 	for class, name, source in string.gmatch(string.gsub(PLACE, "</Item>", '<Item class="" referent=""><Properties><string name="Name"></string></Properties>'), '<Item class="(%w*)" referent="%w*"><Properties><string name="Name">([^<]*)</string>(.-)</Properties>') do
 		if class == "" then

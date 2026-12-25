@@ -99,7 +99,10 @@ elseif marker then
 					if not original[object] and not object:IsA("Terrain") and not object:IsA("Camera") then object:Destroy() end
 				end
 			end
-			for object, was in original do object.Name, object.Parent = was.name, was.parent end
+			for object, was in original do
+				if object.Name ~= was.name then object.Name = was.name end
+				if object.Parent ~= was.parent then object.Parent = was.parent end
+			end
 			for object, source in atStart do
 				if object.Source ~= source then object.Source = source end
 			end
