@@ -479,6 +479,20 @@ impl Block {
         self.walk(&mut |stat| visit(stat), &mut |_| {});
     }
 
+    /// Visits what is given back at each "return", but not at those of nested functions.
+    pub fn each_return<'t>(&'t self, visit: &mut dyn FnMut(&'t [Expr])) {
+        for stat in &self.stats {
+            if let StatKind::Return(values) = &stat.kind {
+                visit(values);
+            }
+            stat.parts(&mut |part| {
+                if let Part::Block(block) = part {
+                    block.each_return(visit);
+                }
+            });
+        }
+    }
+
     /// Visits every expression, including those of nested functions.
     pub fn each_expr<'t>(&'t self, visit: &mut dyn FnMut(&'t Expr)) {
         self.walk(&mut |_| {}, visit);

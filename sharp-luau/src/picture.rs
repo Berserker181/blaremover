@@ -14,6 +14,7 @@ use crate::flow::Flow;
 use crate::lint::roblox;
 use crate::paths::Paths;
 use crate::proofs::Proofs;
+use crate::remotes::Remotes;
 use crate::types::{Meant, Thing, Types};
 use crate::ways::{self, Need, Ways};
 
@@ -105,6 +106,10 @@ pub struct Picture {
     pub sorts: Vec<Sort>,
     /// The modules that the script requires, as far as it says which ones.
     pub needs: Vec<Need>,
+    /// Which remotes it listens to without their names, and which ones it sends something through.
+    pub remotes: Arc<Remotes>,
+    /// Where each function starts, in bytes, that always gives back nothing or something that it has just made.
+    pub makers: Vec<u32>,
 }
 
 /// What the type of a variable says, as far as the checks of a game want to know. Nobody checks it while the game runs.
@@ -164,7 +169,8 @@ impl Picture {
         mentions.sort_unstable();
         mentions.dedup(); // "x += 1" reads and writes.
         budget::between();
-        let mut origins = Origins { of: vec![Origin::Nothing; ast.locals.len()], calls: Vec::new() };
+        let mut origins =
+            Origins { of: vec![Origin::Nothing; ast.locals.len()], calls: Vec::new(), makers: Vec::new() };
         {
             // Both visitors add to the same lists, one after the other.
             let shared = RefCell::new(&mut origins);
@@ -173,8 +179,13 @@ impl Picture {
                 .walk(&mut |stat| shared.borrow_mut().see_stat(stat), &mut |expr| shared.borrow_mut().see_expr(expr));
         }
         budget::between();
-        let Origins { of, calls } = origins;
+        let Origins { of, calls, makers } = origins;
         let needs = needs(&calls, &of, flow);
+        let value = |id: LocalId| if let Origin::Value(value) = of[id] { Some(value) } else { None };
+        let remotes = Arc::new(Remotes::new(ast, flow, &value));
+        let mut makers: Vec<u32> =
+            makers.into_iter().filter(|func| only_makes(func, &of)).map(|func| func.span.start).collect();
+        makers.sort_unstable();
         let mut roots = Roots { of: &of, known: vec![None; of.len()], steps: 0 };
         let mut calls: Vec<Called> =
             calls.into_iter().map(|call| Called { at: call.name_at(), root: roots.of_function(call) }).collect();
@@ -183,7 +194,7 @@ impl Picture {
         let proofs = Arc::new(Proofs::new(ast, &paths));
         budget::between();
         let types = Some(ast.types.as_slice().into());
-        Self { mentions, roots: all, calls, paths, proofs, types, sorts: Sort::all(ast), needs }
+        Self { mentions, roots: all, calls, paths, proofs, types, sorts: Sort::all(ast), needs, remotes, makers }
     }
 }
 
@@ -202,6 +213,33 @@ fn needs<'t>(calls: &[&'t Call], of: &[Origin<'t>], flow: &Flow) -> Vec<Need> {
         }
     }
     all
+}
+
+/// Whether a function always gives back nothing or something that it has just made.
+fn only_makes(func: &Function, of: &[Origin]) -> bool {
+    let mut all = true;
+    func.body.each_return(&mut |values| all &= values.iter().all(|value| is_new(value, of, 0)));
+    all
+}
+
+/// Whether a value is nothing, or an object that nobody else has yet.
+fn is_new(value: &Expr, of: &[Origin], depth: u32) -> bool {
+    let inner = |value| depth < NEAR && is_new(value, of, depth + 1);
+    match &value.kind {
+        ExprKind::Nil => true,
+        ExprKind::Group(value) | ExprKind::Let(_, value) => inner(value),
+        ExprKind::Local(id) => matches!(of[*id], Origin::Value(value) if inner(value)),
+        ExprKind::Binary(BinOp::Or, one, other) => inner(one) && inner(other),
+        ExprKind::IfElse(parts) => inner(&parts[1]) && inner(&parts[2]),
+        ExprKind::Call(call) => match (&call.method, &call.func.kind) {
+            (Some((name, _)), _) => &**name == "Clone" && call.args.is_empty(),
+            (None, ExprKind::Field(class, name, _)) => {
+                &**name == "new" && matches!(&class.kind, ExprKind::Global(class) if &**class == "Instance")
+            }
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// No script has 4,000,000,000 variables, because it can't have that many letters.
@@ -223,10 +261,12 @@ enum Origin<'t> {
     Several,
 }
 
-/// Collects how each variable gets its value, and the calls.
+/// Collects how each variable gets its value, the calls and the functions.
 struct Origins<'t> {
     of: Vec<Origin<'t>>,
     calls: Vec<&'t Call>,
+    /// All functions. Those that make something are sought when all variables are known.
+    makers: Vec<&'t Function>,
 }
 
 impl<'t> Origins<'t> {
@@ -243,7 +283,8 @@ impl<'t> Origins<'t> {
         }
     }
 
-    fn see_function(&mut self, func: &Function) {
+    fn see_function(&mut self, func: &'t Function) {
+        self.makers.push(func);
         func.params.iter().for_each(|param| self.add(*param, Origin::Parameter));
     }
 
@@ -287,6 +328,9 @@ impl<'t> Origins<'t> {
         }
     }
 }
+
+/// Names for names further than this aren't followed to something new.
+const NEAR: u32 = 8;
 
 /// How many steps are worth it to find out where one value comes from.
 const FAR: u32 = 100;

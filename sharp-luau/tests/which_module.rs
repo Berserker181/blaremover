@@ -414,3 +414,84 @@ fn folders_that_are_no_services_say_nothing_about_missing_modules() {
         assert_eq!(modules(&all), [1, 0, 0], "{folder}");
     }
 }
+
+/// A trade that keeps what another script gives back for it, and deletes it later.
+fn keeps_and_deletes(gives: &str) -> Vec<String> {
+    let chat = format!("local Chat = {{}}\nfunction Chat.open(id)\n{gives}\nend\nfunction Chat.close(trade)\n\ttrade.Channel:Destroy()\nend\nreturn Chat");
+    let main = "local Chat = require(script.Parent.Chat)\nscript.Open.OnServerEvent:Connect(function(player, id)\n\tlocal trade = {}\n\tlocal channel = Chat.open(id)\n\ttrade.Channel = channel\n\tChat.close(trade)\nend)";
+    found(&[("ServerScriptService.Chat", &chat), (MAIN, main)])
+}
+
+#[test]
+fn what_another_script_has_just_made_belongs_to_the_game() {
+    for gives in [
+        "\treturn Instance.new('TextChannel')",
+        "\tif id == 1 then\n\t\treturn nil\n\tend\n\tlocal channel = Instance.new('TextChannel')\n\tchannel.Name = id\n\treturn channel",
+        "\treturn game.ServerStorage.Channel:Clone()",
+        "\treturn if id == 1 then nil else (game.ServerStorage.Channel:Clone())",
+        "\tprint(id)",
+    ] {
+        assert!(keeps_and_deletes(gives).is_empty(), "{gives}: {:?}", keeps_and_deletes(gives));
+    }
+    for gives in [
+        "\treturn workspace.Channels:FindFirstChild(id)",
+        "\tif id == 1 then\n\t\treturn Instance.new('TextChannel')\n\tend\n\treturn workspace.Channels:FindFirstChild(id)",
+        "\tlocal channel = Instance.new('TextChannel')\n\tchannel = workspace[id]\n\treturn channel",
+        "\treturn id",
+    ] {
+        assert_eq!(keeps_and_deletes(gives).len(), 1, "{gives}: {:?}", keeps_and_deletes(gives));
+    }
+}
+
+#[test]
+fn what_the_script_itself_has_just_made_belongs_to_the_game() {
+    let chat = "local Chat = {}\nfunction Chat.close(trade)\n\ttrade.Channel:Destroy()\nend\nreturn Chat";
+    let deletes = |value: &str| {
+        let main = format!("local Chat = require(script.Parent.Chat)\nscript.Open.OnServerEvent:Connect(function(player, id)\n\tlocal trade = {{}}\n\tlocal channel = {value}\n\ttrade.Channel = channel\n\tChat.close(trade)\nend)");
+        found(&[("ServerScriptService.Chat", chat), (MAIN, &main)]).len()
+    };
+    for (value, wanted) in [
+        ("Instance.new('Part', id)", 0),
+        ("id:Clone()", 0),
+        ("workspace[id].Template:Clone()", 0),
+        ("id", 1),
+        ("workspace:FindFirstChild(id)", 1),
+        ("workspace.Channels[id]", 1),
+    ] {
+        assert_eq!(deletes(value), wanted, "{value}");
+    }
+}
+
+#[test]
+fn what_one_script_makes_for_another_one_belongs_to_the_game() {
+    // The script in the middle keeps it, wherever the scripts are in the game and whichever is read first.
+    let bench = |gives: &str| format!("local Bench = {{}}\nfunction Bench.build(id)\n\t{gives}\nend\nreturn Bench");
+    let made = bench("local model = Instance.new('Model')\n\tmodel.Name = id\n\treturn model");
+    let picked = bench("return workspace.Models[id]");
+    for keeps in [
+        "local record = { model = Bench.build(id) }",
+        "local model = Bench.build(id)\n\tlocal record = { model = model }",
+        "local model = Bench.build(id)\n\tPets.drop({ model = model })",
+        "local model = Bench.build(id)\n\tPets.wipe(model)",
+    ] {
+        let pets = format!("local Bench = require(game.ReplicatedStorage.Bench)\nlocal Pets = {{}}\nfunction Pets.create(id)\n\t{keeps}\nend\nfunction Pets.drop(record)\n\trecord.model:Destroy()\nend\nfunction Pets.wipe(thing)\n\tthing:Destroy()\nend\nreturn Pets");
+        let main = "local Pets = require(script.Parent.Pets)\nscript.Open.OnServerEvent:Connect(function(player, id)\n\tPets.create(id)\nend)";
+        let all =
+            |bench| found(&[("ServerScriptService.Pets", &pets), (MAIN, main), ("ReplicatedStorage.Bench", bench)]);
+        assert!(all(&made).is_empty(), "{keeps}: {:?}", all(&made));
+        // A value that is put away right from the call isn't followed.
+        let wanted = usize::from(!keeps.starts_with("local record"));
+        assert_eq!(all(&picked).len(), wanted, "{keeps}: {:?}", all(&picked));
+    }
+}
+
+#[test]
+fn a_copy_of_what_a_player_picked_is_still_a_free_item() {
+    let pet =
+        "local Pets = {}\nfunction Pets.make(name)\n\treturn game.ServerStorage.Pets[name]:Clone()\nend\nreturn Pets";
+    for value in ["game.ServerStorage.Pets[name]:Clone()", "Pets.make(name)"] {
+        let main = format!("local Pets = require(script.Parent.Pets)\nscript.Get.OnServerEvent:Connect(function(player, name)\n\tlocal item = {value}\n\titem.Parent = player.Backpack\nend)");
+        let all = found(&[("ServerScriptService.Pets", pet), (MAIN, &main)]);
+        assert_eq!(all, ["free-item ServerScriptService.Main:4"], "{value}");
+    }
+}

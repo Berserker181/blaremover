@@ -369,6 +369,8 @@ pub struct Record<'a> {
     pub accepts: Vec<(At, Proven<'a>)>,
     /// Parameters whose text can be in anything that it gives back, one bit for each.
     pub returns: u64,
+    /// It always gives back nothing or something that it has just made.
+    pub makes: bool,
 }
 
 impl<'a> File<'a> {

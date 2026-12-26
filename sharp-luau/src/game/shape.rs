@@ -144,11 +144,12 @@ impl Hash for Record<'_> {
             gives,
             accepts,
             returns,
+            makes,
         } = self;
         (name, owner, params, method, rest, own).hash(state);
         (calls, ends, passes, stores, registers).hash(state);
         [leak_line, stack_line, raw_line, save_line].map(|line| line.is_some()).hash(state);
-        (weak_close, weak_paid, slice, back, gives, accepts, returns).hash(state);
+        (weak_close, weak_paid, slice, back, gives, accepts, returns, makes).hash(state);
     }
 }
 

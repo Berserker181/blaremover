@@ -13,6 +13,7 @@ use crate::effects;
 use crate::paths::Paths;
 use crate::picture::{Picture, Root, Sort, Why};
 use crate::proofs::{Atom, Proof, Proofs};
+use crate::remotes::Remotes;
 
 /// The first and last token of a value.
 #[derive(Clone, Copy, Debug)]
@@ -166,6 +167,7 @@ pub struct Parsed<'a> {
     /// The paths through each function. Nothing for a script with a mistake.
     pub flow: Arc<Paths>,
     pub proofs: Arc<Proofs>,
+    pub remotes: Arc<Remotes>,
     /// The places of types, which aren't among the tokens.
     types: Arc<[Span]>,
     /// For each token that is called or a variable, where it comes from.
@@ -685,6 +687,7 @@ impl<'a> Parsed<'a> {
             variables: Vec::new(),
             flow: picture.paths.clone(),
             proofs: picture.proofs.clone(),
+            remotes: picture.remotes.clone(),
             types: picture.types.clone().unwrap_or_default(),
             roots: Vec::new(),
             function_named: Names::default(),
@@ -734,6 +737,11 @@ impl<'a> Parsed<'a> {
         parsed.find_facts(&mut file);
         parsed.find_money();
         parsed.find_accepted(&mut file);
+        for start in &picture.makers {
+            if let Some(number) = parsed.index_of(*start).and_then(|at| parsed.function_at(at)) {
+                file.records[number].makes = true;
+            }
+        }
         (parsed, file)
     }
 

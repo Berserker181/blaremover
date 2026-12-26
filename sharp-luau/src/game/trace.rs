@@ -81,7 +81,7 @@ pub struct Pick<'a> {
     pub index: At,
     pub call: Arc<Call<'a>>,
     pub argument: At,
-    pub params: Params,
+    pub picked: Picked<'a>,
     pub checks: Checks<'a>,
 }
 pub struct Store<'a> {
@@ -91,17 +91,30 @@ pub struct Store<'a> {
     pub checks: Checks<'a>,
 }
 /// Something that the player picked is put away.
-pub struct Keep {
+pub struct Keep<'a> {
     pub index: At,
     pub key: Key,
-    pub params: Params,
+    pub picked: Picked<'a>,
     pub is_owned: bool,
 }
 /// Something is done to what the player picked, or to what was put away as `key`.
 pub struct Harmed<'a> {
     pub index: At,
-    pub params: Params,
+    pub picked: Picked<'a>,
     pub key: Option<Cow<'a, str>>,
+}
+/// Which parameters pick something, and nothing if none of them does.
+#[derive(Clone, Default)]
+pub struct Picked<'a> {
+    pub params: Params,
+    /// The calls that it came out of, if they may have just made it. Then it does no harm to delete it.
+    pub through: Calls<'a>,
+}
+
+impl Picked<'_> {
+    fn by(params: Params) -> Self {
+        Self { params, through: Vec::new() }
+    }
 }
 
 /// Everything that a function does with the values it is given.
@@ -112,7 +125,7 @@ pub struct Trace<'a> {
     pub passes: Vec<Pass<'a>>,
     pub picks: Vec<Pick<'a>>,
     pub stores: Vec<Store<'a>>,
-    pub keeps: Vec<Keep>,
+    pub keeps: Vec<Keep<'a>>,
     pub deletes: Vec<Harmed<'a>>,
     pub hits: Vec<Harmed<'a>>,
     pub kicks: Vec<Harmed<'a>>,
@@ -291,7 +304,7 @@ pub struct Tracer<'t, 'a> {
     is_early: bool,
     from: Map<Name<'a>, Value<'a>>,
     /// Anything the player picked: what they sent, or what was looked up using it.
-    chosen: Map<Name<'a>, Params>,
+    chosen: Map<Name<'a>, Picked<'a>>,
     declared: Set<Name<'a>>,
     /// A value that went through thousands of calls takes long, so that work counts too.
     steps: Steps,
@@ -335,7 +348,7 @@ pub fn trace<'a>(
         if position <= skip && name.text != "..." || name.text == "self" {
             continue;
         }
-        tracer.chosen.insert(name, bit(position));
+        tracer.chosen.insert(name, Picked::by(bit(position)));
         if !matches!(sort, Sort::Other) && !player_like(name.text) {
             let text = match sort {
                 Sort::Number => Text::No,
@@ -426,15 +439,33 @@ impl<'a> Tracer<'_, 'a> {
         })
     }
 
-    fn is_chosen(&self, mut at: At) -> Option<Params> {
+    /// What the player picked, or what comes out of it.
+    fn is_chosen(&self, mut last: At) -> Option<Picked<'a>> {
+        let mut picked = self.chosen_at(last)?;
+        let p = self.p;
+        while p.is_name(last) && p.is_part(last) {
+            last -= 2;
+        }
+        let name = p.open_of(last).filter(|_| p.code(last) == ")").map(|open| open - 1);
+        if let Some(name) = name.filter(|name| p.is_name(*name)) {
+            let call = p.call_at(name);
+            // Another script may not have been read yet.
+            if self.is_early && call.module.is_some() || self.world().only_makes(&call, OWN) {
+                picked.through.push(call);
+            }
+        }
+        Some(picked)
+    }
+
+    fn chosen_at(&self, mut at: At) -> Option<Picked<'a>> {
         let p = self.p;
         while at >= self.func.first {
             let value = p.code(at);
             if matches!(value, ")" | "]") {
                 let open = p.open_of(at)?;
                 for inner in open + 1..at {
-                    if let Some(params) = self.chosen.get(&p.name(inner)).filter(|_| !p.is_part(inner)) {
-                        return Some(*params);
+                    if let Some(picked) = self.chosen.get(&p.name(inner)).filter(|_| !p.is_part(inner)) {
+                        return Some(picked.clone());
                     }
                 }
                 at = open - 1;
@@ -442,11 +473,11 @@ impl<'a> Tracer<'_, 'a> {
                     return None;
                 }
             } else if !p.is_name(at) {
-                return if value == "..." { self.chosen.get(&Name::word("...")).copied() } else { None };
+                return if value == "..." { self.chosen.get(&Name::word("...")).cloned() } else { None };
             } else if p.is_part(at) {
                 at -= 2;
             } else {
-                return self.chosen.get(&p.name(at)).copied();
+                return self.chosen.get(&p.name(at)).cloned();
             }
         }
         None
@@ -1055,9 +1086,9 @@ impl<'a> Tracer<'_, 'a> {
     /// Something the player picked is put away: { target = structure } or job.target = structure
     fn keep(&mut self, index: At, key: Option<Key>, last: At) {
         let Some(key) = key else { return };
-        if let (Some(params), true) = (self.is_chosen(last), self.p.code(last) != ")") {
+        if let (Some(picked), true) = (self.is_chosen(last), self.p.code(last) != ")") {
             let is_owned = self.checked.is_owned(self.p, self.root_of(last), index);
-            self.found.keeps.push(Keep { index, key, params, is_owned });
+            self.found.keeps.push(Keep { index, key, picked, is_owned });
         }
     }
 
@@ -1288,7 +1319,7 @@ impl<'a> Tracer<'_, 'a> {
             }
         }
         match range.and_then(|range| self.is_chosen(range.last)) {
-            Some(params) => self.chosen.insert(name, params),
+            Some(picked) => self.chosen.insert(name, picked),
             None => self.chosen.remove(&name),
         };
         match range.and_then(|range| self.kept_as(range.last)) {
@@ -1316,8 +1347,8 @@ impl<'a> Tracer<'_, 'a> {
             }
         }
         if name == "Value" && p.is_name(target - 2) {
-            if let Some(params) = self.chosen.get(&holder) {
-                self.found.values.push(Harmed { index, params: *params, key: None });
+            if let Some(picked) = self.chosen.get(&holder).cloned() {
+                self.found.values.push(Harmed { index, picked, key: None });
             }
         }
         // "action.name = Filter.clean(action.name)" makes only that part safe.
@@ -1357,9 +1388,9 @@ impl<'a> Tracer<'_, 'a> {
             return;
         }
         let picked = self.is_chosen(target - 2);
-        if let ("Health", Some(params)) = (name, picked) {
-            if !self.picks_own(params, index) {
-                self.found.hits.push(Harmed { index, params, key: None });
+        if let ("Health", Some(picked)) = (name, &picked) {
+            if !self.picks_own(picked.params, index) {
+                self.found.hits.push(Harmed { index, picked: picked.clone(), key: None });
             }
         } else if let ("Parent", Some(range)) = (name, range) {
             let key = self.kept_as(target - 2);
@@ -1370,7 +1401,7 @@ impl<'a> Tracer<'_, 'a> {
                         && (place.eq_ignore_ascii_case("backpack") || p.paths.get(p.name(at)) == Some(&"Backpack"))
             };
             if (picked.is_some() || key.is_some()) && (range.first..=range.last).any(is_backpack) {
-                self.found.items.push(Harmed { index, params: picked.unwrap_or(0), key });
+                self.found.items.push(Harmed { index, picked: picked.unwrap_or_default(), key });
             }
         }
     }
@@ -1468,8 +1499,8 @@ impl<'a> Tracer<'_, 'a> {
         }
         for name in names {
             self.declared.insert(name);
-            match picked {
-                Some(params) => self.chosen.insert(name, params),
+            match picked.clone() {
+                Some(picked) => self.chosen.insert(name, picked),
                 None => self.chosen.remove(&name),
             };
             if marks.is_empty() {
@@ -1598,14 +1629,14 @@ impl<'a> Tracer<'_, 'a> {
                         self.found.passes.push(Pass { index, call, argument, known, checks });
                     }
                 }
-                if let Some(params) = self.is_chosen(range.last) {
+                if let Some(picked) = self.is_chosen(range.last) {
                     let root = self.root_of(range.last);
                     let proof = self.checked.names.get(&root).cloned().unwrap_or_default();
                     let owner = if self.checked.is_owned(p, root, index) { HAS_OWNER } else { 0 };
                     let checks = Checks { bits: self.checked.bits_at(p, root, index) | owner, open: proof.open };
                     for argument in start..=finish {
-                        let (call, checks) = (call.clone(), checks.clone());
-                        self.found.picks.push(Pick { index, call, argument, params, checks });
+                        let (call, picked, checks) = (call.clone(), picked.clone(), checks.clone());
+                        self.found.picks.push(Pick { index, call, argument, picked, checks });
                     }
                 }
             }
@@ -1614,7 +1645,7 @@ impl<'a> Tracer<'_, 'a> {
 
     /// "if entity.Owner ~= player then return end", for something that was chosen with the same values.
     fn picks_own(&self, params: Params, index: At) -> bool {
-        let mut chosen = self.chosen.iter().filter(|(_, by)| **by & params != 0);
+        let mut chosen = self.chosen.iter().filter(|(_, by)| by.params & params != 0);
         chosen.any(|(name, _)| self.checked.is_owned(self.p, *name, index))
     }
 
@@ -1631,10 +1662,10 @@ impl<'a> Tracer<'_, 'a> {
         } else {
             Name::word("")
         };
-        let picked = self.chosen.get(&deleted).copied();
+        let picked = self.chosen.get(&deleted).cloned();
         let is_owned = |tracer: &Self, name: Name<'a>| tracer.checked.is_owned(p, name, index);
-        if let (Some(params), false, Some(_)) = (picked, is_owned(self, deleted), func.has_param(deleted)) {
-            self.found.deletes.push(Harmed { index, params, key: None });
+        if let (Some(picked), false, Some(_)) = (picked, is_owned(self, deleted), func.has_param(deleted)) {
+            self.found.deletes.push(Harmed { index, picked, key: None });
         } else if is_delete {
             if let Some(key) = self.kept_as(index - 2) {
                 let is_checked = if key.starts_with('&') {
@@ -1643,7 +1674,7 @@ impl<'a> Tracer<'_, 'a> {
                     self.file.records[self.number].own & facts::OWNER != 0
                 };
                 if !is_checked && !(!holder.text.is_empty() && is_owned(self, holder)) {
-                    self.found.deletes.push(Harmed { index, params: 0, key: Some(key) });
+                    self.found.deletes.push(Harmed { index, picked: Picked::default(), key: Some(key) });
                 }
             }
         }
@@ -1651,37 +1682,37 @@ impl<'a> Tracer<'_, 'a> {
             "Kick" => {
                 let (picked, key) = (self.is_chosen(index - 2), self.kept_as(index - 2));
                 if picked.is_some() || key.is_some() {
-                    self.found.kicks.push(Harmed { index, params: picked.unwrap_or(0), key });
+                    self.found.kicks.push(Harmed { index, picked: picked.unwrap_or_default(), key });
                 }
             }
             "BanAsync" => {
                 let inside = index + 2..=p.end_of(index + 1);
                 let picked = inside.into_iter().find_map(|at| {
                     if p.is_name(at) {
-                        self.chosen.get(&p.name(at)).copied()
+                        self.chosen.get(&p.name(at)).cloned()
                     } else {
                         None
                     }
                 });
-                self.found.kicks.push(Harmed { index, params: picked.unwrap_or(0), key: None });
+                self.found.kicks.push(Harmed { index, picked: picked.unwrap_or_default(), key: None });
             }
             "TakeDamage" => {
-                if let Some(params) = self.is_chosen(index - 2) {
-                    if !self.picks_own(params, index) {
-                        self.found.hits.push(Harmed { index, params, key: None });
+                if let Some(picked) = self.is_chosen(index - 2) {
+                    if !self.picks_own(picked.params, index) {
+                        self.found.hits.push(Harmed { index, picked, key: None });
                     }
                 } else if let Some(key) = self.kept_as(index - 2).filter(|key| key.starts_with('&')) {
-                    self.found.hits.push(Harmed { index, params: 0, key: Some(key) });
+                    self.found.hits.push(Harmed { index, picked: Picked::default(), key: Some(key) });
                 }
             }
             _ => {}
         }
         if let ([first, marks @ ..], true) = (arguments, is_mark(value)) {
-            if let (Some(params), false) = (self.is_chosen(first.last), marks.is_empty()) {
+            if let (Some(picked), false) = (self.is_chosen(first.last), marks.is_empty()) {
                 let is_owned = is_owned(self, self.root_of(first.last));
                 let marks: Vec<String> = marks.iter().filter_map(|range| self.mark_of(*range)).collect();
                 for mark in marks {
-                    self.found.keeps.push(Keep { index, key: mark.into(), params, is_owned });
+                    self.found.keeps.push(Keep { index, key: mark.into(), picked: picked.clone(), is_owned });
                 }
             }
         }

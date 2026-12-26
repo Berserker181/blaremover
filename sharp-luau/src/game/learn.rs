@@ -102,16 +102,16 @@ fn record_flow<'a>(
         (Harm::Value, &found.values),
     ] {
         let need = if harm == Harm::Delete { Need::Owner } else { Need::Proof };
-        for Harmed { index, params, key } in list {
+        for Harmed { index, picked, key } in list {
             let line = p.line(*index);
-            for param in each_param(*params) {
+            for param in each_param(picked.params) {
                 record.ends.push(End {
                     harm,
                     param,
                     need,
                     line,
                     keyed: false,
-                    through: Vec::new(),
+                    through: picked.through.clone(),
                     maybe: false,
                     fields: Vec::new(),
                     proven: None,
@@ -131,8 +131,9 @@ fn record_flow<'a>(
         }
     }
     for keep in &found.keeps {
-        for param in each_param(keep.params) {
-            record.stores.push(Store { param, line: p.line(keep.index), ..kept(&keep.key, keep.is_owned) });
+        for param in each_param(keep.picked.params) {
+            let (line, through) = (p.line(keep.index), keep.picked.through.clone());
+            record.stores.push(Store { param, line, through, ..kept(&keep.key, keep.is_owned) });
         }
     }
     for pass in &found.passes {
@@ -175,7 +176,7 @@ fn record_flow<'a>(
         }
     }
     for pick in &found.picks {
-        for param in each_param(pick.params) {
+        for param in each_param(pick.picked.params) {
             record.passes.push(Pass {
                 call: pick.call.clone(),
                 argument: pick.argument,
@@ -183,7 +184,7 @@ fn record_flow<'a>(
                 harm: Harm::Pick,
                 line: p.line(pick.index),
                 checks: pick.checks.clone(),
-                through: Vec::new(),
+                through: pick.picked.through.clone(),
                 certain: false,
                 fields: Vec::new(),
                 cleaned: None,

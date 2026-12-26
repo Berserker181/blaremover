@@ -214,7 +214,7 @@ weigh!(Methods<'_> { owners, lower_owners } has_other, most);
 weigh!(Derived { known, safe, knots });
 weigh!(Game<'_> { scripts, numbers, starts, by_name, methods, by_module, modules, lower_names, listeners, readers,
     protected, before, asset_numbers, registrars, required, needed_by, dispatch, children, reducers, cleaned, patched,
-    heard, derived } size, closes, hears_any);
+    heard, derived } size, closes);
 
 impl<'a> Methods<'a> {
     fn add(&mut self, record: &Record<'a>) {
@@ -283,7 +283,6 @@ pub struct Game<'a> {
     patched: Map<(&'a str, &'a str), Vec<Which>>,
     /// The script, and the position in its list.
     heard: Map<&'a str, (FileId, usize)>,
-    hears_any: bool,
     derived: Derived,
 }
 
@@ -379,7 +378,6 @@ impl<'a> Game<'a> {
             self.patched.entry((module.name, function)).or_default().push(module.which);
         }
         self.heard.extend(script.links.heard.iter().enumerate().map(|(index, (name, _))| (*name, (id, index))));
-        self.hears_any |= script.links.hears_any;
     }
 
     pub fn ask<'w>(&'w self, asker: &'w Asker) -> Ask<'w, 'a> {
@@ -826,9 +824,11 @@ impl<'w, 'a> Ask<'w, 'a> {
         let (file, index) = *self.game.heard.get(remote)?;
         Some((file, &self.game.scripts[file as usize].links.heard[index].1))
     }
-    pub fn hears_any(self) -> bool {
+    /// Whether a listener that doesn't say its name could hear this remote.
+    pub fn hears(self, remote: &str, way: Option<&[Arc<str>]>) -> bool {
         self.asker.note(HEARD, ());
-        self.game.hears_any
+        // Few scripts ask this.
+        self.game.scripts.iter().any(|script| script.links.hears.iter().any(|reach| reach.hears(remote, way)))
     }
     pub fn is_mentioned(self, name: &str) -> bool {
         self.asker.note(MENTIONED, name);
@@ -1015,8 +1015,8 @@ fn parts(script: &Learned, number: usize, marks: &[u32]) -> Vec<(Cell, u64)> {
     for (remote, heard) in &links.heard {
         put!(HEARD, remote, print(heard));
     }
-    if links.hears_any {
-        put!(HEARD, (), 0);
+    for reach in &links.hears {
+        put!(HEARD, (), print(reach));
     }
     for name in &links.mentioned {
         put!(MENTIONED, name, 0);

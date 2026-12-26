@@ -11,6 +11,7 @@ use super::token::Kind;
 use super::util::{has_any, Map, Set};
 use super::whole::Ask;
 use crate::budget;
+use crate::remotes::Reach;
 
 /// A function that a module gives to other scripts. We can't always see its parameters.
 #[derive(Clone, Default, PartialEq, Hash, Debug)]
@@ -51,8 +52,8 @@ pub struct Learned<'a> {
     /// Functions that this script adds to a module.
     pub patched: Vec<(Target<'a>, &'a str)>,
     pub heard: Vec<(&'a str, Heard<'a>)>,
-    /// It listens to remotes that we can't name, so don't guess.
-    pub hears_any: bool,
+    /// What it can hear without saying the name.
+    pub hears: Vec<Reach>,
     pub mentioned: Set<&'a str>,
 }
 
@@ -215,7 +216,14 @@ fn learn_listener<'a>(p: &Parsed<'a>, index: At, all: &mut Learned<'a>) {
     let remote = p.name_ending(index - 2);
     let is_unknown = is_bare(p, index - 2) && !p.paths.contains(p.name(index - 2));
     let Some(remote) = remote.filter(|_| !is_unknown) else {
-        all.hears_any = true;
+        let reaches = p.remotes.heard.iter().find(|(at, _)| p.index_of(*at) == Some(index));
+        // Without a syntax tree nobody knows what it is.
+        let reaches = reaches.map_or(&[Reach::Any][..], |(_, reaches)| reaches);
+        for reach in reaches {
+            if !all.hears.contains(reach) {
+                all.hears.push(reach.clone());
+            }
+        }
         return;
     };
     let at = if p.code(index + 1) == ":" { index + 4 } else { index + 2 };
@@ -440,7 +448,9 @@ impl<'a> Checking<'_, 'a> {
         let p = self.p;
         let is_known = !is_bare(p, index - 2) || p.paths.contains(p.name(index - 2));
         let Some((file, listener)) = game.heard(remote) else {
-            if is_known && !game.hears_any() && !game.is_mentioned(remote) {
+            let sent = p.remotes.sent.iter().find(|sent| p.index_of(sent.at) == Some(index));
+            let way = sent.map(|sent| &*sent.steps);
+            if is_known && !game.hears(remote, way) && !game.is_mentioned(remote) {
                 self.report(Problem::new("unheard-remote", p.line(index)));
             }
             return;

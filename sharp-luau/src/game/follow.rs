@@ -445,6 +445,10 @@ impl<'w, 'a> World<'w, 'a> {
 
     /// Did the value go through a filter on the way, or through something that only used it to look things up?
     pub fn cleaned(&self, through: &[Arc<Call<'a>>], file: FileId, harm: Harm, need: Option<Need>) -> bool {
+        if travels_as(harm) == Harm::Pick {
+            // A copy of what the player picked is still a free item, but nobody misses it when it's gone.
+            return harm == Harm::Delete && through.iter().any(|call| self.only_makes(call, file));
+        }
         through.iter().any(|call| {
             if self.call_has(call, facts::FILTERS, file) {
                 return true;
@@ -495,6 +499,17 @@ impl<'w, 'a> World<'w, 'a> {
                 }
             })
         })
+    }
+
+    /// Whether a call always gives nothing, or something that was just made for it.
+    pub fn only_makes(&self, call: &Call<'a>, file: FileId) -> bool {
+        match (call.receiver, call.name) {
+            (_, "Clone") if call.colon => return true,
+            (Some("Instance"), "new") if call.root == Root::BuiltIn => return true,
+            _ => {}
+        }
+        let found = self.candidates(call, file);
+        found.exact && !found.is_empty() && found.iter().all(|id| self.record(*id).makes)
     }
 
     /// Whether nothing of a text comes back out of a call.

@@ -271,6 +271,8 @@ Before, `require(script.Parent.Config)` led to every script called Config. Now t
 - **"Not found" is only said when the whole tree is known**, so not for loose files, not for what Roblox copies to another place when the game starts (`StarterGui`, `StarterPack`, `StarterPlayer`), and not behind `.Value` or a character. Nothing else is then said about it, and it isn't joined with a module that only has the same name.
 - **Several with the same name in one place** stay unclear: only what holds for all of them is used.
 - **What a module gives back** (`Module` in `game/links.rs`) can hold other modules, functions of others, and classes that inherit. `reach` in `game/whole.rs` follows that, up to eight steps.
+- **What a function has just made** (`makers` in `picture.rs`) belongs to the game. Deleting it does no harm. For a free item it still counts who picked it.
+- **A listener without a name** (`remotes.rs`): what can be in the variable of `remote.OnServerEvent` is followed to a name or a folder. Only if that fails can it be any remote of the game.
 
 ## The panel (2026-12-25)
 

@@ -13,6 +13,7 @@ use super::learn::Learned;
 use super::links::{self, Def, Heard, Module};
 use super::util::{Map, Ordered, Set};
 use super::{Cause, Edit, Finding, Mistake, Place};
+use crate::remotes::Reach;
 
 /// What is shared counts for the first one that has it. These are the places of what was seen.
 pub type Seen = Set<usize>;
@@ -25,7 +26,7 @@ pub trait Weigh {
 macro_rules! weighs_nothing {
     ($($kind:ty),*) => { $(impl Weigh for $kind { fn inside(&self, _: &mut Seen) -> usize { 0 } })* };
 }
-weighs_nothing!(&str, usize, isize, u8, u32, u64, bool, Id, Target<'_>, Which);
+weighs_nothing!(&str, usize, isize, u8, u32, u64, bool, Id, Target<'_>, Which, Reach);
 
 impl Weigh for String {
     fn inside(&self, _: &mut Seen) -> usize {
@@ -142,7 +143,7 @@ weigh!(Store<'_> { key, checks, through, fields, proven } key_param, param, harm
 weigh!(Reader<'_> { through, does, proven } line);
 weigh!(Back<'_> { stored, parts } text, amount, done);
 weigh!(Record<'_> { params, calls, ends, passes, stores, registers, weak_close, weak_paid, back, accepts }
-    name, owner, line, method, rest, own, leak_line, stack_line, raw_line, save_line, slice, gives, returns);
+    name, owner, line, method, rest, own, leak_line, stack_line, raw_line, save_line, slice, gives, returns, makes);
 weigh!(File<'_> { records, siblings, twins, requires, extends, cleans, listeners, readers }
     module, number, script, reduces, watches, whole, hears_players, limited, side);
 weigh!(Given<'_> { to, what });
@@ -151,7 +152,7 @@ weigh!(Module<'_> { defs, loads, holds, makes, extends } open, is);
 
 weigh!(Def<'_> { params } method);
 weigh!(Heard<'_> { params, call });
-weigh!(links::Learned<'_> { module, patched, heard, mentioned } hears_any);
+weigh!(links::Learned<'_> { module, patched, heard, mentioned, hears });
 weigh!(Learned<'_> { file, protected, handed, before, dispatch, links } closes);
 weigh!(Place { code, says } script, line);
 weigh!(Edit { text, old } start, end, line);

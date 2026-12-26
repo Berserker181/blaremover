@@ -311,6 +311,9 @@ impl<'a> Checking<'_, 'a> {
         }
         for item in if trust.is_admin { &[] } else { &found.keeps[..] } {
             for harm in [Harm::Kick, Harm::Delete, Harm::Item, Harm::Hit] {
+                if self.world().cleaned(&item.picked.through, OWN, harm, None) {
+                    continue;
+                }
                 let way = self.store_reaches(&kept(&item.key, item.is_owned), harm);
                 let Some((_, trail)) = way else { continue };
                 if !self.world().proves(own(number), harm) {
@@ -333,13 +336,21 @@ impl<'a> Checking<'_, 'a> {
             if trust.is_admin || self.world().proves(own(number), harm) {
                 continue;
             }
-            for Harmed { index, params, key } in direct {
+            for Harmed { index, picked, key } in direct {
+                if self.world().cleaned(&picked.through, OWN, harm, None) {
+                    continue;
+                }
                 let line = p.line(*index);
-                if !(key.is_some() && *params == 0) && !(harm == Harm::Hit && self.has_seen("client-amount", line)) {
+                if !(key.is_some() && picked.params == 0)
+                    && !(harm == Harm::Hit && self.has_seen("client-amount", line))
+                {
                     self.report(Problem::new(rule_for(harm), line));
                 }
             }
             for pick in &found.picks {
+                if self.world().cleaned(&pick.picked.through, OWN, harm, None) {
+                    continue;
+                }
                 let line = p.line(pick.index);
                 let way = self.world().reaches(&pick.call, pick.argument, harm, OWN, &mut Seen::default());
                 let Some((need, trail)) = way else { continue };
