@@ -45,6 +45,11 @@ regressions/loops-that-end	freezing-loop	ServerScriptService.Stuck:2	while alway
 regressions/loops-that-end	freezing-loop	ServerScriptService.Same:1	while 1 == 1 do
 regressions/loops-that-end	freezing-loop	ServerScriptService.NotFalse:1	while not false do
 regressions/loops-that-end	stacking-loop	ServerScriptService.Glow:3	game:GetService("RunService").Heartbeat:Connect(function()
+regressions/modules-with-one-name	missing-function	ServerScriptService.Shop:4	print(Config.hatchTime("Egg"))
+regressions/modules-with-one-name	missing-function	ServerScriptService.Pets:4	print(Config.price("Egg"))
+regressions/modules-with-one-name	unfiltered-text	ServerScriptService.Signs:6	workspace.Sign.Label.Text = given
+regressions/modules-with-one-name	client-delete	ServerScriptService.Builder:8	model:Destroy()
+regressions/modules-with-one-name	unheard-remote	StarterPlayer.StarterPlayerScripts.Clicks:3	ReplicatedStorage.Remotes.Pets.Feed:FireServer()
 regressions/names-that-fool	old-chat-call	ServerScriptService.RealChat:1	game:GetService("Chat"):Chat(workspace.Npc.Head, "Hello")
 regressions/names-that-fool	old-chat-call	ServerScriptService.RealChat:3	chat:Chat(workspace.Npc.Head, "Hello")
 regressions/names-that-fool	may-2027	StarterGui.RealSend:2	channel:SendAsync("hi")
