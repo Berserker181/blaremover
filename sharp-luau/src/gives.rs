@@ -7,6 +7,7 @@
 //!
 //! Nothing here can point into a tree, because offers go from one thread to another.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
@@ -285,14 +286,14 @@ fn count_returns(block: &Block, count: &mut usize) {
     }
 }
 
-/// The values that a module gives and that have to be worked out where they are written.
+/// The values that a module gives, and the names of modules, that have to be worked out where they are written.
 pub fn leaves(ast: &Ast) -> Vec<&Expr> {
-    if returned(ast).is_none() {
+    if !is_worth_it(ast) {
         return Vec::new();
     }
-    let mut look = Look::new(ast);
+    let mut look = Look::new(ast, None);
     look.all();
-    let mut all = Vec::new();
+    let mut all = look.names.take();
     if let Some(node) = look.own_node() {
         node.each_value(&mut |expr| all.push(expr));
     }
@@ -320,7 +321,7 @@ pub fn offer(source: &[u8], parsed: &Parsed, script: usize) -> Offer {
     if !parsed.errors.is_empty() || !is_worth_it(ast) {
         return Offer { writes: prints(&written(ast)), ..Offer::default() };
     }
-    let mut look = Look::new(ast);
+    let mut look = Look::new(ast, Some(parsed.flow()));
     look.all();
     let gift = look.own_node().map(|node| {
         let make = Make { source, ast, flow: parsed.flow(), lines: LineMap::new(source), script, functions: None };
@@ -370,6 +371,10 @@ fn last_name(target: &Expr) -> Option<Name> {
 
 struct Look<'t> {
     ast: &'t Ast,
+    /// Knows the names that are worked out, as in `Modules["Shop" .. "Data"]`.
+    flow: Option<&'t Flow>,
+    /// These names, if there is no flow yet.
+    names: RefCell<Vec<&'t Expr>>,
     /// What each variable always has.
     has: Vec<Option<(Root, Path)>>,
     /// The value that a variable gets when it is declared, if it is the only one.
@@ -392,10 +397,12 @@ struct Look<'t> {
 }
 
 impl<'t> Look<'t> {
-    fn new(ast: &'t Ast) -> Self {
+    fn new(ast: &'t Ast, flow: Option<&'t Flow>) -> Self {
         let count = ast.locals.len();
         Self {
             ast,
+            flow,
+            names: RefCell::default(),
             has: vec![None; count],
             values: vec![None; count],
             own: returned(ast),
@@ -718,6 +725,21 @@ impl<'t> Look<'t> {
         need
     }
 
+    /// The one name that this can be.
+    fn name(&self, expr: &'t Expr) -> Option<Arc<str>> {
+        if let Some(name) = Name::of(expr) {
+            return if let Name::Text(name) = name { Some(name) } else { None };
+        }
+        if let ExprKind::Local(_) | ExprKind::Binary(BinOp::Concat, ..) | ExprKind::Interp(..) = expr.ungrouped().kind {
+            let Some(flow) = self.flow else {
+                self.names.borrow_mut().push(expr);
+                return None;
+            };
+            return std::str::from_utf8(flow.gives(expr)?.single_text()?).ok().map(Into::into);
+        }
+        None
+    }
+
     /// The names on the way to an object of the game.
     fn way(&self, expr: &'t Expr, steps: &mut Vec<Arc<str>>, depth: usize) -> Base {
         let of_text =
@@ -740,7 +762,7 @@ impl<'t> Look<'t> {
             }
             ExprKind::Index(object, key) => {
                 let base = self.way(object, steps, depth);
-                if let Some(Name::Text(name)) = Name::of(key) {
+                if let Some(name) = self.name(key) {
                     steps.push(name);
                     return base;
                 }
@@ -748,10 +770,7 @@ impl<'t> Look<'t> {
                 Base::Unknown
             }
             ExprKind::Call(call) => {
-                let name = call.args.first().and_then(|arg| match &arg.kind {
-                    ExprKind::Str(text) => of_text(text),
-                    _ => None,
-                });
+                let name = call.args.first().and_then(|arg| self.name(arg)).filter(|name| !name.is_empty());
                 let base = self.way(&call.func, steps, depth);
                 match (call.method.as_ref().map(|(name, _)| &**name), name) {
                     (Some("WaitForChild" | "GetService"), Some(name)) => {

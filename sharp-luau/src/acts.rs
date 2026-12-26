@@ -422,20 +422,18 @@ impl<'t> Acts<'t> {
                 }
                 ExprKind::Group(inner) => object = inner,
                 ExprKind::Local(id) => break *id,
-                _ => return self.value(object, Use::Looked, f, at),
+                _ => {
+                    if matches!(&object.kind, ExprKind::Call(call) if self.is_foreign(call)) {
+                        self.look_at(expr, how, f);
+                    }
+                    return self.value(object, Use::Looked, f, at);
+                }
             }
         };
         if !self.holds[root] {
             return;
         }
-        let mut one = expr;
-        while let ExprKind::Field(inner, ..) | ExprKind::Index(inner, _) | ExprKind::Group(inner) = &one.kind {
-            let is_read = !matches!(one.kind, ExprKind::Group(_)) && (how != Use::Written || !std::ptr::eq(one, expr));
-            if is_read {
-                self.of[f].push((one.span.end.saturating_sub(1), Act::Look(one)));
-            }
-            one = inner;
-        }
+        self.look_at(expr, how, f);
         match how {
             Use::Leaks if at != u32::MAX => {
                 let act = self.lends_to.map_or(Act::Leak(expr), |call| Act::Lend(expr, call));
@@ -447,6 +445,18 @@ impl<'t> Acts<'t> {
         if how != Use::Looked || names.is_empty() {
             names.reverse();
             self.paths.push((root, names, how));
+        }
+    }
+
+    /// Somebody wants to know each part of `a.b.c`.
+    fn look_at(&mut self, expr: &'t Expr, how: Use, f: FunctionId) {
+        let mut one = expr;
+        while let ExprKind::Field(inner, ..) | ExprKind::Index(inner, _) | ExprKind::Group(inner) = &one.kind {
+            let is_read = !matches!(one.kind, ExprKind::Group(_)) && (how != Use::Written || !std::ptr::eq(one, expr));
+            if is_read {
+                self.of[f].push((one.span.end.saturating_sub(1), Act::Look(one)));
+            }
+            one = inner;
         }
     }
 

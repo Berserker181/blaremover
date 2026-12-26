@@ -60,6 +60,7 @@ function unknown(...)
 	wait()
 	return any()
 end
+function pick(which) return "M" .. which end
 function maybe() wait() return random(3) ~= 0 end
 function require(name)
 	if loaded[name] == nil then
@@ -248,7 +249,8 @@ impl Writer<'_> {
             0..=3 => format!("game.ReplicatedStorage.M{which}"),
             4..=6 => format!("script.Parent.M{which}"),
             7 => format!("(unknown() and script.Parent or script.Parent).M{which}"),
-            _ if self.has_loader => format!("script.Parent['M' .. {which}]"),
+            _ if self.has_loader => format!("script.Parent[pick({which})]"),
+            _ if self.random.below(2) == 0 => format!("script.Parent['M' .. {which}]"),
             _ => format!("unknown().M{which}"),
         };
         self.line(&format!("local {name} = require({from})"));

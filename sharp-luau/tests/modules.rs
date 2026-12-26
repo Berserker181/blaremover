@@ -258,3 +258,19 @@ fn functions_with_state_never_run() {
         assert!(found.is_empty(), "{config}: {found:?}");
     }
 }
+
+#[test]
+fn names_of_modules_are_worked_out_too() {
+    for name in [
+        "game.ReplicatedStorage['Con' .. 'fig']",
+        "game:GetService('Replicated' .. 'Storage'):WaitForChild(('CONFIG'):sub(1, 1) .. 'onfig')",
+        "game.ReplicatedStorage:FindFirstChild(NAME)",
+        "game.ReplicatedStorage[`{NAME}`]",
+    ] {
+        let main = format!("local NAME = 'Con' .. string.lower('FIG')\nprint(require({name}).Speed.X.Y)");
+        assert_eq!(stops(&[CONFIG, ("ServerScriptService.Main", &main)]), [format!("Main:2 {NUMBER}")], "{name}");
+    }
+    let main =
+        format!("local NAME = 'Config' NAME = script.Name\nprint(require(game.ReplicatedStorage[NAME]).Speed.X.Y)");
+    assert!(stops(&[CONFIG, ("ServerScriptService.Main", &main)]).is_empty());
+}
