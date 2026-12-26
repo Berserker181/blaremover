@@ -19,6 +19,7 @@ local DEFAULTS = {
 	motion = true, -- Let things on the page move.
 	filters = false, -- Show all ways to filter.
 	evaluate = true, -- Let the checker program work out safe calculations.
+	names = false, -- Look for names in scripts that lead nowhere in the game.
 	depth = "Balanced", -- How much of that. One of CHOICES.
 }
 -- What a setting that isn't yes or no can be.

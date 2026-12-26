@@ -115,6 +115,7 @@ local DEFAULTS = {
 	motion = true, -- Let things on the page move.
 	filters = false, -- Show all ways to filter.
 	evaluate = true, -- Let the checker program work out safe calculations.
+	names = false, -- Look for names in scripts that lead nowhere in the game.
 	depth = "Balanced", -- How much of that. One of CHOICES.
 }
 -- What a setting that isn't yes or no can be.
@@ -502,9 +503,10 @@ function Program.send(check: string, revision: number, scripts: { Entry }, objec
 	return refused
 end
 
--- Checks what was sent. `interpreter` is how much the program may work out: "off", "fast", "balanced" or "deep". An older program doesn't know that and leaves it out. `revision` and `count`, the number of scripts, say what the answer has to be about.
-function Program.check(check: string, revision: number, count: number, numbers: { string }, items: { Item }, interpreter: string): { scripts: number, findings: { any } }
-	local answer = ask("/check", HttpService:JSONEncode({ check = check, revision = revision, count = count, numbers = numbers, items = items, interpreter = interpreter }))
+-- Checks what was sent. With `ways`, the answer also has the ways to things in the game that the scripts write: see Ways.
+-- `interpreter` is how much the program may work out: "off", "fast", "balanced" or "deep". An older program doesn't know that and leaves it out. `revision` and `count`, the number of scripts, say what the answer has to be about.
+function Program.check(check: string, revision: number, count: number, numbers: { string }, items: { Item }, interpreter: string, ways: boolean): { scripts: number, findings: { any }, ways: { any }? }
+	local answer = ask("/check", HttpService:JSONEncode({ check = check, revision = revision, count = count, numbers = numbers, items = items, interpreter = interpreter, ways = ways }))
 	if answer.check ~= check or answer.revision ~= revision then
 		error(Program.OUT_OF_STEP, 0)
 	end
@@ -1367,6 +1369,182 @@ end
 return Scanner
 end)()
 
+local WaysModule = (function()
+-- Looks whether the names that scripts write lead to something in the game: workspace.Door.Handle.
+-- The checker program finds the ways in the scripts, and leaves out what may be missing. It doesn't know what is in the
+-- game besides scripts, so this looks for the thing itself, in the game as it is right now.
+
+local Paths = PathsModule
+
+local Ways = {}
+
+-- A way in a script. `kinds` has a sign for each name: ":" for one that can only be a child, and "." for one that can
+-- also be a property. The first `before` names are about another line, so they are only followed.
+type Way = {
+	script: number, text: number?, where: string, line: number,
+	from: string, names: { string }, kinds: string, before: number,
+}
+
+-- What is in here is often copied to another place while the game runs.
+local STORES = { "ReplicatedStorage", "ServerStorage", "ReplicatedFirst", "Lighting", "StarterGui", "StarterPack", "StarterPlayer" }
+local COPIED = { StarterPlayerScripts = true, StarterCharacterScripts = true }
+for _, name in STORES do
+	COPIED[name] = true
+end
+-- With more names than this next to each other, nothing similar is looked for.
+local MOST_NEAR = 2000
+
+local function valueOf(object: any, name: string): any
+	return object[name]
+end
+
+-- Follows a way. Returns where it ends and the name that isn't there, or nothing if it leads somewhere, or to
+-- something that only the running game knows.
+function Ways.follow(way: Way, from: Instance): (Instance?, string?)
+	local at: Instance = if way.from == "game" then game else from
+	for index, name in way.names do
+		if index == 1 and way.from == "game" then
+			local ok, service = pcall(game.GetService, game, name)
+			if not ok then
+				return nil
+			end
+			at = service
+			continue
+		end
+		if name == "Parent" then
+			local parent = at.Parent
+			-- A copy of this script can be somewhere else.
+			if not parent or parent == game or COPIED[parent.Name] then
+				return nil
+			end
+			at = parent
+			continue
+		end
+		local child = at:FindFirstChild(name)
+		if child then
+			at = child
+		elseif string.sub(way.kinds, index, index) == "." and pcall(valueOf, at, name) then
+			return nil -- A property, a function or an event. What it holds can change.
+		elseif index <= way.before then
+			return nil -- The other line says it.
+		else
+			return at, name
+		end
+	end
+	return nil
+end
+
+-- How many letters differ.
+local function difference(a: string, b: string): number
+	local row = {}
+	for index = 0, #b do
+		row[index] = index
+	end
+	for i = 1, #a do
+		local corner = row[0]
+		row[0] = i
+		for j = 1, #b do
+			local cost = if string.lower(string.sub(a, i, i)) == string.lower(string.sub(b, j, j)) then 0 else 1
+			local best = math.min(row[j] + 1, row[j - 1] + 1, corner + cost)
+			corner = row[j]
+			row[j] = best
+		end
+	end
+	return row[#b]
+end
+
+-- The name next to it that was probably meant.
+local function near(at: Instance, name: string): string?
+	local children = at:GetChildren()
+	if #children > MOST_NEAR then
+		return nil
+	end
+	local best, least = nil :: string?, math.min(2, #name // 3) + 1
+	for _, child in children do
+		local other = child.Name
+		if math.abs(#other - #name) < least then
+			local letters = difference(name, other)
+			if letters < least then
+				best, least = other, letters
+			end
+		end
+	end
+	return best
+end
+
+-- Whether something with this name waits somewhere to be copied.
+local function isStored(name: string): boolean
+	for _, store in STORES do
+		local ok, service = pcall(game.GetService, game, store)
+		if ok and service:FindFirstChild(name, true) then
+			return true
+		end
+	end
+	return false
+end
+
+-- The items for the checker program: every name that isn't there, once for each script. `targetOf` gives the script
+-- with a number, and `lineOf` the text of a line in it.
+function Ways.look(ways: { Way }, targetOf: (number) -> Instance?, lineOf: (number, number) -> string, step: () -> ()): { any }
+	local items = {}
+	local said: { [string]: boolean } = {}
+	local stored: { [string]: boolean } = {}
+	for _, way in ways do
+		step()
+		local target = targetOf(way.script)
+		if not target then
+			continue
+		end
+		local at, name = Ways.follow(way, target)
+		if not at or not name then
+			continue
+		end
+		local place = Paths.of(at)
+		local key = `{way.script} {place}.{name}`
+		if said[key] then
+			continue
+		end
+		said[key] = true
+		local meant = near(at, name)
+		if not meant then
+			if stored[name] == nil then
+				stored[name] = isStored(name)
+			end
+			if stored[name] then
+				continue
+			end
+		end
+		local note = `{place} has no "{Paths.clean(name)}".`
+		if meant then
+			note ..= ` Did you mean "{Paths.clean(meant)}"?`
+		else
+			local other = workspace:FindFirstChild(name, true)
+			if other then
+				note ..= ` There is one in {Paths.of(other.Parent or workspace)}.`
+			end
+		end
+		table.insert(items, { rule = "missing-thing", where = way.where, script = way.script, text = way.text, line = way.line, code = lineOf(way.script, way.line), note = note })
+	end
+	return items
+end
+
+-- Whether two looks found the same.
+function Ways.isSame(a: { any }, b: { any }): boolean
+	if #a ~= #b then
+		return false
+	end
+	for index, item in a do
+		local other = b[index]
+		if item.script ~= other.script or item.text ~= other.text or item.line ~= other.line or item.note ~= other.note or item.where ~= other.where then
+			return false
+		end
+	end
+	return true
+end
+
+return Ways
+end)()
+
 local SessionModule = (function()
 -- One checked game: its scripts, its problems, and every change that was made to it. Knows nothing about the window.
 -- The only thing in this plugin that changes a script is replaceSource, and it only runs after the person agreed.
@@ -1381,6 +1559,7 @@ local Program = ProgramModule
 local Report = ReportModule
 local Scanner = ScannerModule
 local Tree = TreeModule
+local Ways = WaysModule
 
 local Session = {}
 Session.__index = Session
@@ -1409,6 +1588,9 @@ type Session = typeof(setmetatable({} :: {
 	sent: { [number]: { mark: string, text: number? } },
 	revision: number, -- How often something was sent.
 	interpreter: string, -- How much the program may work out: see Program.check.
+	looksForNames: boolean, -- Whether to look where the names in the scripts lead: see Ways.
+	ways: { any }, -- From the last check.
+	missing: { any }, -- The names that lead nowhere, as items for the program.
 	count: number, -- How many scripts the program has.
 	-- What the list of findings doesn't know yet.
 	changed: Set,
@@ -1437,7 +1619,7 @@ type Session = typeof(setmetatable({} :: {
 local function newScan(): any
 	return {
 		check = "", known = {}, tree = {}, watched = {}, isWatched = {}, unreadable = {}, things = { items = {}, objects = {}, numbers = {} },
-		sent = {}, revision = 0, count = 0, changed = {}, isStale = false,
+		sent = {}, revision = 0, count = 0, changed = {}, isStale = false, ways = {}, missing = {},
 	}
 end
 
@@ -1445,7 +1627,7 @@ function Session.new(): Session
 	local self = newScan()
 	self.events, self.findings, self.checked, self.scripts, self.unread, self.done, self.undone = {}, {}, false, 0, 0, {}, {}
 	self.steps, self.lastStep, self.late = {}, 0, {}
-	self.interpreter = "balanced"
+	self.interpreter, self.looksForNames = "balanced", false
 	self.idOf, self.lastId, self.lastText, self.twins, self.gone = {}, 0, 0, {}, {}
 	return setmetatable(self, Session) :: any
 end
@@ -1600,10 +1782,33 @@ end
 
 -- Asks the program to check everything that was sent, and keeps the answer. What is new stays marked until the
 -- person starts the next check.
+-- The names in the scripts that lead nowhere in the game as it is now.
+local function lookForNames(self: Session, step: () -> ()): { any }
+	return Ways.look(self.ways, function(id)
+		local item = self.known[id]
+		return if item then item.target else nil
+	end, function(id, line)
+		local lines = string.split(self.known[id].source, "\n")
+		return Paths.clean(string.match(lines[line] or "", "^%s*(.-)%s*$") or "")
+	end, step)
+end
+
 local function recheck(self: Session, started: boolean?)
-	local items = table.clone(self.things.items)
-	table.move(self.events, 1, #self.events, #items + 1, items)
-	local answer = Program.check(self.check, self.revision, self.count, self.things.numbers, items, self.interpreter)
+	local function ask(): any
+		local items = table.clone(self.things.items)
+		table.move(self.events, 1, #self.events, #items + 1, items)
+		table.move(self.missing, 1, #self.missing, #items + 1, items)
+		return Program.check(self.check, self.revision, self.count, self.things.numbers, items, self.interpreter, self.looksForNames)
+	end
+	local answer = ask()
+	self.ways = answer.ways or {}
+	-- Only this side knows what is in the game, and only the program knows the words for a problem. So it is asked a
+	-- second time if something is missing now that wasn't before. For that it doesn't have to check anything again.
+	local missing = lookForNames(self, doNothing)
+	if not Ways.isSame(missing, self.missing) then
+		self.missing = missing
+		answer = ask()
+	end
 	local before = self.late
 	for _, finding in self.findings do
 		before[Report.key(finding)] = finding.new
@@ -1721,6 +1926,14 @@ function Session.setInterpreter(self: Session, interpreter: string)
 	end
 end
 
+-- Whether to look for names in the scripts that lead nowhere.
+function Session.setLooksForNames(self: Session, looks: boolean)
+	if looks ~= self.looksForNames then
+		self.looksForNames = looks
+		self.isStale = self.check ~= ""
+	end
+end
+
 -- Notes what became of one thing in the game.
 local function takeOver(self: Session, target: Instance)
 	local id = self.idOf[target] or 0
@@ -1821,6 +2034,10 @@ function Session.update(self: Session, changed: { [Instance]: boolean }, step: (
 		local things = Scanner.check(self.watched, self.unreadable, Objects.world(), pause)
 		if not Scanner.isSame(things, self.things) then
 			self.things, self.isStale = things, true
+		end
+		-- Something can get another name without any change in a script.
+		if not self.isStale and not Ways.isSame(lookForNames(self, pause), self.missing) then
+			self.isStale = true
 		end
 		if self.isStale then
 			recheck(self)
@@ -3979,6 +4196,8 @@ function SettingsPage.new(page: any, look: any, controls: any, actions: any, say
 	end
 	showDepths()
 	table.insert(refreshers, showDepths)
+	controls.text("Scripts go to things by their names, like workspace.Door.Handle. This looks whether something with that name is there right now.", work, 6)
+	addSwitches({ { name = "names", text = "Look for names that aren't in the game (new)" } }, work)
 
 	local window = section("This window", 3)
 	controls.text("Text size", window, 2)
@@ -4504,6 +4723,7 @@ local settingsStore = Settings.new(plugin, if game.GameId ~= 0 then tostring(gam
 local session = Session.new()
 local function applyInterpreter()
 	session:setInterpreter(if settingsStore:get("evaluate") then string.lower(settingsStore:get("depth")) else "off")
+	session:setLooksForNames(settingsStore:get("names"))
 end
 applyInterpreter()
 local window
@@ -4738,7 +4958,7 @@ local function details(): string
 		`Checker program: {if answers then "answers" else "doesn't answer. " .. tostring(problem)}`,
 		`Last check: {session.scripts} {if session.scripts == 1 then "script" else "scripts"}, {session.unread} not read, {#session.findings} problems, {fixes} with a fix`,
 		`List is up to date: {if session:isBehind() then "no" else "yes"}`,
-		`Settings: watch {settingsStore:get("watch")}, models {settingsStore:get("models")}, playtest {settingsStore:get("playtest")}, calculations {session.interpreter}`,
+		`Settings: watch {settingsStore:get("watch")}, models {settingsStore:get("models")}, playtest {settingsStore:get("playtest")}, calculations {session.interpreter}, names {session.looksForNames}`,
 		`Last message: {if string.find(lastProblem, "^The checker program") or lastProblem == STOPPED or lastProblem == "none" then lastProblem else "another error"}`,
 	}, "\n")
 end

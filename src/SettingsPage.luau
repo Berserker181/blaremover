@@ -67,6 +67,8 @@ function SettingsPage.new(page: any, look: any, controls: any, actions: any, say
 	end
 	showDepths()
 	table.insert(refreshers, showDepths)
+	controls.text("Scripts go to things by their names, like workspace.Door.Handle. This looks whether something with that name is there right now.", work, 6)
+	addSwitches({ { name = "names", text = "Look for names that aren't in the game (new)" } }, work)
 
 	local window = section("This window", 3)
 	controls.text("Text size", window, 2)

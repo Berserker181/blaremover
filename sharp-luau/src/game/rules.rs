@@ -530,6 +530,16 @@ pub const RULES: &[Rule] = &[
         todo: "Turn on Neutral to let everyone spawn here, or give a team the same colour as this spawn's TeamColor.",
     },
     Rule {
+        name: "missing-thing",
+        sure: Certainty::Likely,
+        since: "2.2.0",
+        on: false,
+        label: Label::Check,
+        title: "This isn't in the game right now",
+        why: "The script goes to a thing by its name, but nothing at that place has this name. Then the line stops with an error, or waits for ever.",
+        todo: "Correct the name in the script or in the Explorer. If something is only made while the game runs, you can ignore this.",
+    },
+    Rule {
         name: "spawn-loose",
         sure: Certainty::Likely,
         since: "0.1.0",

@@ -275,6 +275,16 @@ Before, `require(script.Parent.Config)` led to every script called Config. Now t
 - **A type of another script** (`Shop.Item`) is what that script exports, also if it took it from a third one (`Typed` in `game/links.rs`, `Ask::sort`). The game check only wants to know whether that is a number, a text, a chat message or an object. What it can't find, a type with `<...>`, and a module that is taken out of another one, still mean "anything".
 - **A listener without a name** (`remotes.rs`): what can be in the variable of `remote.OnServerEvent` is followed to a name or a folder. Only if that fails can it be any remote of the game.
 
+## Names that lead nowhere (2026-12-26)
+
+`workspace.Door.Handel` stops a script if there is no `Handel`. The program can't know that: it has the scripts, not the things. The plugin has the things, and doesn't read code. So both do their part, if the setting is on (it's off at first, because it is new):
+
+- **The program lists the ways** that scripts write and that have to exist (`lookups.rs`). It leaves out `FindFirstChild`, `WaitForChild` with a time, what is inside a `pcall`, and every name that any script gives to something or writes as a text.
+- **The plugin follows them** in the game as it is right now (`Ways.luau`), name by name. A name after a point can be a property, so that ends quietly. So does everything that is copied to another place when the game starts, and a name that something in ReplicatedStorage, ServerStorage or the like has.
+- **What is missing goes back as an item** of the rule `missing-thing`, like a check on things. Nothing is checked twice for it. The same mistake is shown once for each script.
+- **It looks again after every change,** also when only a thing in the game got another name.
+- **What it can't know:** things that a free model or a script in a package makes under a calculated name. So it is "likely", and says "right now".
+
 ## The panel (2026-12-25)
 
 - **Studio's colours, not ours.** Surfaces, lines and text are mixed from the theme's own background and text colours, and repainted when the theme changes. Text is moved towards black or white until it has a contrast of at least 4.5 to 1.
@@ -306,6 +316,7 @@ Before, `require(script.Parent.Config)` led to every script called Config. Now t
 - `src/Session.luau`: the checked game: what the program knows, the findings, fixes, undo and redo
 - `src/Tree.luau`: what the program is told about each script and what is around it
 - `src/Scanner.luau`, `src/Objects.luau`: read the game: scripts, text boxes, spawns and tools
+- `src/Ways.luau`: whether the names in scripts lead to something in the game
 - `src/Watcher.luau`: notices changes while the person works
 - `src/Playtest.luau`: the part that runs inside a playtest
 - `src/Program.luau`: talks to the checker program

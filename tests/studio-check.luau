@@ -110,6 +110,7 @@ elseif marker then
 			table.clear(session.done)
 			table.clear(session.undone)
 			session.events, session.isStale = {}, true
+			session:setLooksForNames(false)
 			window.setInside(nil)
 			Selection:Set({})
 			if #usual > 0 then
@@ -591,6 +592,38 @@ elseif marker then
 			settingsStore:set("filters", true)
 			show()
 			for _, name in { "Security", "Roblox rules", "Broken things" } do assert(onScreen(name), name) end
+		end)
+		step("a name that isn't in the game shows a mistake, which goes away when the thing is there", function()
+			local door = Instance.new("Model")
+			door.Name = "CheckerDoor"
+			door.Parent = workspace
+			local handle = Instance.new("Part")
+			handle.Name = "Handle"
+			handle.Anchored = true
+			handle.Parent = door
+			local one = newScript("Opener", "local door = workspace.CheckerDoor\ndoor.Handel.Anchored = true\nprint(door.Handle.Position, door.Name, door.PrimaryPart)", s.game)
+			session:setLooksForNames(true)
+			local function noted(): any
+				local found = has("missing-thing", "ServerScriptService.Opener")
+				return found and found.note
+			end
+			waitFor("the wrong name", noted, 20)
+			local note = noted()
+			handle.Name = "Handel"
+			-- Now the third line is the wrong one.
+			waitFor("the other wrong name", function() return noted() and noted() ~= note end, 20)
+			local other = noted()
+			local both = Instance.new("Part")
+			both.Name = "Handle"
+			both.Anchored = true
+			both.Parent = door
+			waitFor("no wrong name", function() return not noted() end, 20)
+			session:setLooksForNames(false)
+			one:Destroy()
+			door:Destroy()
+			equal(note, 'Workspace.CheckerDoor has no "Handel". Did you mean "Handle"?')
+			equal(other, 'Workspace.CheckerDoor has no "Handle". Did you mean "Handel"?')
+			return note
 		end)
 		step("settings stay in Studio's own file, also with difficult text", function()
 			local view = { name = 'a "b" \\ c.d', text = 'x "y z" \\', labels = { "Bug", "Hackable" }, new = true, fixable = false }

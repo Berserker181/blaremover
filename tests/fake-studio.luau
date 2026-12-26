@@ -247,8 +247,11 @@ local function newStudio(options: any?): any
 		add(self)
 		return all
 	end
-	function methods.FindFirstChild(self, name)
+	function methods.FindFirstChild(self, name, deep)
 		for _, child in inside[self].children do
+			if child.Name == name then return child end
+		end
+		for _, child in if deep then methods.GetDescendants(self) else {} do
 			if child.Name == name then return child end
 		end
 		return nil
@@ -373,7 +376,7 @@ local function newStudio(options: any?): any
 			return mine.events[key]
 		end
 		if key == "Parent" then return nil end
-		if key == "Character" or (key == "Value" and mine.class == "ObjectValue") then return nil end
+		if key == "Character" or (key == "PrimaryPart" and mine.class == "Model") or (key == "Value" and mine.class == "ObjectValue") then return nil end
 		local default = CLASSES[mine.class][key]
 		if default == nil then error(`{key} is not a valid member of {mine.class} "{mine.props.Name}"`, 2) end
 		return default

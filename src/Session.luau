@@ -11,6 +11,7 @@ local Program = require("./Program")
 local Report = require("./Report")
 local Scanner = require("./Scanner")
 local Tree = require("./Tree")
+local Ways = require("./Ways")
 
 local Session = {}
 Session.__index = Session
@@ -39,6 +40,9 @@ export type Session = typeof(setmetatable({} :: {
 	sent: { [number]: { mark: string, text: number? } },
 	revision: number, -- How often something was sent.
 	interpreter: string, -- How much the program may work out: see Program.check.
+	looksForNames: boolean, -- Whether to look where the names in the scripts lead: see Ways.
+	ways: { Ways.Way }, -- From the last check.
+	missing: { any }, -- The names that lead nowhere, as items for the program.
 	count: number, -- How many scripts the program has.
 	-- What the list of findings doesn't know yet.
 	changed: Set,
@@ -67,7 +71,7 @@ export type Session = typeof(setmetatable({} :: {
 local function newScan(): any
 	return {
 		check = "", known = {}, tree = {}, watched = {}, isWatched = {}, unreadable = {}, things = { items = {}, objects = {}, numbers = {} },
-		sent = {}, revision = 0, count = 0, changed = {}, isStale = false,
+		sent = {}, revision = 0, count = 0, changed = {}, isStale = false, ways = {}, missing = {},
 	}
 end
 
@@ -75,7 +79,7 @@ function Session.new(): Session
 	local self = newScan()
 	self.events, self.findings, self.checked, self.scripts, self.unread, self.done, self.undone = {}, {}, false, 0, 0, {}, {}
 	self.steps, self.lastStep, self.late = {}, 0, {}
-	self.interpreter = "balanced"
+	self.interpreter, self.looksForNames = "balanced", false
 	self.idOf, self.lastId, self.lastText, self.twins, self.gone = {}, 0, 0, {}, {}
 	return setmetatable(self, Session) :: any
 end
@@ -230,10 +234,33 @@ end
 
 -- Asks the program to check everything that was sent, and keeps the answer. What is new stays marked until the
 -- person starts the next check.
+-- The names in the scripts that lead nowhere in the game as it is now.
+local function lookForNames(self: Session, step: () -> ()): { any }
+	return Ways.look(self.ways, function(id)
+		local item = self.known[id]
+		return if item then item.target else nil
+	end, function(id, line)
+		local lines = string.split(self.known[id].source, "\n")
+		return Paths.clean(string.match(lines[line] or "", "^%s*(.-)%s*$") or "")
+	end, step)
+end
+
 local function recheck(self: Session, started: boolean?)
-	local items = table.clone(self.things.items)
-	table.move(self.events, 1, #self.events, #items + 1, items)
-	local answer = Program.check(self.check, self.revision, self.count, self.things.numbers, items, self.interpreter)
+	local function ask(): any
+		local items = table.clone(self.things.items)
+		table.move(self.events, 1, #self.events, #items + 1, items)
+		table.move(self.missing, 1, #self.missing, #items + 1, items)
+		return Program.check(self.check, self.revision, self.count, self.things.numbers, items, self.interpreter, self.looksForNames)
+	end
+	local answer = ask()
+	self.ways = answer.ways or {}
+	-- Only this side knows what is in the game, and only the program knows the words for a problem. So it is asked a
+	-- second time if something is missing now that wasn't before. For that it doesn't have to check anything again.
+	local missing = lookForNames(self, doNothing)
+	if not Ways.isSame(missing, self.missing) then
+		self.missing = missing
+		answer = ask()
+	end
 	local before = self.late
 	for _, finding in self.findings do
 		before[Report.key(finding)] = finding.new
@@ -351,6 +378,14 @@ function Session.setInterpreter(self: Session, interpreter: string)
 	end
 end
 
+-- Whether to look for names in the scripts that lead nowhere.
+function Session.setLooksForNames(self: Session, looks: boolean)
+	if looks ~= self.looksForNames then
+		self.looksForNames = looks
+		self.isStale = self.check ~= ""
+	end
+end
+
 -- Notes what became of one thing in the game.
 local function takeOver(self: Session, target: Instance)
 	local id = self.idOf[target] or 0
@@ -451,6 +486,10 @@ function Session.update(self: Session, changed: { [Instance]: boolean }, step: (
 		local things = Scanner.check(self.watched, self.unreadable, Objects.world(), pause)
 		if not Scanner.isSame(things, self.things) then
 			self.things, self.isStale = things, true
+		end
+		-- Something can get another name without any change in a script.
+		if not self.isStale and not Ways.isSame(lookForNames(self, pause), self.missing) then
+			self.isStale = true
 		end
 		if self.isStale then
 			recheck(self)

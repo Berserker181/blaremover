@@ -14,9 +14,13 @@
 //!      around a script has to be there. `value` is the `id` of what an ObjectValue points to.
 //! 3. `/check` with `{check, revision, count, numbers, items: [{rule, where, ...}]}` answers
 //!    `{check, revision, scripts, findings, work}`. It can also say `interpreter`: "off", "fast", "balanced" (as without
-//!    it) or "deep", for how much may be worked out ([`Mode`]). `count` is how many scripts there should be. The items are things that
-//!    the plugin noticed by itself, such as a spawn. They come back with the words for people, and with their
-//!    `object`, `script`, `line`, `code` and `note`, if they have them.
+//!    it) or "deep", for how much may be worked out ([`Mode`]). `count` is how many scripts there should be. The items
+//!    are things that the plugin noticed by itself, such as a spawn. They come back with the words for people, and with
+//!    their `object`, `script`, `text`, `line`, `code` and `note`, if they have them.
+//!    With `ways: true` the answer has `ways: [{script, text, where, line, from, names, kinds, before}]`: the fixed ways
+//!    to things in the game that the scripts write, so that the plugin can look where they lead. `from` is "game" or
+//!    "script", and `kinds` has a sign for each name: ":" for one that can only be a child, and "." for one that can also
+//!    be a property. The first `before` names are about another line. See [`crate::lookups`].
 //!    A finding in a script, and each step of its `path`, has the `script` and the `text` that it is about.
 //!    A finding that can be fixed has `edits: [{start, end, old, text, line}]`, in bytes counted from 0.
 //!    `work` says what the check did: `{changed, parsed, checked, invalidated, reused, keptFindings, complete, memory,
@@ -57,7 +61,9 @@ use crate::game::rules::{Rule, RULES};
 use crate::game::session::{Counts, Session, Stopped};
 use crate::game::{self, timings, Edit, Finding, Place};
 use crate::json::{map, Json};
+use crate::lookups::{Asked, Lookups};
 use crate::room::Mode;
+use crate::ways::Base;
 use playtests::{Playtests, Process};
 use snapshot::{out_of_step, Snapshot};
 
@@ -111,6 +117,8 @@ struct Check {
     findings: Vec<Finding>,
     /// How much the interpreter helped with it.
     mode: Mode,
+    /// The ways to things in the game that the scripts write, for a plugin that wants to look for them.
+    lookups: Lookups,
 }
 
 impl Check {
@@ -530,6 +538,36 @@ fn check_game(check: &mut Check, body: &Json, budget: Arc<Budget>, tell: impl Fn
     let count = scripts.items.len();
     let (all, problems) = (plural(count, "script"), plural(findings.len(), "problem"));
     let of = if check.place.is_empty() { String::new() } else { format!(" of {}", check.place) };
+    let ways = if matches!(body.get("ways"), Some(Json::Bool(true))) {
+        let sources: Vec<_> = scripts.items.iter().map(|item| (item.number, item.source.clone())).collect();
+        check.lookups.ask(&sources, &budget)
+    } else {
+        check.lookups = Lookups::default();
+        Vec::new()
+    };
+    let way = |asked: &Asked| {
+        let (path, version) = scripts.about(asked.script);
+        map([
+            ("script", asked.script.into()),
+            ("text", version.into()),
+            ("where", path.into()),
+            ("line", (asked.line as usize).into()),
+            ("from", if asked.base == Base::Game { "game" } else { "script" }.into()),
+            ("names", Json::List(asked.steps.iter().map(|step| (&*step.name).into()).collect())),
+            (
+                "kinds",
+                asked
+                    .steps
+                    .iter()
+                    .map(|step| if step.is_child { ':' } else { '.' })
+                    .collect::<String>()
+                    .as_str()
+                    .into(),
+            ),
+            ("before", asked.before.into()),
+        ])
+    };
+    let ways = Json::List(ways.iter().map(way).collect());
     let counts = &done.counts;
     let again = if counts.is_complete { String::new() } else { format!(" ({} of them again)", counts.checked) };
     tell(&format!("Checked {all}{of}{again} in {:.1} seconds: {problems}.", counts.took.as_secs_f32()));
@@ -538,6 +576,7 @@ fn check_game(check: &mut Check, body: &Json, budget: Arc<Budget>, tell: impl Fn
         ("revision", check.snapshot.revision().into()),
         ("scripts", count.into()),
         ("findings", Json::List(findings)),
+        ("ways", ways),
         ("work", work(counts, &budget)),
     ]))
 }
@@ -560,7 +599,7 @@ fn item(item: &Json) -> Option<Json> {
     let name = item.get("rule")?.text()?;
     let rule = RULES.iter().find(|rule| rule.name == name)?;
     let mut entries = about(rule, item.get("where")?.text()?);
-    for name in ["object", "script", "line", "code", "note"] {
+    for name in ["object", "script", "text", "line", "code", "note"] {
         if let Some(value) = item.get(name) {
             entries.push((name.to_owned(), value.clone()));
         }

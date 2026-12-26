@@ -9,6 +9,7 @@ The version is in the plugin under **Help > Copy details for help**. Everything 
 - **"Players can delete anything in your game" stays quiet** when a function of another script has just made the thing that is deleted (`Instance.new`, `:Clone()`).
 - **One script that listens to unknown remotes no longer silences the rest.** A loop over the remotes in `Remotes.Shop` can hear these, and no others. So a message that nobody hears is found in more games.
 - **Types of other scripts count.** `amount: Types.Amount` is a number if the script `Types` exports it as one.
+- **New, and off at first: names that aren't in the game.** `workspace.Door.Handel` is shown while the door has no `Handel`, with "Did you mean "Handle"?". Turn it on in **Settings > Find more mistakes**.
 - **A check has to be on every path.** A check that only runs in one branch, or before the value changes, no longer counts for the dangerous line below.
 - **Frozen loops are judged by what can really happen.** A loop is only called a freeze if it never waits and never ends. If it calls something the checker can't see, nothing is claimed.
 - **More certain mistakes:** a value that is nil on every path, and code behind a condition that never changes.

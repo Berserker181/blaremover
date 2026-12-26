@@ -1859,6 +1859,78 @@ do
 		finish(studio)
 	end)
 
+	-- Names that lead nowhere ----------------------------------------------------------------------------------------------------------
+
+	local NAMES = "Look for names that aren't in the game (new)"
+	local NOWHERE = "This isn't in the game right now"
+	local function withDoor(source: string): any
+		return function(studio, s)
+			studio.new("SpawnLocation", "Spawn", s.Workspace, { Anchored = true })
+			studio.door = studio.new("Model", "Door", s.Workspace)
+			studio.handle = studio.new("Part", "Handle", studio.door, { Anchored = true })
+			studio.script = studio.new("Script", "Main", s.ServerScriptService, { Source = source })
+		end
+	end
+	-- What is said about the names in this script. `fill` puts more things in the game.
+	local function missing(source: string, fill: ((any, any) -> ())?): { string }
+		local studio = start(nil, function(studio, s)
+			withDoor(source)(studio, s)
+			if fill then fill(studio, s) end
+		end)
+		studio.modules.session:setLooksForNames(true)
+		check(studio)
+		local notes = {}
+		for _, finding in studio.modules.session.findings do
+			if finding.rule == "missing-thing" then table.insert(notes, `{finding.line}: {finding.note}`) end
+		end
+		finish(studio)
+		return notes
+	end
+	test("accuracy", "a name that isn't there is told, with the one that was meant", function()
+		equal(missing("print(1)\nworkspace.Door.Handel.Anchored = true"), { '2: Workspace.Door has no "Handel". Did you mean "Handle"?' })
+		equal(missing("workspace.Door.Handle.Anchored = true"), {})
+		equal(missing("workspace.Door:WaitForChild('Knob').Anchored = true"), { '1: Workspace.Door has no "Knob".' })
+		equal(missing("workspace.Handle.Anchored = true"), { '1: Workspace has no "Handle". There is one in Workspace.Door.' })
+		-- One mistake, wherever it is used.
+		equal(missing("local door = workspace.Dor\ndoor.Handle.Anchored = true\nprint(workspace.Dor)"), { '1: Workspace has no "Dor". Did you mean "Door"?' })
+		equal(missing("require(script.Parent.Shop)", function(studio, s) studio.new("ModuleScript", "Shops", s.ServerScriptService, { Source = "return 1" }) end), { '1: ServerScriptService has no "Shop". Did you mean "Shops"?' })
+	end)
+	test("accuracy", "a name that can be missing for a good reason isn't told", function()
+		equal(missing("workspace.Door.Handle.Position = Vector3.zero"), {}, "a property")
+		equal(missing("local knob = workspace.Door:FindFirstChild('Knob')\nif knob then knob:Destroy() end"), {}, "asked first")
+		equal(missing("local new = Instance.new('Part')\nnew.Name = 'Knob'\nnew.Parent = workspace.Door\nworkspace.Door.Knob:Destroy()"), {}, "made here")
+		equal(missing("workspace.Map:Destroy()", function(studio, s) studio.new("Model", "Map", s.ServerStorage) end), {}, "a copy comes later")
+		equal(missing("script.Parent.Door:Destroy()", function(studio, s)
+			studio.new("LocalScript", "Copied", studio.new("Folder", "Kit", s.ReplicatedStorage), { Source = "script.Parent.Parent.Humanoid:Destroy()" })
+		end), { '1: ServerScriptService has no "Door". There is one in Workspace.' })
+	end)
+	test("integration", "a new name for a thing shows the mistake, and the old name ends it", function()
+		local studio = start(nil, withDoor("workspace.Door.Handle.Anchored = true"))
+		check(studio)
+		equal(studio.modules.session.looksForNames, false)
+		studio.handle.Name = "Knob"
+		studio.wait(5)
+		equal(studio.sees(NOWHERE), false, "it starts switched off")
+		studio.press("Settings")
+		equal(isOn(studio, NAMES), false)
+		studio.press(NAMES)
+		studio.wait(5)
+		studio.press("Problems")
+		studio.find(NOWHERE)
+		studio.handle.Name = "Handle"
+		studio.wait(5)
+		equal(studio.sees(NOWHERE), false)
+		studio.script.Source = "workspace.Door.Handles.Anchored = true"
+		studio.wait(5)
+		studio.find('Did you mean "Handle"?')
+		studio.press("Settings")
+		studio.press(NAMES)
+		studio.wait(5)
+		studio.press("Problems")
+		equal(studio.sees(NOWHERE), false, "switched off again")
+		finish(studio)
+	end)
+
 	-- Finding the right problem ------------------------------------------------------------------------------------------------------
 
 	test("user interface", "problems that can be fixed have their own filter", function()

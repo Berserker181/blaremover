@@ -29,6 +29,7 @@ pub mod heap;
 pub mod json;
 pub mod lexer;
 pub mod lint;
+pub mod lookups;
 pub mod loops;
 pub mod notes;
 mod number;

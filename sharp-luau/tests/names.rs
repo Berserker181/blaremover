@@ -82,7 +82,12 @@ fn the_plugin_gets_the_same_fields() {
         ("object", 1.into()),
         ("note", "a note".into()),
     ]);
-    let body = [("check", check.clone()), ("numbers", Json::List(vec![])), ("items", Json::List(vec![item]))];
+    let body = [
+        ("check", check.clone()),
+        ("numbers", Json::List(vec![])),
+        ("items", Json::List(vec![item])),
+        ("ways", Json::Bool(true)),
+    ];
     note("/check", &ask("/check", map(body)));
     note("/fix", &ask("/fix", map([("check", check), ("findings", Json::List(vec![1.into()]))])));
     same("fields for the plugin", all);
