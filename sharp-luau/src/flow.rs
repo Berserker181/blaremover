@@ -18,10 +18,12 @@ use crate::budget::{self, Steps};
 use crate::calc::Calc;
 use crate::diag::Span;
 use crate::effects::{self, Doing, Effects};
+use crate::gives::{Field, Gift, Imports, Name};
 use crate::paths::{Change, Code, Given, Paths};
 use crate::possible::*;
 use crate::room::{
-    allowed, Ask, Counts, Evaluation, Failure, Functions, Input, Mode, Operator, Outcome, Piece, Room, Same, Work,
+    allowed, Ask, Counts, Evaluation, Failure, Foreign, Functions, Input, Mode, Operator, Outcome, Piece, Room, Same,
+    Work,
 };
 use crate::told::{tells, Fact};
 
@@ -33,6 +35,8 @@ struct Known {
     /// The last table that was made at each place, if everybody who has it is known. Every other table that comes from
     /// the same place is [`What::Open`].
     tables: Vec<(u32, Rc<Shape>)>,
+    /// A run only comes here if a module gives something else than it does now. Then what modules give doesn't count.
+    is_doubtful: bool,
 }
 
 type State = Rc<Known>;
@@ -109,7 +113,7 @@ fn join(one: &State, other: &State, wide: bool) -> State {
         return one.clone();
     }
     let mut lost = Vec::new();
-    let mut both = Known::default();
+    let mut both = Known { is_doubtful: one.is_doubtful && other.is_doubtful, ..Known::default() };
     both.variables.reserve(one.variables.len().min(other.variables.len()));
     let mut others = other.variables.iter().peekable();
     let forgotten = |value: &Value, lost: &mut Vec<u32>| lost.extend(value.site());
@@ -181,6 +185,12 @@ pub struct Flow {
     worked_out: HashSet<u32>,
     /// What the interpreter did for this.
     counts: Counts,
+    /// What a module gives, by the places of the expressions.
+    gives: HashMap<Span, Value>,
+    /// What each variable can be at any time. Only for a module.
+    always: Vec<Value>,
+    /// The variables that can have something from another script.
+    borrowed: Vec<bool>,
     help: Help,
 }
 
@@ -190,6 +200,10 @@ struct Help {
     mode: Mode,
     /// What each function does besides giving back a value. Only once it is known, functions can run.
     effects: Option<Rc<[Effects]>>,
+    /// What the modules give that the script requires. Nothing if it isn't in a game.
+    imports: Option<Rc<Imports>>,
+    /// The tables and functions of these, once somebody needs them.
+    imported: Rc<RefCell<HashMap<u64, Value>>>,
 }
 
 impl Flow {
@@ -199,10 +213,20 @@ impl Flow {
 
     /// The same, but calculating is up to somebody else.
     pub fn with(ast: &Ast, calc: Calc) -> Self {
+        Self::helped(ast, calc, Help { mode: budget::mode(), ..Help::default() })
+    }
+
+    /// The same for a script of a game.
+    pub fn in_game(ast: &Ast, imports: Imports) -> Self {
+        let mode = budget::mode();
+        let imports = (mode >= Mode::Balanced).then(|| imports.into());
+        Self::helped(ast, Calc::default(), Help { mode, imports, ..Help::default() })
+    }
+
+    fn helped(ast: &Ast, calc: Calc, help: Help) -> Self {
         budget::between();
         let (paths, code) = Paths::with_code(ast);
         budget::between();
-        let help = Help { mode: budget::mode(), effects: None };
         let mut walk = Walk::new(ast, &paths, code, calc, help);
         budget::between();
         let done = walk.all();
@@ -237,7 +261,7 @@ impl Flow {
         let (mut failures, mut worked_out) = (Vec::new(), HashSet::new());
         let mut reached = vec![false; paths.spots.len()];
         let mut open = vec![false; paths.ways.len()];
-        let (mut reads, mut fields) = (HashMap::new(), HashMap::new());
+        let (mut reads, mut fields, mut gives) = (HashMap::new(), HashMap::new(), HashMap::new());
         for (function, found) in (0..).zip(done) {
             let Some(found) = found else { continue };
             let first = paths.functions[function as usize].first as usize;
@@ -247,6 +271,7 @@ impl Flow {
             }
             reads.extend(found.reads);
             fields.extend(found.fields);
+            gives.extend(found.gives);
             failures.extend(found.failures);
             worked_out.extend(found.worked_out);
         }
@@ -261,8 +286,24 @@ impl Flow {
         }
         let reached_by_form = paths.reached.clone();
         let (fixed, callee, help) = (walk.written.clone(), walk.acts.callee.as_slice().into(), walk.help.clone());
+        let borrowed = walk.borrowed.clone();
+        let always = if help.imports.is_some() { walk.fixed.clone() } else { Vec::new() };
         let paths = Arc::new(Paths { reached, open, ..paths.clone() });
-        Self { paths, reached_by_form, reads, fields, fixed, callee, failures, worked_out, counts, help }
+        Self {
+            paths,
+            reached_by_form,
+            reads,
+            fields,
+            fixed,
+            callee,
+            failures,
+            worked_out,
+            counts,
+            gives,
+            always,
+            borrowed,
+            help,
+        }
     }
 
     /// The same with everything that is only needed to explain a value. Nobody needs that for most scripts.
@@ -279,9 +320,11 @@ impl Flow {
     /// functions of the script in any case.
     pub fn evaluations(&self, ast: &Ast) -> Vec<Evaluation> {
         let (paths, code) = Paths::with_code(ast);
-        let help = Help { mode: self.help.mode, effects: Some(self.effects(ast)) };
+        let help = Help { effects: Some(self.effects(ast)), ..self.help.clone() };
         let mut walk = Walk::new(ast, &paths, code, Calc::default(), help);
         walk.is_detailed = true;
+        // The first look left out the functions that never run.
+        walk.pieces.take();
         walk.all();
         let mut all: Vec<_> = walk.asks.take().into_values().collect();
         all.sort_by_key(|one| (one.span.start, one.span.end));
@@ -291,6 +334,21 @@ impl Flow {
     /// The calls that always stop with an error, and what Luau says about it.
     pub fn failures(&self) -> &[(Span, Failure)] {
         &self.failures
+    }
+
+    /// What a module gives here.
+    pub(crate) fn gives(&self, expr: &Expr) -> Option<&Value> {
+        self.gives.get(&expr.span)
+    }
+
+    /// What a variable can be at any time, if it can't be anything.
+    pub(crate) fn always(&self, variable: LocalId) -> Option<&Value> {
+        self.always.get(variable).filter(|value| !value.is_any())
+    }
+
+    /// Whether this variable can have something from another script.
+    pub(crate) fn is_borrowed(&self, variable: LocalId) -> bool {
+        self.borrowed.get(variable).is_some_and(|is| *is)
     }
 
     /// Whether the interpreter worked out what this call gives.
@@ -402,6 +460,9 @@ struct Found {
     returns: Option<Returns>,
     failures: Vec<(Span, Failure)>,
     worked_out: Vec<u32>,
+    gives: Vec<(Span, Value)>,
+    /// For each spot, whether it is a [doubtful](Known::is_doubtful) one.
+    doubtful: Vec<bool>,
 }
 
 /// What a function returns: the first results, and all the others.
@@ -490,6 +551,12 @@ struct Walk<'t, 'p> {
     pieces: RefCell<HashMap<FunctionId, Option<Rc<Piece<'t>>>>>,
     /// A function could run, if somebody knew what it does.
     wants_functions: Cell<bool>,
+    /// The variables that can have something from another script.
+    borrowed: Vec<bool>,
+    /// The conditions that depend on that, by the numbers of [`Paths::said`].
+    borrowed_tests: Vec<bool>,
+    /// The functions that are made at a [doubtful](Known::is_doubtful) place.
+    doubtful: RefCell<HashSet<u32>>,
     /// What the room was asked, by the places. Only with `is_detailed`.
     asks: RefCell<HashMap<(u32, u32), Evaluation>>,
 }
@@ -500,7 +567,7 @@ impl<'t, 'p> Walk<'t, 'p> {
             Given::Value(value) => Some((change.variable as usize, *value)),
             _ => None,
         });
-        let acts = Acts::new(ast, &values.collect::<Vec<_>>(), help.mode != Mode::Off);
+        let acts = Acts::new(ast, &values.collect::<Vec<_>>(), help.mode != Mode::Off, help.imports.as_deref());
         let mut walk = Self {
             ast,
             paths,
@@ -521,7 +588,11 @@ impl<'t, 'p> Walk<'t, 'p> {
             pieces: RefCell::default(),
             wants_functions: Cell::new(false),
             asks: RefCell::default(),
+            borrowed: Vec::new(),
+            borrowed_tests: Vec::new(),
+            doubtful: RefCell::default(),
         };
+        walk.borrow();
         walk.look();
         walk
     }
@@ -533,7 +604,84 @@ impl<'t, 'p> Walk<'t, 'p> {
         self.owned.fill(0);
         self.turns.replace(turns(self.ast));
         self.asked.take();
+        self.doubtful.take();
         self.look();
+    }
+
+    /// Finds what depends on other scripts. Somebody can change a number there at any time, and a switch such as
+    /// "if Config.Debug then" is there to be changed, so no such condition makes code count as "never runs".
+    fn borrow(&mut self) {
+        self.borrowed = vec![false; self.ast.locals.len()];
+        self.borrowed_tests = vec![false; self.code.said.len()];
+        if self.help.imports.as_ref().is_none_or(|imports| imports.is_empty()) {
+            return;
+        }
+        let functions = self.ast.functions();
+        let mut returns = vec![false; functions.len()];
+        // Each variable with a value that it can get.
+        let mut given: Vec<(LocalId, &Expr)> = Vec::new();
+        for (change, one) in self.paths.changes.iter().zip(&self.code.given) {
+            let variable = change.variable as usize;
+            match one {
+                Given::Value(value) | Given::Further(value, _) | Given::Adds(_, value) => given.push((variable, value)),
+                Given::Counted(from, to, step) => {
+                    given.extend([Some(*from), Some(*to), *step].into_iter().flatten().map(|value| (variable, value)));
+                }
+                _ => {}
+            }
+        }
+        self.ast.main.body.each_stat(&mut |stat| match &stat.kind {
+            StatKind::Assign { targets, values } => {
+                let roots = targets.iter().filter_map(root_of);
+                given.extend(roots.flat_map(|root| values.iter().map(move |value| (root, value))));
+            }
+            StatKind::Compound { target, value, .. } => given.extend(root_of(target).map(|root| (root, value))),
+            _ => {}
+        });
+        self.ast.main.body.each_expr(&mut |expr| {
+            let ExprKind::Call(call) = &expr.kind else { return };
+            if let (None, ExprKind::Local(id)) = (&call.method, &call.func.kind) {
+                if let Some(function) = self.acts.callee[*id] {
+                    given.extend(self.acts.params[function].iter().copied().zip(&call.args));
+                }
+            }
+        });
+        let mut is_new = true;
+        while is_new {
+            is_new = false;
+            for (id, value) in &given {
+                if !self.borrowed[*id] && self.is_borrowed(value, &returns) {
+                    self.borrowed[*id] = true;
+                    is_new = true;
+                }
+            }
+            for (id, function) in functions.iter().enumerate() {
+                let Some(function) = function.filter(|_| !returns[id]) else { continue };
+                function.body.each_expr(&mut |expr| returns[id] |= self.is_borrowed_name(expr));
+                is_new |= returns[id];
+            }
+        }
+        self.borrowed_tests = self.code.said.iter().map(|cond| self.is_borrowed(cond, &returns)).collect();
+    }
+
+    fn is_borrowed_name(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Local(id) => self.borrowed[*id],
+            ExprKind::Global(name) => &**name == "require",
+            _ => false,
+        }
+    }
+
+    /// `functions` are those that use something from another script.
+    fn is_borrowed(&self, expr: &Expr, functions: &[bool]) -> bool {
+        let mut is = false;
+        expr.walk(&mut |inner| {
+            is = is || self.is_borrowed_name(inner);
+            if let ExprKind::Local(id) = inner.kind {
+                is = is || self.acts.callee[id].is_some_and(|function| functions[function]);
+            }
+        });
+        is
     }
 
     fn look(&mut self) {
@@ -632,8 +780,20 @@ impl<'t, 'p> Walk<'t, 'p> {
                 if route.start >= self.paths.functions[number as usize].end {
                     break;
                 }
+                if route.parent != number {
+                    continue;
+                }
                 let spot = self.paths.spot_at(route.start, number) - self.paths.functions[number as usize].first;
-                if route.parent == number && !is_made[inner as usize] && found.reached[spot as usize] {
+                let is_doubtful = found.doubtful.get(spot as usize).is_some_and(|is| *is);
+                let is_other = if is_doubtful {
+                    self.doubtful.borrow_mut().insert(inner)
+                } else {
+                    self.doubtful.borrow_mut().remove(&inner)
+                };
+                if is_other && done[inner as usize].is_some() {
+                    next.insert(inner);
+                }
+                if !is_made[inner as usize] && found.reached[spot as usize] {
                     is_made[inner as usize] = true;
                     // The others wait until somebody calls them.
                     if !self.acts.direct[route.id as usize] {
@@ -823,7 +983,8 @@ impl<'t, 'p> Walk<'t, 'p> {
     /// What a function knows when it begins.
     fn start(&self, number: u32) -> State {
         let id = self.paths.functions[number as usize].id as usize;
-        let mut state = State::default();
+        let is_doubtful = self.doubtful.borrow().contains(&number);
+        let mut state = Rc::new(Known { is_doubtful, ..Known::default() });
         if let Some(args) = self.turns.borrow().get(id).and_then(|turn| turn.args.as_ref()) {
             for (id, value) in self.acts.params[id].iter().zip(args) {
                 if is_own(&self.ast.locals[*id]) {
@@ -864,6 +1025,7 @@ impl<'t, 'p> Walk<'t, 'p> {
     fn write_down(&self, number: u32, ends: &[Option<State>], endless: &HashSet<u32>) -> Found {
         let route = &self.paths.functions[number as usize];
         let mut found = Found { reached: ends.iter().map(Option::is_some).collect(), ..Found::default() };
+        found.doubtful = ends.iter().map(|end| end.as_ref().is_some_and(|end| end.is_doubtful)).collect();
         let mut returns = Returns::all(Value::NONE);
         for way in self.paths.ways_of(number) {
             let end = ends[(way.from - route.first) as usize].as_ref();
@@ -933,6 +1095,9 @@ impl<'t, 'p> Walk<'t, 'p> {
     }
 
     fn get(&self, state: &State, variable: u32) -> Value {
+        if state.is_doubtful && self.borrowed[variable as usize] {
+            return Value::ALL;
+        }
         let fixed = &self.fixed[variable as usize];
         match state.get(variable) {
             Some(value) if fixed.is_any() => value.clone(),
@@ -951,7 +1116,11 @@ impl<'t, 'p> Walk<'t, 'p> {
         for number in self.paths.said_after(test, answer) {
             let (said, cond) = (&self.paths.said[number], self.code.said[number]);
             if said.start == asked && self.value(cond, before, &mut lost).holds() == Some(!said.is) {
-                return None;
+                if !self.borrowed_tests[number] {
+                    return None;
+                }
+                Rc::make_mut(&mut state).is_doubtful = true;
+                continue;
             }
             tells(cond, said.is, &mut |subject, fact| {
                 self.steps.tick();
@@ -979,6 +1148,10 @@ impl<'t, 'p> Walk<'t, 'p> {
                     return;
                 }
                 let value = self.left_by(value, fact, &state);
+                if value.is_none() && self.borrowed_tests[number] {
+                    Rc::make_mut(&mut state).is_doubtful = true;
+                    return;
+                }
                 is_possible = is_possible && !value.is_none();
                 match place {
                     Err(variable) => set(&mut state, variable, value),
@@ -995,6 +1168,10 @@ impl<'t, 'p> Walk<'t, 'p> {
             let value = self.get(&state, id as u32);
             if !value.is_none() {
                 let value = value.only(if answer { !NO } else { NO });
+                if value.is_none() && self.borrowed[id] {
+                    Rc::make_mut(&mut state).is_doubtful = true;
+                    return is_possible.then_some(state);
+                }
                 is_possible = is_possible && !value.is_none();
                 set(&mut state, id as u32, value);
             }
@@ -1186,6 +1363,12 @@ impl<'t, 'p> Walk<'t, 'p> {
                 let value = self.value(expr, state, &mut lost);
                 lost.extend(value.site());
             }
+            Act::Give(expr) => {
+                if let Some(found) = found {
+                    found.gives.push((expr.span, outside(self.value(expr, state, &mut lost))));
+                    lost.clear();
+                }
+            }
             Act::Spread(expr) => {
                 let value = self.value(expr, state, &mut lost);
                 if let Some(shape) = value.site().and_then(|site| state.table(site)) {
@@ -1336,7 +1519,12 @@ impl<'t, 'p> Walk<'t, 'p> {
             }
             Given::Counted(from, to, step) => {
                 let step = step.map_or(Value::number(1.0), |step| self.value(step, state, lost));
-                Value::counted(&self.value(from, state, lost), &self.value(to, state, lost), &step)
+                let value = Value::counted(&self.value(from, state, lost), &self.value(to, state, lost), &step);
+                if value.is_none() && self.borrowed[change.variable as usize] {
+                    Value::kinds(NUMBER)
+                } else {
+                    value
+                }
             }
             Given::Looped => Value::kinds(ANY & !NILS),
             Given::Unknown => Value::ALL,
@@ -1403,12 +1591,14 @@ impl<'t, 'p> Walk<'t, 'p> {
             return None;
         }
         let (name, root) = match (&call.method, &call.func.kind) {
-            (None, ExprKind::Local(_)) if self.help.mode >= Mode::Balanced => return self.call_piece(call, state),
+            (None, ExprKind::Local(_) | ExprKind::Index(..)) if self.help.mode >= Mode::Balanced => {
+                return self.call_foreign(call, state).or_else(|| self.call_piece(call, state));
+            }
             (Some((method, _)), _) => (allowed("string", method), "string"),
             (None, ExprKind::Global(function)) => (allowed("", function), &**function),
             (None, ExprKind::Field(library, function, _)) => match &library.kind {
                 ExprKind::Global(library) => (allowed(library, function), &**library),
-                _ => return None,
+                _ => return self.call_foreign(call, state),
             },
             _ => return None,
         };
@@ -1435,6 +1625,28 @@ impl<'t, 'p> Walk<'t, 'p> {
         let is_certain = self.functions().is_builtin(root);
         let ask = Ask { work: Work::Library(name), inputs: inputs.as_deref(), is_certain, effects };
         let outcome = self.room.borrow_mut().ask(&ask);
+        self.note(call, name, &outcome);
+        Some(outcome)
+    }
+
+    /// The same for a function that a module gives. What it does besides giving back a value was looked at there.
+    fn call_foreign(&self, call: &Call, state: &State) -> Option<Rc<Outcome>> {
+        if self.help.imports.as_ref().is_none_or(|imports| imports.is_empty()) {
+            return None;
+        }
+        let What::Foreign(foreign) = self.value(&call.func, state, &mut Vec::new()).what else { return None };
+        let mut effects = 0;
+        let inputs = self.inputs(&call.args, state, true, &mut effects)?;
+        if inputs.is_none() && !self.is_detailed {
+            return None;
+        }
+        let ask = Ask { work: Work::Foreign(&foreign), inputs: inputs.as_deref(), is_certain: true, effects };
+        let outcome = self.room.borrow_mut().ask(&ask);
+        let name = match &call.func.kind {
+            ExprKind::Local(id) => &*self.ast.locals[*id].name,
+            ExprKind::Field(_, name, _) => name,
+            _ => "",
+        };
         self.note(call, name, &outcome);
         Some(outcome)
     }
@@ -1582,12 +1794,44 @@ impl<'t, 'p> Walk<'t, 'p> {
         let same = match &value.what {
             What::Site(site) => Some(Same::Site(*site)),
             What::Fixed(shape) => Some(Same::Shape(Rc::as_ptr(shape) as usize)),
+            What::Import(import) => Some(Same::Shape(Rc::as_ptr(&import.shape) as usize)),
             _ => None,
         };
         let there = shape.fields.iter().filter(|(_, value)| !value.is(NILS));
         let fields: Option<Vec<_>> =
             there.map(|(key, value)| Some((key.clone(), self.input(value, state, depth + 1)?))).collect();
         Some(Input::Table(same, fields?.into()))
+    }
+
+    /// The value for something that a module gives. Every table and every function is only made once.
+    fn imported(&self, gift: &Gift) -> Value {
+        let print = match gift {
+            Gift::Some(kinds) => return Value::kinds(*kinds),
+            Gift::Number(number) => return Value::number(*number),
+            Gift::Text(text) => return Value::text((&**text).into()),
+            Gift::Module(_) => return Value::ALL,
+            Gift::Table(gifts) => gifts.print,
+            Gift::Function(snippet) => snippet.print,
+        };
+        if let Some(value) = self.help.imported.borrow().get(&print) {
+            return value.clone();
+        }
+        let value = match gift {
+            Gift::Table(gifts) => {
+                let field = |(name, field): &(Name, Field)| (Key::of(name), self.imported(&field.gift));
+                let fields = gifts.fields.iter().map(field).collect();
+                let rest = if gifts.is_open { Value::ALL } else { Value::kinds(NIL) };
+                let shape = Shape { fields, rest }.into();
+                Value::new(What::Import(Import { shape, gifts: gifts.clone() }.into()))
+            }
+            Gift::Function(snippet) => match Foreign::new(snippet) {
+                Some(foreign) => Value::new(What::Foreign(foreign.into())),
+                None => Value::kinds(FUNCTION),
+            },
+            _ => Value::ALL,
+        };
+        self.help.imported.borrow_mut().insert(print, value.clone());
+        value
     }
 
     /// What a function of this script returns.
@@ -1607,6 +1851,7 @@ impl<'t, 'p> Walk<'t, 'p> {
         match &value.what {
             What::Site(site) => state.table(*site).map(|shape| &**shape),
             What::Fixed(shape) | What::Fresh(shape) => Some(shape),
+            What::Import(import) => Some(&import.shape),
             _ => None,
         }
     }
@@ -1648,6 +1893,12 @@ impl<'t, 'p> Walk<'t, 'p> {
                     ("type" | "typeof", [_, ..]) => Value::kinds(TEXT),
                     ("tick" | "time", _) => Value::kinds(NUMBER),
                     ("require", [module]) => {
+                        let field = self.help.imports.as_ref().and_then(|all| all.get(&call.func.span.start));
+                        if let Some(field) =
+                            field.filter(|_| !state.is_doubtful && self.functions().is_builtin("require"))
+                        {
+                            return self.imported(&field.gift);
+                        }
                         module_name(module).map_or(Value::ALL, |name| Value::new(What::Module(name)))
                     }
                     ("tonumber", [_, ..]) => Value::kinds(NUMBER | NIL),
@@ -1793,6 +2044,15 @@ impl<'t, 'p> Walk<'t, 'p> {
 /// Only the function that declares it gives it values, so nobody can do that in the meantime.
 fn is_own(local: &Local) -> bool {
     local.writes.iter().all(|place| place.function == local.home)
+}
+
+/// The variable at the beginning of `a.b.c`.
+fn root_of(target: &Expr) -> Option<LocalId> {
+    match &target.kind {
+        ExprKind::Local(id) => Some(*id),
+        ExprKind::Field(object, ..) | ExprKind::Index(object, _) | ExprKind::Group(object) => root_of(object),
+        _ => None,
+    }
 }
 
 /// The name of the module in `require(script.Parent.Shop)`, if it is written there.

@@ -214,14 +214,14 @@ impl<'t> Doing<'t> {
             let (Some(Some(why)), Some((_, name))) = (summary.why.get(bit), NAMES.get(bit)) else { return reasons };
             match *why {
                 Why::Here(at) => {
-                    reasons.push(Reason { at, says: format!("This {name}") });
+                    reasons.push(Reason { at, there: None, says: format!("This {name}") });
                     return reasons;
                 }
                 Why::Calls(at, callee) => {
                     if !seen.insert(callee) {
                         return reasons;
                     }
-                    reasons.push(Reason { at, says: format!("What is called here {name}") });
+                    reasons.push(Reason { at, there: None, says: format!("What is called here {name}") });
                     summary = &self.functions[callee];
                 }
             }

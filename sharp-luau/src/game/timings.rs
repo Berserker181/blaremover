@@ -20,6 +20,7 @@ pub enum Part {
     Join,
     Connect,
     Lint,
+    Link,
     Follow,
     Players,
     Limits,
@@ -33,7 +34,7 @@ pub enum Part {
 }
 
 /// In the order of the work.
-const PARTS: [(Part, &str, &[&str]); 17] = [
+const PARTS: [(Part, &str, &[&str]); 18] = [
     (Part::Tree, "read a script as Luau does", &[]),
     (Part::Read, "read it for the checks", &["unread-script"]),
     (Part::Learn, "learn what it does", &[]),
@@ -41,6 +42,7 @@ const PARTS: [(Part, &str, &[&str]); 17] = [
     (Part::Join, "put all scripts together", &[]),
     (Part::Connect, "follow calls between scripts", &[]),
     (Part::Lint, "look for errors", &["broken-script", "failing-line", "dead-branch", "piling-connections"]),
+    (Part::Link, "find out what modules give", &[]),
     (Part::Follow, "follow values", &[]),
     (
         Part::Players,

@@ -10,6 +10,7 @@ mod checker;
 mod checks;
 mod facts;
 mod follow;
+mod given;
 mod hidden;
 mod known;
 mod learn;
@@ -37,10 +38,11 @@ use std::panic::resume_unwind;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::budget::Steps;
+use crate::budget::{self, within, Budget, Over, Steps};
 pub use checker::Edit;
 use checker::Problem;
 use facts::{File, OWN};
+use given::{Giver, Linked, Look};
 use learn::Learned;
 use parse::Parsed;
 use rules::{rule, Rule};
@@ -49,11 +51,14 @@ use timings::Part;
 use util::{Map, Set};
 use whole::{Asker, Game, Old, CHECK};
 
+use crate::because::Reason;
 use crate::diag::LineMap;
+use crate::gives::{self, Imports, Offer};
 use crate::lexer;
 use crate::lint;
 use crate::parser;
 use crate::picture::Picture;
+use crate::room::Mode;
 
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Script<'a> {
@@ -101,6 +106,7 @@ fn on_all_cores<T: Send, R: Send>(items: Vec<T>, work: impl Fn(T) -> R + Sync) -
     let slots: Vec<Mutex<(Option<T>, Option<R>)>> =
         items.into_iter().map(|item| Mutex::new((Some(item), None))).collect();
     let next = AtomicUsize::new(0);
+    let budget = budget::current();
     let run = || {
         while let Some(slot) = slots.get(next.fetch_add(1, Ordering::Relaxed)) {
             // Nobody else uses this slot, so the lock is never contended.
@@ -110,11 +116,15 @@ fn on_all_cores<T: Send, R: Send>(items: Vec<T>, work: impl Fn(T) -> R + Sync) -
         work::hand_in();
     };
     std::thread::scope(|scope| {
+        let help = || {
+            budget::share(budget.clone());
+            run();
+        };
         let start = |_| {
             // Deeply nested code needs a deep stack.
             let thread = std::thread::Builder::new().stack_size(STACK);
             // With fewer threads the rest of them do the work.
-            thread.spawn_scoped(scope, run).ok()
+            thread.spawn_scoped(scope, help).ok()
         };
         let helpers: Vec<_> = (1..threads).filter_map(start).collect();
         run();
@@ -148,12 +158,14 @@ const SWITCHED_OFF: &str = "This script is switched off (Enabled), so nothing ha
 /// Where the lines of the scripts begin, for those that were needed so far.
 type Lines = Map<usize, LineMap>;
 
+fn place(scripts: &[Script], lines: &mut Lines, script: usize, line: u32, says: Option<String>) -> Place {
+    let source = scripts[script].source;
+    let lines = lines.entry(script).or_insert_with(|| LineMap::new(source.as_bytes()));
+    Place { script, line, code: shorten(lines.text(source, line)), says }
+}
+
 fn finding(scripts: &[Script], lines: &mut Lines, script: usize, problem: Problem) -> Finding {
-    let mut place = |script: usize, line: u32| {
-        let source = scripts[script].source;
-        let lines = lines.entry(script).or_insert_with(|| LineMap::new(source.as_bytes()));
-        Place { script, line, code: shorten(lines.text(source, line)), says: None }
-    };
+    let mut place = |script: usize, line: u32| place(scripts, lines, script, line, None);
     let rule = rule(problem.rule);
     let mut path: Vec<Place> = Vec::new();
     for step in &problem.trail {
@@ -189,7 +201,40 @@ enum Reading {
 /// Reads a script as Luau does. Both the picture and the mistakes come from this one tree.
 fn tree(source: &str) -> parser::Parsed {
     let _timer = timings::part(Part::Tree);
-    parser::parse(source.as_bytes())
+    tree_with(source, Imports::new())
+}
+
+/// The same with what is known about the modules that it requires.
+fn tree_with(source: &str, imports: Imports) -> parser::Parsed {
+    let tree = parser::parse(source.as_bytes());
+    if tree.errors.is_empty() {
+        tree.flow_in_game(imports);
+    }
+    tree
+}
+
+/// What a script says about modules, if the interpreter may help that much. `number` is the script's own.
+fn offer(source: &str, tree: &parser::Parsed, number: usize) -> Offer {
+    if budget::mode() < Mode::Balanced {
+        return Offer::default();
+    }
+    let _timer = timings::part(Part::Link);
+    gives::offer(source.as_bytes(), tree, number)
+}
+
+/// Looks at some scripts again with what their modules give them.
+fn look<'s>(looks: Vec<Look>, source: impl Fn(usize) -> (&'s str, usize) + Sync, budget: &Arc<Budget>) -> Vec<Linked> {
+    on_all_cores(looks, |Look { at, print, imports }| {
+        let (source, number) = source(at);
+        let result = within(budget, || {
+            let tree = tree_with(source, imports);
+            let gift = offer(source, &tree, number).gift;
+            given::Result { mistakes: mistakes(source, &tree), gift }
+        });
+        // Only the same number of steps ends at the same place again.
+        let is_final = !matches!(result, Err(Over::Cancelled | Over::Time));
+        Linked { print: if is_final { print } else { 0 }, result: result.ok() }
+    })
 }
 
 /// What the tree means. The tree itself takes far more room, so it goes before the script is read for the checks: with
@@ -235,14 +280,33 @@ fn learn<'a>(
     keeps: bool,
     reading: Reading,
 ) -> (Vec<Option<Read<'a>>>, Vec<Vec<Mistake>>, Game<'a>) {
+    let budget = budget::current().unwrap_or_default();
     // Every tree is gone before the rest starts: next to what stays, they made the program for Windows a third slower.
-    let known = on_all_cores(scripts.iter().collect(), |script| {
+    let known = on_all_cores(scripts.iter().enumerate().collect(), |(number, script)| {
         let _timer = timings::script(script.path);
         let tree = tree(script.source);
-        let mistakes = if keeps { mistakes(script.source, &tree) } else { Vec::new() };
-        (mistakes, picture(&tree, reading))
+        let (mistakes, offer) = if keeps {
+            (mistakes(script.source, &tree), offer(script.source, &tree, number))
+        } else {
+            Default::default()
+        };
+        ((mistakes, offer), picture(&tree, reading))
     });
-    let (mistakes, pictures): (Vec<_>, Vec<_>) = known.into_iter().unzip();
+    let (known, pictures): (Vec<_>, Vec<_>) = known.into_iter().unzip();
+    let (mut mistakes, offers): (Vec<_>, Vec<_>) = known.into_iter().unzip();
+    if keeps {
+        let giver = |(number, (script, offer)): (usize, (&Script<'a>, _))| Giver { number, path: script.path, offer };
+        let givers: Vec<Giver> = scripts.iter().zip(&offers).enumerate().map(giver).collect();
+        let mut linked: Vec<Option<Linked>> = scripts.iter().map(|_| None).collect();
+        given::link(&givers, &mut linked, &mut Vec::new(), &budget, |looks| {
+            Some(look(looks, |at| (scripts[at].source, at), &budget))
+        });
+        for (mistakes, linked) in mistakes.iter_mut().zip(linked) {
+            if let Some(result) = linked.and_then(|linked| linked.result) {
+                *mistakes = result.mistakes;
+            }
+        }
+    }
     let mut kept = 0;
     let stays = |script: &Script| keeps && may_stay(&mut kept, script.source);
     let work = scripts.iter().zip(scripts.iter().map(stays)).zip(pictures).collect();
@@ -263,7 +327,14 @@ struct Mistake {
     rule: &'static str,
     message: String,
     /// The lines that lead to it, with what each of them says.
-    because: Vec<(u32, String)>,
+    because: Vec<Cause>,
+}
+
+struct Cause {
+    /// The number of the script, if it is another one.
+    script: Option<usize>,
+    line: u32,
+    says: String,
 }
 
 /// Where the code of a script ends: its last sign, and where nothing but empty lines and notes are left.
@@ -295,7 +366,11 @@ fn mistakes(source: &str, tree: &parser::Parsed) -> Vec<Mistake> {
             "PilingConnections" => "piling-connections",
             _ => "failing-line",
         };
-        let because = error.because.into_iter().map(|reason| (lines.line(reason.at), reason.says)).collect();
+        let cause = |reason: Reason| match reason.there {
+            Some((script, line)) => Cause { script: Some(script), line, says: reason.says },
+            None => Cause { script: None, line: lines.line(reason.at), says: reason.says },
+        };
+        let because = error.because.into_iter().map(cause).collect();
         found.push(Mistake { line, rule, message: error.message, because });
     }
     found
@@ -307,13 +382,14 @@ fn check_one<'a>(
     index: usize,
     (parsed, file): Read<'a>,
     mistakes: &[Mistake],
+    position: impl Fn(usize) -> Option<usize>,
     game: &Game<'a>,
     asker: &Asker,
 ) -> Vec<Finding> {
     let file = File { script: index, ..file };
     let problems = checker::check(&parsed, file, Some(game.ask(asker)));
     let _timer = timings::part(Part::Tell);
-    let mut lines = Lines::default();
+    let (mut lines, mut lines_of) = (Lines::default(), Lines::default());
     let steps = Steps::default();
     let mut tell = |problem| {
         steps.tick();
@@ -332,9 +408,13 @@ fn check_one<'a>(
         if !mistake.because.is_empty() {
             // The way begins at the problem, like every other way.
             here.path = vec![here.place.clone()];
-            for (line, says) in &mistake.because {
-                let reason = tell(Problem::new(mistake.rule, *line)).place;
-                here.path.push(Place { says: Some(says.clone()), ..reason });
+            for cause in &mistake.because {
+                let script = match cause.script {
+                    Some(number) => position(number),
+                    None => Some(index),
+                };
+                let Some(script) = script else { continue };
+                here.path.push(place(scripts, &mut lines_of, script, cause.line, Some(cause.says.clone())));
             }
         }
         let message = &mistake.message;
@@ -373,7 +453,7 @@ fn check_all(scripts: &[Script], numbers: &[&str], reading: Reading) -> Vec<Find
         let script = &scripts[index];
         let _timer = timings::script(script.path);
         let read = read.unwrap_or_else(|| self::read(script, &picture(&tree(script.source), reading)));
-        check_one(scripts, index, read, &mistakes[index], &game, &Asker::new(&CHECK))
+        check_one(scripts, index, read, &mistakes[index], Some, &game, &Asker::new(&CHECK))
     });
     checked.into_iter().flatten().collect()
 }

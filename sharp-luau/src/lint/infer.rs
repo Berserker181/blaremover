@@ -284,7 +284,11 @@ impl Linter<'_> {
             Some(Some(says)) => {
                 let last = self.found.last_mut().expect("there is a new one");
                 if !last.because.is_empty() {
-                    last.because.push(Reason { at: last.span.start, says: format!("Luau stops here: {says}") });
+                    last.because.push(Reason {
+                        at: last.span.start,
+                        there: None,
+                        says: format!("Luau stops here: {says}"),
+                    });
                 }
             }
             Some(None) => self.found.truncate(before),

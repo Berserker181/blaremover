@@ -121,7 +121,11 @@ impl<'t> Look<'t> {
     /// What an event calls.
     fn handler(&mut self, func: &'t Function, call: &Call) {
         let Some(name) = name_of(&call.func).filter(|name| !comes_once(name)) else { return self.block(&func.body) };
-        let why = Reason { at: call.func.span.start, says: format!("This runs again each time '{name}' happens") };
+        let why = Reason {
+            at: call.func.span.start,
+            there: None,
+            says: format!("This runs again each time '{name}' happens"),
+        };
         self.within(
             Again {
                 span: func.span,
@@ -151,7 +155,8 @@ impl<'t> Look<'t> {
             }
             StatKind::While { cond, body } => {
                 self.expr(cond);
-                let why = Reason { at: stat.span.start, says: "This loop comes here again and again".into() };
+                let why =
+                    Reason { at: stat.span.start, there: None, says: "This loop comes here again and again".into() };
                 return self.within(
                     Again { span: stat.span, why, is_for_players: false, is_careful: is_careful(body, true) },
                     body,

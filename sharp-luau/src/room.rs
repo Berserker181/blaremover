@@ -14,7 +14,7 @@ mod pieces;
 use std::collections::{HashMap, HashSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 pub use pieces::Functions;
 
@@ -24,6 +24,8 @@ use crate::code::Source;
 use crate::compile::compile_piece;
 use crate::diag::{LineMap, Span};
 use crate::effects::{self, Effects};
+use crate::gives::{Gift, Snippet};
+use crate::parser::{parse, Parsed};
 use crate::possible::*;
 use crate::table::Table;
 use crate::value::{TableId, Value as Luau};
@@ -259,6 +261,8 @@ pub struct Failure {
     pub says: String,
     /// Where in the script, if it is inside of a function of the script.
     pub at: Option<u32>,
+    /// The number of the script and the line, if it is in a function of another script.
+    pub there: Option<(usize, u32)>,
 }
 
 /// What came out.
@@ -418,6 +422,21 @@ impl Input {
         (all.len() <= most).then_some(all)
     }
 
+    /// A constant of a module.
+    fn gift(gift: &Gift) -> Option<Self> {
+        Some(match gift {
+            Gift::Some(kinds) => return Self::plain(&Value::kinds(*kinds)),
+            Gift::Number(number) => Self::Number(*number),
+            Gift::Text(text) => Self::Text((&**text).into()),
+            Gift::Table(gifts) if !gifts.is_open => {
+                let fields = gifts.fields.iter();
+                let fields = fields.map(|(name, field)| Some((Key::of(name), Self::gift(&field.gift)?)));
+                Self::Table(None, fields.collect::<Option<Vec<_>>>()?.into())
+            }
+            _ => return None,
+        })
+    }
+
     /// How many values this is.
     fn size(&self) -> usize {
         match self {
@@ -514,6 +533,59 @@ pub enum Work<'w, 't> {
     Library(&'w str),
     /// With the values of [`Piece::known`], if they are known.
     Function(&'w Piece<'t>, &'w [Local], Option<&'w [Input]>),
+    /// One that a module gives.
+    Foreign(&'w Foreign),
+}
+
+/// A function of another script, which came here as text. It is looked at again, as if nobody had done that before.
+pub struct Foreign {
+    pub snippet: Arc<Snippet>,
+    parsed: Parsed,
+    id: FunctionId,
+    operations: Vec<String>,
+    known: Vec<Input>,
+}
+
+impl PartialEq for Foreign {
+    fn eq(&self, other: &Self) -> bool {
+        self.snippet.print == other.snippet.print
+    }
+}
+
+impl std::fmt::Debug for Foreign {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{:?}", self.snippet.source)
+    }
+}
+
+impl Foreign {
+    pub fn new(snippet: &Arc<Snippet>) -> Option<Self> {
+        let parsed = parse(snippet.source.as_bytes());
+        if !parsed.errors.is_empty() {
+            return None;
+        }
+        let StatKind::Return(values) = &parsed.ast.main.body.stats.last()?.kind else { return None };
+        let id = match &values.first()?.kind {
+            ExprKind::Function(function) => function.id,
+            ExprKind::Local(id) => {
+                let stats = parsed.ast.main.body.stats.iter();
+                let mut functions = stats.filter_map(|stat| match &stat.kind {
+                    StatKind::LocalFunction { var, func } if var == id => Some(func.id),
+                    _ => None,
+                });
+                functions.next()?
+            }
+            _ => return None,
+        };
+        let piece = Functions::new(&parsed.ast).piece(id)?;
+        let input = |id: &LocalId| {
+            let name = &parsed.ast.locals[*id].name;
+            Input::gift(&snippet.known.iter().find(|(other, _)| **other == **name)?.1)
+        };
+        let known = piece.known.iter().map(input).collect::<Option<Vec<_>>>()?;
+        let operations = piece.operations;
+        Some(Self { snippet: snippet.clone(), id, operations, known, parsed })
+    }
 }
 
 /// A question, with all that has to be known about it.
@@ -594,12 +666,16 @@ impl Room {
                 piece.operations.iter().all(|name| is_known(name)),
                 piece.operations.iter().all(|name| is_verified(name)),
             ),
+            Work::Foreign(one) => {
+                (one.operations.iter().all(|name| is_known(name)), one.operations.iter().all(|name| is_verified(name)))
+            }
         };
         let is_known = match &ask.work {
             Work::Function(_, _, None) => false,
             Work::Function(_, _, Some(known)) if known.iter().map(Input::size).sum::<usize>() > self.bounds.values => {
                 false
             }
+            Work::Foreign(one) if one.known.iter().map(Input::size).sum::<usize>() > self.bounds.values => false,
             _ => ask.inputs.is_some_and(|inputs| self.is_small(inputs)),
         };
         // An error is evidence. A function of a metatable can't be there, because the tables that go in have none.
@@ -641,6 +717,10 @@ impl Room {
                 name.extend((piece.id as u64).to_le_bytes());
                 // What is known about them can still change while the check goes on.
                 known.iter().copied().flatten().for_each(|value| value.write(&mut name));
+            }
+            Work::Foreign(one) => {
+                name.push(b'g');
+                name.extend(one.snippet.print.to_le_bytes());
             }
         }
         name.push(0);
@@ -755,17 +835,24 @@ impl Room {
                     tables.share(vm, &results);
                     Ok(results.into_iter().map(|value| tables.read(vm, value, true)).collect())
                 }
-                Err(error) => Err(Failure {
-                    says: match error.value {
+                Err(error) => {
+                    let says = match error.value {
                         Luau::Str(id) => {
                             let text = String::from_utf8_lossy(vm.heap.bytes(id)).into_owned();
                             text.strip_prefix(&format!("{NAME}:1: ")).map(str::to_owned).unwrap_or(text)
                         }
                         _ => "an error without a message".into(),
-                    },
+                    };
                     // The source has only one line here, so the column is the place.
-                    at: error.traceback.first().map(|entry| entry.column - 1),
-                }),
+                    let at = error.traceback.first().map(|entry| entry.column - 1);
+                    Err(match &ask.work {
+                        Work::Foreign(one) => {
+                            let line = at.and_then(|at| one.snippet.line(at));
+                            Failure { says, at: None, there: line.map(|line| (one.snippet.script, line)) }
+                        }
+                        _ => Failure { says, at, there: None },
+                    })
+                }
             })
         }));
         match result {
@@ -821,6 +908,11 @@ fn prepare(vm: &mut Vm, work: &Work, kept: &mut Tables) -> Option<Luau> {
         Work::Function(piece, locals, known) => {
             let known: Vec<Luau> = (*known)?.iter().map(|value| kept.put(vm, value)).collect();
             compile(vm, locals, &piece.known, &piece.functions, source(), &known)
+        }
+        Work::Foreign(one) => {
+            let piece = Functions::new(&one.parsed.ast).piece(one.id)?;
+            let known: Vec<Luau> = one.known.iter().map(|value| kept.put(vm, value)).collect();
+            compile(vm, &one.parsed.ast.locals, &piece.known, &piece.functions, source(), &known)
         }
     }
 }

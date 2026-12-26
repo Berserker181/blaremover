@@ -5,9 +5,12 @@
 //! whether something is known.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::ast::BinOp;
 use crate::calc::Calc;
+use crate::gives::{Gifts, Name};
+use crate::room::Foreign;
 
 /// Each bit is a kind that a value can have. No bit at all means that there is no value.
 pub type Kinds = u16;
@@ -173,6 +176,18 @@ impl Key {
         // Zero and minus zero are the same field.
         (!number.is_nan()).then(|| Self::Number((number + 0.0).to_bits()))
     }
+    pub(crate) fn of(name: &Name) -> Self {
+        match name {
+            Name::Text(text) => Self::Text(text.as_bytes().into()),
+            Name::Number(bits) => Self::Number(*bits),
+        }
+    }
+    pub(crate) fn name(&self) -> Option<Name> {
+        Some(match self {
+            Self::Text(text) => Name::Text(std::str::from_utf8(text).ok()?.into()),
+            Self::Number(bits) => Name::Number(*bits),
+        })
+    }
     fn value(&self) -> Value {
         match self {
             Self::Text(text) => Value::text(text.clone()),
@@ -263,6 +278,23 @@ pub enum What {
     Object(Rc<str>, bool),
     /// What the module of this name returns. That can be of any kind.
     Module(Rc<str>),
+    /// A table of another script, and nobody in the whole game ever changes what is known of it.
+    Import(Rc<Import>),
+    /// A function of another script that the interpreter can run.
+    Foreign(Rc<Foreign>),
+}
+
+/// See [`What::Import`]. Each table of a module is only made once for a check.
+#[derive(Debug)]
+pub struct Import {
+    pub shape: Rc<Shape>,
+    pub gifts: Arc<Gifts>,
+}
+
+impl PartialEq for Import {
+    fn eq(&self, other: &Self) -> bool {
+        self.gifts.print == other.gifts.print
+    }
 }
 
 impl What {
@@ -272,7 +304,8 @@ impl What {
             Self::Numbers(_) => NUMBER,
             Self::Texts(_) => TEXT,
             Self::Site(_) | Self::Fresh(_) | Self::Fixed(_) => TABLE,
-            Self::Function(_) => FUNCTION,
+            Self::Import(_) => TABLE,
+            Self::Function(_) | Self::Foreign(_) => FUNCTION,
             Self::Object(..) => OTHER,
             Self::Module(_) => ANY,
         }

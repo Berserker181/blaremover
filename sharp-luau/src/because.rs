@@ -7,6 +7,7 @@ use std::collections::HashSet;
 
 use crate::ast::*;
 use crate::flow::{Details, Flow};
+use crate::gives::{Field, Gift, Name};
 use crate::parser::Parsed;
 use crate::paths::{Given, Paths};
 use crate::possible::*;
@@ -18,6 +19,8 @@ pub struct Reason {
     /// In bytes.
     pub at: u32,
     pub says: String,
+    /// The number of the script and the line, if it is in another script. Then `at` is where this one uses it.
+    pub there: Option<(usize, u32)>,
 }
 
 /// So many of the last reasons are shown, and the first one.
@@ -57,7 +60,7 @@ struct Found {
 
 impl Found {
     fn add(&mut self, at: u32, says: String) {
-        let reason = Reason { at, says };
+        let reason = Reason { at, says, there: None };
         if !self.reasons.contains(&reason) {
             self.reasons.push(reason);
         }
@@ -166,6 +169,10 @@ impl<'t> Because<'t> {
                 self.name(*id).into()
             }
             (None, ExprKind::Global(name)) => name.to_string(),
+            (None, ExprKind::Field(object, name, _)) if !matches!(object.kind, ExprKind::Global(_)) => {
+                self.value(&call.func, found);
+                name.to_string()
+            }
             (None, ExprKind::Field(library, name, _)) => match &library.kind {
                 ExprKind::Global(library) => format!("{library}.{name}"),
                 _ => name.to_string(),
@@ -457,6 +464,9 @@ impl<'t> Because<'t> {
             return;
         }
         let Some((object, name)) = named(expr) else { return };
+        if let Some(What::Import(import)) = self.flow.value(object).map(|value| &value.what) {
+            return self.given_by_module(expr, &name, import, found);
+        }
         let Some(table) = self.table(object, 10) else { return self.value(object, found) };
         let shown = match &name {
             Key::Text(name) => String::from_utf8_lossy(name).into_owned(),
@@ -489,6 +499,29 @@ impl<'t> Because<'t> {
                 found.add(value.span.start, format!("'{shown}' is {} in this table", says.describe()));
             }
             None => found.add(table.span.start, format!("This table has no '{shown}'")),
+        }
+    }
+}
+
+impl Because<'_> {
+    /// A field of a table that another script gives.
+    fn given_by_module(&self, expr: &Expr, key: &Key, import: &Import, found: &mut Found) {
+        let Some(name) = key.name() else { return };
+        let shown = match &name {
+            Name::Text(name) => name.to_string(),
+            Name::Number(bits) => f64::from_bits(*bits).to_string(),
+        };
+        let (place, says) = match import.gifts.get(&name) {
+            Some(Field { gift: Gift::Function(_), place }) => (*place, format!("'{shown}' is this function")),
+            Some(field) => {
+                let value = self.flow.value(expr).unwrap_or(&Value::ALL).describe();
+                (field.place, format!("'{shown}' is {value} in this module"))
+            }
+            None => (import.gifts.place, format!("This table has no '{shown}'")),
+        };
+        let reason = Reason { at: expr.span.start, says, there: Some((place.script, place.line)) };
+        if !found.reasons.contains(&reason) {
+            found.reasons.push(reason);
         }
     }
 }

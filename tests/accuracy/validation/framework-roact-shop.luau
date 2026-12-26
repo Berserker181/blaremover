@@ -98,4 +98,4 @@ Packets.Donate.sendToServer(10)
 Packets.State.onClient(function(coins)
 	print("coins", coins, CodeBox)
 end)
-Packets.Trade.sendToServer(1) --! missing-function: probable | Packets has no Trade, so this line stops the script
+Packets.Trade.sendToServer(1) --! missing-function #trade: probable | Packets has no Trade, so this line stops the script; failing-line #trade: probable

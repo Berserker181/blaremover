@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 
 use crate::ast::*;
+use crate::gives::Imports;
 use crate::possible::{Key, Shape, Value, NIL, TABLE};
 
 /// What is in larger tables isn't looked at.
@@ -24,6 +25,8 @@ pub enum Act<'t> {
     /// A field gets this value, if it is known which.
     Write(&'t Expr, Option<&'t Expr>),
     Compound(&'t Expr, BinOp, &'t Expr),
+    /// A module gives this value to other scripts.
+    Give(&'t Expr),
 }
 
 /// How the value of an expression is used.
@@ -64,6 +67,8 @@ pub struct Acts<'t> {
     ast: &'t Ast,
     /// Somebody wants to know what calls give.
     has_calls: bool,
+    /// Something is known about the modules that the script requires.
+    has_modules: bool,
     /// The call of a function of the script whose arguments are looked at.
     lends_to: Option<&'t Expr>,
 }
@@ -87,7 +92,7 @@ pub fn is_followed(local: &Local) -> bool {
 
 impl<'t> Acts<'t> {
     /// With `has_calls`, the calls whose results can be worked out are in the list too.
-    pub fn new(ast: &'t Ast, changes: &[(LocalId, &'t Expr)], has_calls: bool) -> Self {
+    pub fn new(ast: &'t Ast, changes: &[(LocalId, &'t Expr)], has_calls: bool, imports: Option<&Imports>) -> Self {
         let count = ast.parents.len();
         let mut acts = Self {
             of: vec![Vec::new(); count],
@@ -102,6 +107,7 @@ impl<'t> Acts<'t> {
             bound: Vec::new(),
             ast,
             has_calls,
+            has_modules: imports.is_some_and(|imports| !imports.is_empty()),
             lends_to: None,
         };
         // In a loop, a variable can have what it only gets further down.
@@ -129,13 +135,17 @@ impl<'t> Acts<'t> {
                 acts.callee[*variable] = Some(*function);
             }
         }
+        if imports.is_some() {
+            let all = crate::gives::leaves(ast);
+            acts.of[MAIN].extend(all.into_iter().map(|expr| (expr.span.end.saturating_sub(1), Act::Give(expr))));
+        }
         const NEEDED: [&str; 14] = [
             "type", "typeof", "tostring", "tonumber", "print", "warn", "rawlen", "pairs", "ipairs", "next", "unpack",
             "table", "math", "string",
         ];
         acts.is_strange = NEEDED.iter().any(|name| acts.replaced.contains(name));
         if acts.is_strange {
-            acts.of.iter_mut().for_each(|list| list.retain(|(_, act)| matches!(act, Act::Call(_))));
+            acts.of.iter_mut().for_each(|list| list.retain(|(_, act)| matches!(act, Act::Call(_) | Act::Give(_))));
         }
         for list in &mut acts.of {
             list.sort_by_key(|(at, _)| *at);
@@ -164,10 +174,21 @@ impl<'t> Acts<'t> {
             ExprKind::IfElse(parts) => self.can_hold(&parts[1]) || self.can_hold(&parts[2]),
             ExprKind::Call(call) => {
                 let is_own = call.method.is_none() && matches!(call.func.kind, ExprKind::Local(_));
-                is_own || self.has_calls && is_library(call)
+                is_own || self.has_calls && (is_library(call) || self.is_foreign(call))
             }
             _ => false,
         }
+    }
+
+    /// Whether this may be a call of a function that a module gives.
+    fn is_foreign(&self, call: &Call) -> bool {
+        self.has_modules
+            && call.method.is_none()
+            && match &call.func.kind {
+                ExprKind::Field(..) | ExprKind::Index(..) => true,
+                ExprKind::Global(name) => &**name == "require",
+                _ => false,
+            }
     }
 
     /// A variable gets a value.
@@ -316,7 +337,7 @@ impl<'t> Acts<'t> {
             ExprKind::Call(call) => {
                 let at = expr.span.end.saturating_sub(1);
                 let is_own = call.method.is_none() && matches!(call.func.kind, ExprKind::Local(_));
-                if self.has_calls && (is_own || is_library(call)) {
+                if self.has_calls && (is_own || is_library(call) || self.is_foreign(call)) {
                     self.of[f].push((at, Act::Look(expr)));
                 }
                 let around = std::mem::replace(&mut self.lends_to, (self.has_calls && is_own).then_some(expr));

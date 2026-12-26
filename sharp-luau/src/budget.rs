@@ -108,6 +108,16 @@ pub fn between() {
     look();
 }
 
+/// The limits of the check that runs now, for other threads that help with it.
+pub fn current() -> Option<Arc<Budget>> {
+    BUDGET.with_borrow(Clone::clone)
+}
+
+/// The same limits as another thread has.
+pub fn share(budget: Option<Arc<Budget>>) {
+    BUDGET.set(budget);
+}
+
 /// How much the interpreter may help the check that runs now.
 pub fn mode() -> Mode {
     BUDGET.with_borrow(|budget| budget.as_ref().map_or(Mode::default(), |budget| budget.mode))

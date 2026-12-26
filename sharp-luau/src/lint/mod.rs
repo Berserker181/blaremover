@@ -710,7 +710,8 @@ impl<'a> Linter<'a> {
     }
 
     fn initial_facts(&self, var: LocalId, values: &[Expr], index: usize) -> LocalFacts {
-        if self.ast.locals[var].assigned() {
+        // Something from another script can be different one day, so the place where it is used decides.
+        if self.ast.locals[var].assigned() || self.flow.is_borrowed(var) {
             return LocalFacts::default();
         }
         match values.get(index) {
@@ -877,9 +878,10 @@ impl<'a> Linter<'a> {
             }
             let before = self.found.len();
             self.error("FailingCall", *span, format!("This call always fails: {}", failure.says));
-            if let (true, Some(at)) = (self.found.len() > before, failure.at) {
+            if self.found.len() > before && (failure.at.is_some() || failure.there.is_some()) {
                 let last = self.found.last_mut().expect("the one from above");
-                last.because.push(Reason { at, says: "It stops here with what is given to it".into() });
+                let says = "It stops here with what is given to it".into();
+                last.because.push(Reason { at: failure.at.unwrap_or(span.start), says, there: failure.there });
             }
         }
     }

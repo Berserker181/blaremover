@@ -100,6 +100,7 @@ validation/events-bindables	client-kick	ServerScriptService.Flags:26	target:Kick
 validation/events-bindables	may-2027	ServerScriptService.Commands:2	player.Chatted:Connect(function(message)
 validation/events-bindables	old-chat-call	StarterGui.Flags.Client:8	game:GetService("StarterGui"):SetCore("ChatMakeSystemMessage", { Text = "Welcome!" })
 validation/framework-roact-shop	client-amount	ServerScriptService.Economy:24	player.leaderstats.Donated.Value += amount
+validation/framework-roact-shop	failing-line	StarterGui.App.Main:25	Packets.Trade.sendToServer(1)
 validation/gui-chat-filter	short-limit	ServerScriptService.Billboard:3	local COOLDOWN = 5
 validation/gui-chat-filter	blank-filter	ServerScriptService.Billboard:14	workspace.Billboard.Gui.Label.Text = result:GetChatForUserAsync(player.UserId)
 validation/gui-chat-filter	may-2027	StarterPlayer.StarterPlayerScripts.ChatWindow:4	script.Log.Text ..= "\n" .. message.Text

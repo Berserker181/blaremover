@@ -11,7 +11,7 @@ use super::facts::{
 use super::learn::Learned;
 use super::links::{self, Def, Heard, Module};
 use super::util::{Map, Ordered, Set};
-use super::{Edit, Finding, Mistake, Place};
+use super::{Cause, Edit, Finding, Mistake, Place};
 
 /// What is shared counts for the first one that has it. These are the places of what was seen.
 pub type Seen = Set<usize>;
@@ -95,6 +95,16 @@ impl<K: Weigh, V: Weigh> Weigh for Ordered<K, V> {
         places.inside(seen) + items.inside(seen)
     }
 }
+impl Weigh for Box<str> {
+    fn inside(&self, _: &mut Seen) -> usize {
+        self.len()
+    }
+}
+impl<A: Weigh, B: Weigh, C: Weigh> Weigh for (A, B, C) {
+    fn inside(&self, seen: &mut Seen) -> usize {
+        self.0.inside(seen) + self.1.inside(seen) + self.2.inside(seen)
+    }
+}
 impl<A: Weigh, B: Weigh> Weigh for (A, B) {
     fn inside(&self, seen: &mut Seen) -> usize {
         self.0.inside(seen) + self.1.inside(seen)
@@ -136,6 +146,7 @@ weigh!(Place { code, says } script, line);
 weigh!(Edit { text, old } start, end, line);
 weigh!(Finding { why, todo, place, note, path, edits } rule);
 weigh!(Mistake { message, because } line, rule);
+weigh!(Cause { says } script, line);
 
 impl Weigh for How<'_> {
     fn inside(&self, seen: &mut Seen) -> usize {

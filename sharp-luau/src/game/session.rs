@@ -20,6 +20,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::facts::{Call, End, Pass, Record, Store};
+use super::given::{self, Giver, Linked};
 use super::learn::{learn, Learned};
 use super::side::Runs;
 use super::timings::{self, Part};
@@ -29,10 +30,11 @@ use super::whole::{
     changed, has_same_functions, has_same_names, kinds, number_cell, text_cell, Asker, Cell, Game, Old, CHECK, FOLLOWS,
 };
 use super::{
-    check_fix, check_one, may_stay, mistakes, on_all_cores, parse, picture, read, tree, Finding, Mistake, Read,
-    Reading, Script, STACK,
+    check_fix, check_one, look, may_stay, mistakes, offer, on_all_cores, parse, picture, read, tree, Finding, Mistake,
+    Read, Reading, Script, STACK,
 };
 use crate::budget::{self, within, Budget, Over};
+use crate::gives::Offer;
 use crate::picture::Picture;
 
 #[cfg(test)]
@@ -57,6 +59,8 @@ pub struct Counts {
     pub changed: usize,
     /// How often a script was read.
     pub parsed: usize,
+    /// Scripts that were looked at again, because their modules give them something else than before.
+    pub linked: usize,
     pub checked: usize,
     /// Scripts that didn't change, but were checked again because of others.
     pub invalidated: usize,
@@ -177,6 +181,10 @@ struct Entry<'a> {
     /// something is different.
     gave_up: Option<u64>,
     mistakes: Option<Vec<Mistake>>,
+    /// What it says about modules, its own and others.
+    offer: Offer,
+    /// What came out when it was looked at with what its modules give. Its mistakes take the place of those above.
+    linked: Option<Linked>,
     findings: Vec<Finding>,
     /// The facts about the game that the findings came from, also those that weren't there.
     asked: Box<[Cell]>,
@@ -191,6 +199,11 @@ impl<'a> Entry<'a> {
     }
     fn text(&self) -> Script<'a> {
         Script { name: Some(self.name), path: None, source: self.source, runs: self.item.runs }
+    }
+    /// The mistakes, if they are known.
+    fn known(&self) -> Option<&[Mistake]> {
+        let linked = self.linked.as_ref().and_then(|linked| linked.result.as_ref());
+        linked.map(|result| &result.mistakes).or(self.mistakes.as_ref()).map(Vec::as_slice)
     }
     fn is_unfinished(&self) -> bool {
         self.is_due || self.gave_up.is_some()
@@ -210,6 +223,8 @@ struct Index<'a> {
     entries: Vec<Entry<'a>>,
     game: Option<Game<'a>>,
     asset_numbers: Arc<Set<String>>,
+    /// What modules give has to be put together again.
+    is_unlinked: bool,
     /// More is kept than was allowed, and more than a new start would need.
     is_over: bool,
     /// How much was kept after the first check. A new start can't do with less.
@@ -227,7 +242,7 @@ enum Plan<'a> {
 }
 
 /// What was read, if it can stay, the mistakes, if they weren't known, and what was learned.
-type Lesson<'a> = (Option<Read<'a>>, Option<Vec<Mistake>>, Learned<'a>);
+type Lesson<'a> = (Option<Read<'a>>, Option<Vec<Mistake>>, Offer, Learned<'a>);
 
 impl<'a> Index<'a> {
     fn new(texts: &'a Texts) -> Self {
@@ -236,6 +251,7 @@ impl<'a> Index<'a> {
             entries: Vec::new(),
             game: None,
             asset_numbers: Arc::default(),
+            is_unlinked: true,
             is_over: false,
             least: None,
             #[cfg(test)]
@@ -282,6 +298,7 @@ impl<'a> Index<'a> {
         items.dedup_by_key(|item| item.number);
         let mut counts = Counts { scripts: items.len(), ..Counts::default() };
         let reads = self.update(items, numbers.into_iter().collect(), budget, &mut counts)?;
+        self.link(budget, &mut counts)?;
         self.check_due(reads, budget, &mut counts)?;
         counts.memory = self.memory();
         // A game that is too large for the limit is as large after a new start. Without this, each edit in such a game
@@ -341,15 +358,17 @@ impl<'a> Index<'a> {
             }
         });
         // As in a complete check, no tree is left when the rest starts.
-        let work = scripts.clone().map(|(item, script, is_new)| (&*item.path, script, is_new)).collect();
-        let known = on_all_cores(work, |(path, script, is_new): (&str, Script<'a>, bool)| {
-            let _timer = timings::script(Some(path));
+        let work = scripts.clone().collect();
+        let known = on_all_cores(work, |(item, script, is_new): (&Item, Script<'a>, bool)| {
+            let _timer = timings::script(Some(&item.path));
             within(budget, || {
                 let tree = tree(script.source);
                 // Counted apart: a script that takes too long for this can still tell others what it does.
                 let mistakes = if is_new { within(budget, || mistakes(script.source, &tree)).ok() } else { None };
                 budget::between();
-                (mistakes, picture(&tree, Reading::ByMeaning))
+                let offer = within(budget, || offer(script.source, &tree, item.number)).unwrap_or_default();
+                budget::between();
+                (mistakes, offer, picture(&tree, Reading::ByMeaning))
             })
         });
         let mut kept = 0;
@@ -357,14 +376,14 @@ impl<'a> Index<'a> {
             .zip(known)
             .map(|((item, script, _), known)| (&*item.path, script, known, may_stay(&mut kept, script.source)))
             .collect();
-        type Work<'w, 'a> = (&'w str, Script<'a>, Result<(Option<Vec<Mistake>>, Picture), Over>, bool);
+        type Work<'w, 'a> = (&'w str, Script<'a>, Result<(Option<Vec<Mistake>>, Offer, Picture), Over>, bool);
         let learned = on_all_cores(work, |(path, script, known, stays): Work<'_, 'a>| {
             let _timer = timings::script(Some(path));
-            let (mistakes, picture) = known?;
+            let (mistakes, offer, picture) = known?;
             within(budget, || {
                 let (parsed, file) = read(&script, &picture);
                 let learned = learn(&parsed, file.clone());
-                (stays.then_some((parsed, file)), mistakes, learned)
+                (stays.then_some((parsed, file)), mistakes, offer, learned)
             })
         });
         if budget.is_cancelled() {
@@ -402,6 +421,7 @@ impl<'a> Index<'a> {
             let is_moved = before.as_ref().is_none_or(|before| before.item.path != item.path);
             let is_text_new =
                 script.is_some_and(|script| before.as_ref().is_none_or(|old| old.source != script.source));
+            self.is_unlinked |= is_moved;
             if is_moved || is_text_new {
                 news.cells.insert(text_cell(item.number));
             }
@@ -417,20 +437,24 @@ impl<'a> Index<'a> {
             };
             counts.changed += 1;
             let (mut is_unread, mut gave_up) = (false, None);
-            let (read, new_mistakes, new) = match learned.next().expect("one for each") {
+            let (read, new_mistakes, offer, new) = match learned.next().expect("one for each") {
                 Ok(done) => done,
                 // The others see an empty script for now.
                 Err(over) => {
                     (is_unread, gave_up) = (true, (over == Over::Steps).then_some(steps));
                     let nothing = Script { source: "", ..script };
                     let (parsed, file) = parse(&nothing, &Picture::default());
-                    (None, None, learn(&parsed, file))
+                    (None, None, Offer::default(), learn(&parsed, file))
                 }
             };
-            let (told, mistakes) = before.map_or((None, None), |before| {
-                // The mistakes only depend on the text.
-                (Some(before.learned), if is_text_new { None } else { before.mistakes })
+            self.is_unlinked |= before.as_ref().is_none_or(|before| before.offer != offer);
+            let (told, mistakes, linked) = before.map_or((None, None, None), |before| {
+                // The mistakes only depend on the text, and on what modules give.
+                let (mistakes, linked) = if is_text_new { (None, None) } else { (before.mistakes, before.linked) };
+                (Some(before.learned), mistakes, linked)
             });
+            // Without its old look it needs a new one.
+            self.is_unlinked |= is_text_new && !offer.reads.is_empty();
             let mistakes = new_mistakes.or(mistakes);
             // If it says exactly the same as before, the game as a whole stays as it is.
             let learned = match &told {
@@ -447,6 +471,8 @@ impl<'a> Index<'a> {
                 learned,
                 is_unread,
                 mistakes,
+                offer,
+                linked,
                 findings: Vec::new(),
                 asked: Box::default(),
                 is_due: gave_up.is_none(),
@@ -456,6 +482,7 @@ impl<'a> Index<'a> {
             reads.push(read);
         }
         old.for_each(|(at, gone)| news.leave(at, &gone));
+        self.is_unlinked |= !news.gone.is_empty();
         counts.changed += news.gone.len();
         (news, reads)
     }
@@ -553,6 +580,39 @@ impl<'a> Index<'a> {
         }
     }
 
+    /// Finds out what modules give, and looks again at the scripts for which that is different now.
+    fn link(&mut self, budget: &Arc<Budget>, counts: &mut Counts) -> Result<(), Stopped> {
+        if !self.is_unlinked {
+            return Ok(());
+        }
+        let _timer = timings::part(Part::Link);
+        let mut linked: Vec<Option<Linked>> = self.entries.iter_mut().map(|entry| entry.linked.take()).collect();
+        let entries = &self.entries;
+        let givers: Vec<Giver> = entries
+            .iter()
+            .map(|entry| Giver { number: entry.item.number, path: Some(&entry.item.path), offer: &entry.offer })
+            .collect();
+        let mut changed = Vec::new();
+        let done = given::link(&givers, &mut linked, &mut changed, budget, |looks| {
+            let made = look(looks, |at| (entries[at].source, entries[at].item.number), budget);
+            (!budget.is_cancelled()).then_some(made)
+        });
+        drop(givers);
+        counts.linked = changed.len();
+        for (entry, linked) in self.entries.iter_mut().zip(linked) {
+            entry.linked = linked;
+        }
+        for at in changed {
+            let entry = &mut self.entries[at];
+            counts.invalidated += usize::from(!entry.is_due);
+            entry.is_due = true;
+        }
+        done.ok_or(Stopped::Cancelled)?;
+        self.is_unlinked =
+            self.entries.iter().any(|entry| entry.linked.as_ref().is_some_and(|linked| linked.print == 0));
+        Ok(())
+    }
+
     // Checking ---------------------------------------------------------------------------------
 
     /// Checks every script that is due. What is finished stays, also if the rest is stopped.
@@ -582,13 +642,14 @@ impl<'a> Index<'a> {
             let asker = Asker::noting(&CHECK);
             let result = within(budget, || {
                 // Most scripts have both already. Then nobody needs the tree.
-                let is_needed = given.is_none() || entry.mistakes.is_none();
+                let is_needed = given.is_none() || entry.known().is_none();
                 let tree = if is_needed { Some(tree(entry.source)) } else { None };
-                let made = tree.as_ref().filter(|_| entry.mistakes.is_none()).map(|tree| mistakes(entry.source, tree));
+                let made = tree.as_ref().filter(|_| entry.known().is_none()).map(|tree| mistakes(entry.source, tree));
                 let again = || read(&entry.text(), &picture(tree.as_ref().expect("it is needed"), Reading::ByMeaning));
                 let read = given.unwrap_or_else(again);
-                let known = entry.mistakes.as_ref().or(made.as_ref()).map_or(&[][..], Vec::as_slice);
-                (check_one(&scripts, at, read, known, game, &asker), made)
+                let known = entry.known().or(made.as_deref()).unwrap_or_default();
+                let position = |number| entries.binary_search_by_key(&number, |entry| entry.item.number).ok();
+                (check_one(&scripts, at, read, known, position, game, &asker), made)
             });
             (result, asker.asked(), is_given)
         });
@@ -644,12 +705,14 @@ impl<'a> Index<'a> {
             let paths = entry.item.path.inside(seen);
             size_of::<Entry>() + paths + entry.findings.inside(seen) + entry.mistakes.inside(seen)
         });
+        let given = of(seen, &|entry, seen| entry.offer.inside(seen) + entry.linked.inside(seen));
         let asked = of(seen, &|entry, seen| entry.asked.inside(seen));
         vec![
             ("texts", texts),
             ("facts about each script", facts),
             ("all scripts together", game),
             ("findings", results),
+            ("what modules give", given),
             ("what each finding depends on", asked),
         ]
     }

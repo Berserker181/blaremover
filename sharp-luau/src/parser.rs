@@ -8,6 +8,7 @@ use crate::ast::*;
 use crate::budget::Steps;
 use crate::diag::{Diagnostic, LineMap, Severity, Span};
 use crate::flow::Flow;
+use crate::gives::Imports;
 use crate::lexer::{lex, Tok, Token};
 
 pub struct Parsed {
@@ -20,6 +21,11 @@ impl Parsed {
     /// Which paths a run can take, and what the variables are there. Worked out once, for all who ask.
     pub fn flow(&self) -> &Flow {
         self.flow.get_or_init(|| Flow::new(&self.ast))
+    }
+
+    /// The same as one script of a game, with what is known about the modules that it requires. This has to come first.
+    pub fn flow_in_game(&self, imports: Imports) -> &Flow {
+        self.flow.get_or_init(|| Flow::in_game(&self.ast, imports))
     }
 }
 

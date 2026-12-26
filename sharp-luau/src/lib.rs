@@ -24,6 +24,7 @@ pub mod diag;
 pub mod effects;
 pub mod flow;
 pub mod game;
+pub mod gives;
 pub mod heap;
 pub mod json;
 pub mod lexer;
