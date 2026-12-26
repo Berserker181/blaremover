@@ -345,6 +345,7 @@ impl Linter<'_> {
             return self.declared_values(id, value);
         }
         let ExprKind::Field(object, name, _) = &target.kind else { return };
+        self.declared_field_value(object, name, value);
         let Type::Object(owner, _) = self.infer(object) else { return };
         let (Some(member), given) = (self.api.member(owner, name), self.infer(value)) else { return };
         let Some(wanted) = member.result.filter(|ty| FIXED.contains(ty)) else { return };

@@ -61,7 +61,8 @@ Scripts run this way cannot reach files, the network or other programs.
 
 - `pairs` visits keys that are not in a list in the order they were added.
   Luau's order is different, and scripts should not rely on either.
-- Type annotations are read and checked for syntax, but types are not checked.
+- Types are not checked before a script runs. `check` gives hints where a script doesn't fit its own types, but it is
+  no complete type checker as `luau-analyze` is. `../docs/design.md` lists what it leaves out.
 - Local time is UTC in `os.date`.
 - Callbacks of `coroutine.finally` cannot yield.
 - `utf8.graphemes` and the `nfc`/`nfd` functions are missing.

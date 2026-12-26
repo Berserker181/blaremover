@@ -53,7 +53,7 @@ pub struct Local {
     pub span: Span,
     pub kind: LocalKind,
     /// The type that is written behind its name.
-    pub note: Option<TypeNote>,
+    pub note: Option<Box<TypeNote>>,
     /// The function that declares it.
     pub home: FunctionId,
     /// Where it is assigned to after its declaration, from top to bottom. `x += 1` both reads and writes.
@@ -104,8 +104,8 @@ pub struct Function {
     pub is_vararg: bool,
     pub generics: Vec<Generic>,
     /// The type of each value in `...`
-    pub rest: Option<TypeNote>,
-    pub returns: Option<TypeNote>,
+    pub rest: Option<Box<TypeNote>>,
+    pub returns: Option<Box<TypeNote>>,
     pub body: Block,
     pub span: Span,
 }

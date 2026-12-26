@@ -197,4 +197,8 @@ fn deep_nesting_ends() {
     for piece in ["do ", "while a do ", "repeat ", "if a then ", "f(function() ", "x = function() ", "(", "{", "not "] {
         assert!(!sharp_luau::lint::check(piece.repeat(5000).as_bytes()).is_empty(), "{piece}");
     }
+    for piece in ["{", "(", "Box<", "() -> ", "typeof(", "{ a: ", "number | ("] {
+        let source = format!("local x: {}", piece.repeat(5000));
+        assert!(!sharp_luau::lint::check(source.as_bytes()).is_empty(), "{piece}");
+    }
 }

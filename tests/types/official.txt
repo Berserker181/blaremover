@@ -1,0 +1,60 @@
+# The lines in which luau-analyze 0.751 finds something in cases.luau, in strict mode. Made by compare.mjs --save.
+a number that is a text	1
+a text that is a number	1
+a yes or no	1
+a value that fits	-
+an optional value that is there	-
+an optional value that may be missing	2
+an optional value of another type	4
+a union that fits	-
+a union that doesn't fit	4
+a union after a question	5
+a union before a question	2
+a field with a mistake in its name	3
+a field that isn't there	3
+a field that can be missing	-
+a table without a field	2
+a table with a wrong field	2
+a field that gets a wrong value	3
+a list	-
+a list with something else	1
+what a loop gives	3
+a table by names	-
+a function that gets a wrong value	4
+a function that gets a text with a number	4
+a function that gets too few values	4
+a function that gets too many values	-
+a function that gives back something else	2
+a function that gives back nothing at the end	5
+several values	-
+the second of several values	5
+too few of several values	2
+a function as a value	-
+a function that isn't one	4
+what a function type gives back	1,2
+any number of values	-
+any number of values with a wrong one	4
+a generic list	-
+a generic table	2,3
+a table that is two types at once	-
+a wrong use of two types at once	3,4
+one of a few texts	-
+none of a few texts	2
+a cast to anything	-
+a cast that can't be	1
+a value of any type	-
+a value of an unknown type	2
+an exported type	-
+an exported function that is used wrongly	5
+a method that is used wrongly	6
+an object with methods	-
+a comparison that is never true	2
+a yes or no in a calculation	1,2
+nil in a calculation	1,2
+nil that is replaced first	-
+nil that leaves first	-
+a type that doesn't exist	1
+a library that has no such function	1
+a variable that doesn't exist	1
+text that is joined with a yes or no	1,2
+a call of a number	2

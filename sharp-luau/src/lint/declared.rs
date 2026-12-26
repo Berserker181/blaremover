@@ -39,7 +39,7 @@ impl<'a> Linter<'a> {
     /// The type of one of the values that a call gives back.
     fn result(&self, call: &Call, at: usize) -> Option<Meant<'a>> {
         match self.signature(call)? {
-            Signature::Written(func) => nth(func.returns.as_ref()?, at).map(Meant::from),
+            Signature::Written(func) => nth(func.returns.as_deref()?, at).map(Meant::from),
             Signature::Meant(meant) => self.types.result(&meant, at),
         }
     }
@@ -122,7 +122,7 @@ impl<'a> Linter<'a> {
                 _ => None,
             };
             self.meant[*var] = match &local.note {
-                Some(note) => Some(note.into()),
+                Some(note) => Some((&**note).into()),
                 None if local.assigned() => None,
                 None => of_value(),
             };
@@ -177,13 +177,13 @@ impl<'a> Linter<'a> {
                 Signature::Written(func) => {
                     let Some(id) = func.params.get(at + skip) else { return };
                     let local = &self.ast.locals[*id];
-                    (local.note.as_ref().map(Meant::from), Some(local.name.clone()))
+                    (local.note.as_deref().map(Meant::from), Some(local.name.clone()))
                 }
                 Signature::Meant(meant) => (self.types.param(meant, at + skip), None),
             };
             if let Some(wanted) = wanted {
                 let name = name.map_or("This parameter".into(), |name| format!("'{name}'"));
-                self.fits(&wanted, arg, |wanted| format!("{name} takes {wanted}"));
+                self.fits(&wanted, arg, &|wanted| format!("{name} takes {wanted}"));
             }
         }
     }
@@ -192,7 +192,7 @@ impl<'a> Linter<'a> {
     pub(super) fn declared_values(&mut self, var: LocalId, value: &Expr) {
         if let (Some(note), true) = (&self.ast.locals[var].note, self.is_second) {
             let name = self.name(var);
-            self.fits(&note.into(), value, |wanted| format!("'{name}' takes {wanted}"));
+            self.fits(&(&**note).into(), value, &|wanted| format!("'{name}' takes {wanted}"));
         }
     }
 
@@ -201,12 +201,12 @@ impl<'a> Linter<'a> {
         let Some(Some(returns)) = self.returns.last().copied() else { return };
         for (at, value) in values.iter().enumerate() {
             if let Some(note) = nth(returns, at) {
-                self.fits(&note.into(), value, |wanted| format!("This function gives back {wanted}"));
+                self.fits(&note.into(), value, &|wanted| format!("This function gives back {wanted}"));
             }
         }
     }
 
-    fn fits(&mut self, wanted: &Meant<'a>, value: &Expr, says: impl Fn(&str) -> String) {
+    fn fits(&mut self, wanted: &Meant<'a>, value: &Expr, says: &dyn Fn(&str) -> String) {
         self.leans_on.set(None);
         let given = match value.ungrouped().kind {
             ExprKind::Table(_) => Type::Table,
@@ -217,6 +217,9 @@ impl<'a> Linter<'a> {
             return;
         }
         if self.types.things(wanted).iter().any(|thing| self.is_one(given, thing)) {
+            if let ExprKind::Table(items) = &value.ungrouped().kind {
+                self.parts_fit(wanted, items);
+            }
             return;
         }
         let words = match self.type_of(wanted) {
@@ -225,6 +228,36 @@ impl<'a> Linter<'a> {
         };
         self.leans_on.set(Some(wanted.note.span.start));
         self.warn("TypeMismatch", value.span, format!("{}, but this is {}", says(&words), given.describe()));
+    }
+
+    /// Checks what is written into a new table.
+    fn parts_fit(&mut self, wanted: &Meant<'a>, items: &[TableItem]) {
+        for item in items {
+            match item {
+                TableItem::Named(name, _, value) => {
+                    if let Field::Has(field) = self.types.field(wanted, name) {
+                        self.fits(&field, value, &|wanted| format!("'{name}' takes {wanted}"));
+                    }
+                }
+                TableItem::Positional(value) => {
+                    if let Some((None, one)) = self.types.items(wanted) {
+                        self.fits(&one, value, &|wanted| format!("This list takes {wanted}"));
+                    }
+                }
+                TableItem::Keyed(..) => {}
+            }
+        }
+    }
+
+    /// Checks a value that goes into a field of a table with a type.
+    pub(super) fn declared_field_value(&mut self, object: &Expr, name: &str, value: &Expr) {
+        if !self.is_second {
+            return;
+        }
+        let Some(meant) = self.declared(object) else { return };
+        if let Field::Has(field) = self.types.field(&meant, name) {
+            self.fits(&field, value, &|wanted| format!("'{name}' takes {wanted}"));
+        }
     }
 
     /// Whether a value of a type can be such a thing.

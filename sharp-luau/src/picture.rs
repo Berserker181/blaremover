@@ -140,7 +140,7 @@ impl Sort {
             Some(Thing::Bool | Thing::Object(_)) => Self::Other,
             _ => Self::Unknown,
         };
-        ast.locals.iter().map(|local| local.note.as_ref().map_or(Self::Unknown, sort)).collect()
+        ast.locals.iter().map(|local| local.note.as_deref().map_or(Self::Unknown, sort)).collect()
     }
 }
 

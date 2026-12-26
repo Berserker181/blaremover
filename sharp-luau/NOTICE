@@ -27,4 +27,4 @@ SOFTWARE.
 data/roblox.txt lists names from Roblox's creator documentation
 (https://github.com/Roblox/creator-docs), whose text is available under the
 Creative Commons Attribution 4.0 license and whose code samples are under the
-MIT license.
+MIT license. It is compared with the API dump that Roblox publishes for each version of Studio.

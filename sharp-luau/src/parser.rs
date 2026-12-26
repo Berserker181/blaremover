@@ -88,7 +88,7 @@ struct FunctionState {
 struct Binding {
     name: Rc<str>,
     span: Span,
-    note: Option<TypeNote>,
+    note: Option<Box<TypeNote>>,
 }
 
 /// The local that the condition of an `if` or `while` makes.
@@ -528,6 +528,7 @@ impl Parser {
     }
 
     /// The start of a condition such as `local x = f()`, up to the "=".
+    #[inline(never)]
     fn condition_local(&mut self) -> Res<Option<Bound>> {
         let is_const = self.at_name("const") && matches!(self.peek_at(1), Tok::Name(_));
         if !is_const && !self.at("local") {
@@ -786,6 +787,7 @@ impl Parser {
         Ok(StatKind::Type(Box::new(alias)))
     }
 
+    #[inline(never)]
     fn alias(&mut self, is_exported: bool) -> Res<Alias> {
         if self.at("function") {
             let opener = Opener { word: "type function", span: self.span() };
@@ -896,6 +898,7 @@ impl Parser {
     }
 
     /// A name with an optional type annotation.
+    #[inline(never)]
     fn binding(&mut self, what: &str) -> Res<Binding> {
         let span = self.span();
         let name = self.name(what)?;
@@ -903,12 +906,13 @@ impl Parser {
     }
 
     /// A ":" with a type, if there is one.
-    fn annotation(&mut self, parse: fn(&mut Self) -> Res<TypeNote>) -> Res<Option<TypeNote>> {
+    #[inline(never)]
+    fn annotation(&mut self, parse: fn(&mut Self) -> Res<TypeNote>) -> Res<Option<Box<TypeNote>>> {
         let start = self.span();
         if !self.accept(":") {
             return Ok(None);
         }
-        self.note(start, parse).map(Some)
+        Ok(Some(Box::new(self.note(start, parse)?)))
     }
 
     // ----------------------------------------------------------- expressions
@@ -1283,6 +1287,7 @@ impl Parser {
     }
 
     /// `<A, B...>` in a declaration, with `= default` where allowed.
+    #[inline(never)]
     fn generics(&mut self, defaults: bool) -> Res<Vec<Generic>> {
         if !self.at("<") {
             return Ok(Vec::new());

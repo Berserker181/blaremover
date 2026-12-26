@@ -244,6 +244,23 @@ How we know that it holds: `tests/room.rs` tries each of the eight things and tw
 
 What it doesn't do: inside one script, a table that inner functions use is only followed if nobody can change it. A module that is chosen in a loop or by what the player does stays unknown. A function that asks for another function of its module's table (`Shop.a` calls `Shop.b`) doesn't run. A piece that only may fail is not reported.
 
+## What kind of thing a value is (2026-12-26)
+
+The checker knows two sources for this, and treats them differently. What Roblox says about its own objects holds in every game, so breaking it is a mistake. What a person writes as a type is only a promise: nobody checks it while the game runs.
+
+- **Types that people write** (`notes.rs`, `types.rs`). The tree keeps every annotation: names, optional values, unions, tables, functions with several results, generics, exported types and casts. `Types` follows a name to its meaning only when somebody asks.
+- **A second look** (`lint/declared.rs`). The error finder goes through a script once without these types, and once with them. What only the second look finds is always a warning, ends with "According to the type on line 5", and only `sharp-luau check` shows it. The panel doesn't. A question such as `type(x) == "table"` and a cast win over the type.
+- **Types are no code.** The checks of a game no longer take a word in an annotation for a variable, and a correction in a function goes behind the type of its result. For the rule about unfiltered text, `amount: number` says that a parameter isn't meant to be text. For the rules about what a hacker can send it says nothing, because a hacker can send anything.
+- **Roblox's own objects** (`data/roblox.txt`). The list has what properties hold, what methods give back, also lists such as `{Player}`, and what events pass on. So `for _, player in Players:GetPlayers() do`, `PlayerAdded:Connect(function(player)` and `if part:IsA("BasePart") then` all say what the variable is, and a mistake there is an error that the panel shows.
+- **Two lists that have to agree** (`tools/roblox-data.py`). Roblox's documentation is the more exact one, but leaves things out, such as `Enum.FontWeight`. The API dump of the same Studio version has everything, with coarser types. Where they differ, a line in `tools/roblox-corrections.txt` says which one is right, and why. Without such a line, or with one that nothing needs, nothing is written. For a new version the program lists what is new, gone or outdated.
+
+**This is no complete type checker, and isn't meant to be one.** Luau's own is `luau-analyze`, and Studio's script analysis uses the same code. `tests/types/` has 59 small scripts and what official Luau 0.751 says about each line. Of the 46 lines that it complains about, ours finds 27. It says nothing about a line that official Luau accepts, except for six that a test lists with the reason. What it leaves out:
+
+- a value that may be nil by its type, and is used without a question
+- fields and types that don't exist, if no name is nearly like it, and fields that a new table lacks
+- what a function gives back if nobody wrote it down, `unknown`, `...: number`, and texts such as `"easy" | "hard"`
+- types from other scripts (`Shop.Item`): they count as "anything"
+
 ## The panel (2026-12-25)
 
 - **Studio's colours, not ours.** Surfaces, lines and text are mixed from the theme's own background and text colours, and repainted when the theme changes. Text is moved towards black or white until it has a contrast of at least 4.5 to 1.
@@ -289,6 +306,8 @@ What it doesn't do: inside one script, a table that inner functions use is only 
 - `sharp-luau/src/paths.rs`: the ways through each function. `told.rs` is what a condition says, `flow.rs` what a variable can be at each place, and `loops.rs` the five kinds of loops
 - `sharp-luau/src/possible.rs`: the values that `flow.rs` works with. `calc.rs` calculates, `acts.rs` lists what each function does with tables, `because.rs` finds the reasons, and `effects.rs` says what a function changes
 - `sharp-luau/src/room.rs`: the closed room for small pieces of code. `room/pieces.rs` finds out what a function is made of, `gives.rs` what a script gives to others, and `game/given.rs` joins that
+- `sharp-luau/src/notes.rs`: the types that people write. `types.rs` says what they mean, and `lint/declared.rs` makes hints of them
+- `sharp-luau/data/roblox.txt`: Roblox's own names and types, made by `sharp-luau/tools/roblox-data.py`
 - `sharp-luau/src/proofs.rs`: which texts have to be a name that the game knows
 - `sharp-luau/src/game/passed.rs`: which checks are on every path to a place
 - `sharp-luau/src/server.rs`: answers the plugin. `server/snapshot.rs` is what it knows about a game, and `server/playtests.rs` carries the news of playtests

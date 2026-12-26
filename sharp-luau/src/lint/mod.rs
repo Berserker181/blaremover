@@ -387,7 +387,9 @@ impl<'a> Linter<'a> {
             return; // Code that never runs never fails.
         }
         self.report(Severity::Error, rule, span, message);
-        self.give_reasons(span);
+        if !self.is_second {
+            self.give_reasons(span);
+        }
     }
 
     /// Gives the last problem its reasons, if it is about a value that comes from somewhere else.
@@ -708,6 +710,9 @@ impl<'a> Linter<'a> {
 
     /// Reports a condition after which code comes that no run gets to, because of what holds on every path to it.
     fn impossible(&mut self, cond: &Expr, block: &Block, answer: bool) {
+        if self.is_second {
+            return; // It has nothing to do with types.
+        }
         let Some(first) = block.stats.first() else { return };
         let (cond_at, at) = (cond.span.start, first.span.start);
         let reaches = |at: u32| self.flow.paths.is_reached(at);
@@ -790,7 +795,7 @@ impl<'a> Linter<'a> {
         self.functions.push(FunctionState { conditional: 0 });
         let depth = self.scope.len();
         self.note_types(&func.params, &[]);
-        self.returns.push(self.written.get(func.id).copied().flatten().and_then(|func| func.returns.as_ref()));
+        self.returns.push(self.written.get(func.id).copied().flatten().and_then(|func| func.returns.as_deref()));
         self.declare_all(&func.params);
         self.statements(&func.body);
         self.returns.pop();

@@ -77,6 +77,15 @@ how often each operation was used, and names what was used rarely or not at all.
 
 `cargo test --test agreement` checks the examples against the recorded results, without official Luau.
 
+### Roblox's names, for a new version of Studio
+
+    git clone --depth 1 https://github.com/Roblox/creator-docs ../creator-docs
+    cat ../creator-docs/content/en-us/reference/engine/STUDIO_VERSION
+    curl -O https://s3.amazonaws.com/setup.roblox.com/VERSION-API-Dump.json
+    python3 sharp-luau/tools/roblox-data.py ../creator-docs VERSION-API-Dump.json sharp-luau/data/roblox.txt
+
+VERSION is the last word of that file, such as `version-f4c79f07a7ec40d0`. If the two lists differ in a new way, it says where: find out which one is right, and add a line with the reason to `sharp-luau/tools/roblox-corrections.txt`. Read the list of what is gone, because scripts that use it get an error from then on, and run `node tests/run.mjs accuracy`.
+
 ### The Windows program
 
 `dist/ChatRuleChecker.exe` has the plugin inside, and is in Git. After a change to the plugin or the checker:
@@ -117,6 +126,10 @@ Studio's. It refuses to run while another checker runs.
 | `sharp-luau/tests/loops.rs` | The five kinds of loops, with loops that look alike and are another kind |
 | `sharp-luau/tests/work.rs` | How much a check does: scripts read, functions followed, and steps. The numbers have to be exactly the same |
 | `sharp-luau/tests/memory.rs` | That the table of `--timings` finds at least nine tenths of the memory |
+| `sharp-luau/tests/annotations.rs`, `declared.rs` | The types that people write: that the tree keeps them, which hints come from them, and where none may come |
+| `sharp-luau/tests/api.rs` | What Roblox's lists say about a value, and that `data/roblox.txt` is whole and has all that the program goes by |
+| `sharp-luau/tests/types_compared.rs`, `tests/types/` | Our hints next to official Luau's on 59 small scripts. `node tests/types/compare.mjs` asks the official program again |
+| `sharp-luau/tools/roblox_data_test.py` | The program that makes `data/roblox.txt`, with two small lists. `tools-test.mjs` starts it |
 | `sharp-luau/tests/names.rs` | The names that saved settings and other programs depend on, in `tests/stable-names.json` |
 | `tests/agreement/` | Cases for comparing our interpreter with official Luau |
 | `tests/tools-test.mjs` | The programs that count and judge the other tests |

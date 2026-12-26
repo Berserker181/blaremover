@@ -78,11 +78,34 @@ const FINDS: &[(&str, &str, &str)] = &[
     ("TypeMismatch", "local M = {} function M:give(n: number) end M:give('a')", "'n' takes a number"),
     ("TypeMismatch", "local function give(p: Part) return p end give(Instance.new('Sound'))", "'p' takes a Part"),
     ("TypeMismatch", "local n: number = 'five' print(n)", "'n' takes a number"),
+    ("TypeMismatch", "type Item = {Price: number} local i: Item = {Price = 'five'} print(i)", "'Price' takes a number"),
+    (
+        "TypeMismatch",
+        "type Item = {Price: number} return function(): Item return {Price = 'five'} end",
+        "'Price' takes",
+    ),
+    (
+        "TypeMismatch",
+        "type Item = {Price: number} return function(i: Item) i.Price = 'five' end",
+        "'Price' takes a number",
+    ),
+    (
+        "TypeMismatch",
+        "local all: {number} = {1, 'two', 3} print(all)",
+        "This list takes a number, but this is a string",
+    ),
+    ("TypeMismatch", "type A = {B: {C: number}} local a: A = {B = {C = true}} print(a)", "'C' takes a number"),
     ("TypeMismatch", "local n: number = 5 n = 'five' print(n)", "'n' takes a number"),
     ("TypeMismatch", "local function count(): number return 'five' end print(count())", "gives back a number"),
 ];
 
 const SILENT: &[&str] = &[
+    // Tables that fit, or that have one of several types.
+    "type Item = {Price: number?, Name: string} local i: Item = {Name = 'Bow'} print(i)",
+    "type Item = {Price: number} | {Name: string} local i: Item = {Price = 'five', Name = 'Bow'} print(i)",
+    "local all: {number | string} = {1, 'two', 3} print(all)",
+    "type Item = {Price: number} return function(i: Item) i.Price = nil end",
+    "type Item = {Price: any} return function(i: Item) i.Price = 'five' end",
     // A name could be that of a child, and a more specific class can have more.
     "return function(m: Model) return m.Door end",
     "return function(i: Instance) if i:IsA('BasePart') then i.Anchored = true end end",
@@ -172,4 +195,18 @@ fn a_hint_shows_the_type() {
     let found = check(b"local M = {}\nfunction M.kick(player: Player)\n\tplayer:Kik()\nend\nreturn M");
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].message, "Player has no method 'Kik'; did you mean 'Kick'? (According to the type on line 2)");
+}
+
+/// Both looks go past the same places. What the second one has nothing to say about stays as the first one left it.
+#[test]
+fn the_second_look_leaves_the_first_one_alone() {
+    let code = "return function(n, m: number)\n\tlocal a = 1\n\tif n > 5 and n < 3 then print(n) end\n\tlocal b\n\tprint(m == 'x', a + b)\nend";
+    let found = check(code.as_bytes());
+    let rules: Vec<_> = found.iter().map(|one| (one.rule, one.because.len())).collect();
+    let plain = check(code.replace(": number", "").as_bytes());
+    let mut expected: Vec<_> = plain.iter().map(|one| (one.rule, one.because.len())).collect();
+    let hint = found.iter().position(|one| one.message.contains("According to the type")).expect("a hint");
+    expected.insert(hint, ("TypeMismatch", 0));
+    assert_eq!(rules, expected);
+    assert!(plain.iter().any(|one| one.rule == "ImpossibleCondition"));
 }
