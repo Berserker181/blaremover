@@ -77,6 +77,10 @@ regressions/through-other-scripts	unfiltered-text	ServerScriptService.Main:15	Si
 regressions/through-other-scripts	unfiltered-text	ServerScriptService.Main:21	Signs:Say(Shout.tidy(words))
 regressions/through-other-scripts	unfiltered-text	ServerScriptService.Main:25	Signs:Say(tool.tidy(words, player))
 regressions/through-other-scripts	no-shutdown-save	ServerScriptService.Leaving:2	game:GetService("Players").PlayerRemoving:Connect(function(player)
+regressions/values	failing-line	ServerScriptService.Shop.Prices:7	print("costs " .. ITEMS.Bow.Name)
+regressions/values	failing-line	ServerScriptService.Shop.Buttons:6	one.MouseButton1Click:Connect(whenClicked)
+regressions/values	failing-line	ServerScriptService.Shop.Totals:9	print(best.Name)
+regressions/values	failing-line	ServerScriptService.Shop.Packs:3	print(packs[player].Items)
 unclear/half-checks	client-hit	ServerScriptService.Combat:8	target.Humanoid:TakeDamage(10)
 unclear/half-checks	unfiltered-text	ServerScriptService.Names:4	workspace.Board.Gui.Label.Text = short
 unclear/judgement-calls	client-delete	ServerScriptService.Sandbox:10	block:Destroy()

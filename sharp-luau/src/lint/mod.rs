@@ -8,15 +8,18 @@ mod calls;
 mod infer;
 pub(crate) mod roblox;
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::ast::*;
-use crate::budget::{self, Steps};
+use crate::because::Because;
+use crate::budget::Steps;
 use crate::diag::{Diagnostic, LineMap, Severity, Span};
 use crate::flow::Flow;
 use crate::loops::{self, Act, Kind};
 use crate::parser::{parse, Parsed};
+use crate::possible::{Value, What, NILS};
 use infer::Type;
 use roblox::{api, closest, Api};
 
@@ -147,7 +150,13 @@ fn directives(source: &[u8]) -> (HashSet<&'static str>, Vec<Diagnostic>) {
                     let hint = closest(name, RULES.iter().map(|(rule, _)| *rule));
                     let message = format!("There is no rule named '{name}'{}", did_you_mean(hint));
                     let span = Span { start, end: start + line.len() as u32 };
-                    found.push(Diagnostic { severity: Severity::Warning, rule: "CommentDirective", message, span });
+                    found.push(Diagnostic {
+                        severity: Severity::Warning,
+                        rule: "CommentDirective",
+                        message,
+                        span,
+                        because: Vec::new(),
+                    });
                 }
             }
         } else if !text.is_empty() && !text.starts_with("--") {
@@ -222,6 +231,9 @@ struct Linter<'a> {
     api: &'static Api,
     lines: LineMap,
     flow: &'a Flow,
+    parsed: &'a Parsed,
+    /// Only made once there is something to explain.
+    because: OnceCell<Because<'a>>,
     found: Vec<Diagnostic>,
     facts: Vec<LocalFacts>,
     /// The locals in scope, with the number of the function that has them.
@@ -254,6 +266,8 @@ impl<'a> Linter<'a> {
             api: api(),
             lines: LineMap::new(source),
             flow: parsed.flow(),
+            parsed,
+            because: OnceCell::new(),
             found: Vec::new(),
             facts: vec![LocalFacts::default(); ast.locals.len()],
             scope: Vec::new(),
@@ -275,7 +289,7 @@ impl<'a> Linter<'a> {
     }
 
     fn report(&mut self, severity: Severity, rule: &'static str, span: Span, message: impl Into<String>) {
-        self.found.push(Diagnostic { severity, rule, message: message.into(), span });
+        self.found.push(Diagnostic { severity, rule, message: message.into(), span, because: Vec::new() });
     }
 
     fn error(&mut self, rule: &'static str, span: Span, message: impl Into<String>) {
@@ -283,6 +297,22 @@ impl<'a> Linter<'a> {
             return; // Code that never runs never fails.
         }
         self.report(Severity::Error, rule, span, message);
+        self.give_reasons(span);
+    }
+
+    /// Gives the last problem its reasons, if it is about a value that comes from somewhere else.
+    fn give_reasons(&mut self, span: Span) {
+        let mut asked = None;
+        if self.flow.has_value(span) {
+            self.ast.main.body.each_expr(&mut |expr| {
+                if expr.span == span && self.flow.value(expr).is_some() {
+                    asked = Some(expr);
+                }
+            });
+        }
+        if let (Some(expr), Some(last)) = (asked, self.found.last_mut()) {
+            last.because = self.because.get_or_init(|| Because::new(self.parsed)).of(expr);
+        }
     }
 
     fn warn(&mut self, rule: &'static str, span: Span, message: impl Into<String>) {
@@ -591,12 +621,33 @@ impl<'a> Linter<'a> {
         if is_switch || self.found.iter().rev().take(20).any(is_explained) {
             return;
         }
-        let message = if answer {
-            "This can't be true here after what was checked above, so the code below it never runs"
-        } else {
-            "This is always true here after what was checked above, so the code after 'else' never runs"
+        // The first value that says something by itself, such as 25 or "above 5".
+        let mut known = None;
+        cond.walk(&mut |expr| {
+            let is_exact =
+                |value: &&Value| value.is_constant() && !value.is(NILS) || matches!(value.what, What::Numbers(_));
+            let value = self.flow.value(expr).filter(is_exact);
+            known = known.take().or(match (&expr.kind, value) {
+                (ExprKind::Local(id), Some(value)) => {
+                    Some(format!("'{}' is {} here", self.name(*id), value.describe()))
+                }
+                (ExprKind::Field(_, name, _), Some(value)) => Some(format!("'{name}' is {} here", value.describe())),
+                _ => None,
+            });
+        });
+        let because = self.because.get_or_init(|| Because::new(self.parsed)).of(cond);
+        let message = match (known, answer) {
+            (Some(known), true) => format!("{known}, so this can't be true, and the code below it never runs"),
+            (Some(known), false) => format!("{known}, so this is always true, and the code after 'else' never runs"),
+            (None, true) => {
+                "This can't be true here after what was checked above, so the code below it never runs".into()
+            }
+            (None, false) => {
+                "This is always true here after what was checked above, so the code after 'else' never runs".into()
+            }
         };
         self.warn("ImpossibleCondition", cond.span, message);
+        self.found.last_mut().expect("the one from above").because = because;
     }
 
     /// Reports a function that gives a value on some paths, and comes to its end without one on others.

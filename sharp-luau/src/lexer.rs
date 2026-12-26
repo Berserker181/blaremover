@@ -99,7 +99,13 @@ impl<'a> Lexer<'a> {
 
     fn error(&mut self, start: usize, message: impl Into<String>) {
         let span = self.span(start);
-        self.errors.push(Diagnostic { severity: Severity::Error, rule: "Syntax", message: message.into(), span });
+        self.errors.push(Diagnostic {
+            severity: Severity::Error,
+            rule: "Syntax",
+            message: message.into(),
+            span,
+            because: Vec::new(),
+        });
     }
 
     fn skip_line(&mut self) {

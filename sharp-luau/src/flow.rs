@@ -16,6 +16,7 @@ use crate::acts::{Act, Acts};
 use crate::ast::*;
 use crate::budget::Steps;
 use crate::calc::Calc;
+use crate::diag::Span;
 use crate::paths::{Change, Code, Given, Paths};
 use crate::possible::*;
 use crate::told::{tells, Fact};
@@ -205,6 +206,21 @@ impl Flow {
         Self { paths: Arc::new(Paths { reached, open, ..paths }), reached_by_form, reads, fields, fixed }
     }
 
+    /// The same with everything that is only needed to explain a value. Nobody needs that for most scripts.
+    pub(crate) fn details(ast: &Ast) -> Details<'_> {
+        let (paths, code) = Paths::with_code(ast);
+        let mut walk = Walk::new(ast, &paths, code, Calc::default());
+        walk.is_detailed = true;
+        let changes = walk.all().into_iter().flatten().flat_map(|found| found.changes).collect();
+        let Walk { code: Code { given, said, returns, .. }, acts, .. } = walk;
+        Details { changes, given, said, returns, callee: acts.callee, direct: acts.direct }
+    }
+
+    /// What the variable that is read at this place can be, if it can't be anything.
+    pub fn known_at(&self, at: u32) -> Option<&Value> {
+        self.reads.get(&at)
+    }
+
     /// Whether the variable that is read at this place is certainly nil.
     pub fn is_nil(&self, at: u32) -> bool {
         self.reads.get(&at).is_some_and(|value| value.is(NILS))
@@ -225,6 +241,11 @@ impl Flow {
         }
     }
 
+    /// Whether something is known about a variable or a field that is read here.
+    pub fn has_value(&self, span: Span) -> bool {
+        self.reads.contains_key(&span.start) || self.fields.contains_key(&span.end)
+    }
+
     /// The same in words.
     pub fn describe(&self, expr: &Expr) -> String {
         self.value(expr).unwrap_or(&Value::ALL).describe()
@@ -241,11 +262,23 @@ impl Flow {
     }
 }
 
+/// What explains the values.
+pub(crate) struct Details<'t> {
+    /// What a variable is after each of [`Paths::changes`], if it can't be anything.
+    pub changes: HashMap<u32, Value>,
+    pub given: Vec<Given<'t>>,
+    pub said: Vec<&'t Expr>,
+    pub returns: Vec<(u32, &'t [Expr])>,
+    pub callee: Vec<Option<FunctionId>>,
+    pub direct: Vec<bool>,
+}
+
 /// What a walk through one function writes down.
 #[derive(Default)]
 struct Found {
     reads: Vec<(u32, Value)>,
     fields: Vec<(u32, Value)>,
+    changes: Vec<(u32, Value)>,
     reached: Vec<bool>,
     open: Vec<bool>,
     /// What it gives to functions of which all calls are known.
@@ -307,9 +340,9 @@ struct Turn {
     asked_by: BTreeSet<u32>,
 }
 
-struct Walk<'t> {
+struct Walk<'t, 'p> {
     ast: &'t Ast,
-    paths: &'t Paths,
+    paths: &'p Paths,
     code: Code<'t>,
     acts: Acts<'t>,
     calc: Calc,
@@ -326,10 +359,11 @@ struct Walk<'t> {
     /// The functions whose results the current walk needed.
     asked: RefCell<Vec<FunctionId>>,
     steps: Steps,
+    is_detailed: bool,
 }
 
-impl<'t> Walk<'t> {
-    fn new(ast: &'t Ast, paths: &'t Paths, code: Code<'t>, calc: Calc) -> Self {
+impl<'t, 'p> Walk<'t, 'p> {
+    fn new(ast: &'t Ast, paths: &'p Paths, code: Code<'t>, calc: Calc) -> Self {
         let values = paths.changes.iter().zip(&code.given).filter_map(|(change, given)| match given {
             Given::Value(value) => Some((change.variable as usize, *value)),
             _ => None,
@@ -350,6 +384,7 @@ impl<'t> Walk<'t> {
             turns: RefCell::new((0..ast.parents.len()).map(turn).collect()),
             asked: RefCell::default(),
             steps: Steps::default(),
+            is_detailed: false,
         };
         walk.look();
         walk
@@ -928,6 +963,14 @@ impl<'t> Walk<'t> {
             let same = |other: &&Change| other.end == one.end && other.start == one.start;
             let together = changes[change..].iter().take_while(same).count();
             self.change(change..change + together, state);
+            if let Some(found) = found.as_mut().filter(|_| self.is_detailed) {
+                for number in change..change + together {
+                    let value = self.get(state, changes[number].variable);
+                    if !value.is_any() {
+                        found.changes.push((number as u32, value));
+                    }
+                }
+            }
             change += together;
         }
     }

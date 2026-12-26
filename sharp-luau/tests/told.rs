@@ -28,7 +28,7 @@ fn told(cond: &str, answer: bool) -> Vec<String> {
             Fact::Above { limit, or_equal, or_nan } => {
                 format!(">{} {}{}", if or_equal { "=" } else { "" }, text(limit), if or_nan { " or nan" } else { "" })
             }
-            Fact::Member(list, yes) => format!("{} in {}", is(yes), text(list)),
+            Fact::Member(list, yes) | Fact::Listed(list, yes) => format!("{} in {}", is(yes), text(list)),
         };
         found.push(format!("{} {fact}", text(subject)));
     });

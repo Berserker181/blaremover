@@ -162,7 +162,13 @@ impl Parser {
     fn report_at(&mut self, span: Span, message: impl Into<String>) {
         // A second complaint about the same place is only noise.
         if !self.errors.iter().any(|e| e.span.start == span.start) {
-            self.errors.push(Diagnostic { severity: Severity::Error, rule: "Syntax", message: message.into(), span });
+            self.errors.push(Diagnostic {
+                severity: Severity::Error,
+                rule: "Syntax",
+                message: message.into(),
+                span,
+                because: Vec::new(),
+            });
         }
     }
 

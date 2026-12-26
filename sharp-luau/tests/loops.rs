@@ -6,7 +6,7 @@ use sharp_luau::game::{check, Script};
 use sharp_luau::loops::Kind::{self, *};
 
 /// What stands in front of each script. The second one is another script of the same game.
-const BEFORE: &str = "local count, list = 0, {}\nlocal unknown = ...\nlocal Jobs = require(script.Parent.Jobs)\n";
+const BEFORE: &str = "local count, list = #workspace:GetChildren(), {}\nlocal unknown = ...\nlocal Jobs = require(script.Parent.Jobs)\n";
 const JOBS: &str =
     "local Jobs = {}\nfunction Jobs.run() return 1 end\nfunction Jobs.rest() task.wait(1) end\nreturn Jobs";
 
@@ -21,6 +21,10 @@ const CASES: &[(Kind, &str)] = &[
     (Freezes, "repeat count += 1 until false"),
     (Freezes, "while 1 == 1 do count += 1 end"),
     (Freezes, "local on = true\nwhile on do count += 1 end"),
+    // What the variables can be decides it: nothing changes "n" here, and there it only grows.
+    (Freezes, "local n = 0\nwhile true do\n\tif n > 5 then task.wait() end\nend"),
+    (Freezes, "local n = 0\nrepeat n -= 1 until n > 10"),
+    (CanEnd, "local n = 0\nrepeat n += 1 until n > 10"),
     (Freezes, "while true do\n\tif count > 5 then continue end\n\tcount += 1\nend"),
     // This break only leaves the inner loop.
     (Freezes, "while true do\n\tfor i = 1, 3 do\n\t\tif i == count then break end\n\tend\nend"),

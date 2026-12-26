@@ -39,3 +39,6 @@ remotes.Burn.OnServerEvent:Connect(function(player, item)
 	print(packs[player]:has(item))
 	item:Destroy() --! client-delete: confirmed | the answer is not used
 end)
+game.Players.PlayerAdded:Connect(function(player)
+	packs[player] = setmetatable({ items = {} }, { __index = trash })
+end)

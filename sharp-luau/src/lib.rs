@@ -15,6 +15,7 @@
 
 mod acts;
 pub mod ast;
+pub mod because;
 pub mod budget;
 pub mod calc;
 mod code;

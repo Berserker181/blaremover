@@ -1,9 +1,12 @@
 //! What can be told about the type of an expression without running it, and
 //! the checks on operators and conditions.
 
+use std::rc::Rc;
+
 use super::Linter;
 use crate::ast::*;
 use crate::diag::Span;
+use crate::possible::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Type {
@@ -121,7 +124,7 @@ impl Linter<'_> {
             ExprKind::Table(_) => Type::Table,
             ExprKind::Group(inner) => self.infer(inner),
             ExprKind::Local(id) => match self.facts[*id].ty {
-                Type::Unknown if self.flow.is_nil(expr.span.start) => Type::Nil,
+                Type::Unknown => self.type_here(expr),
                 ty => ty,
             },
             ExprKind::Global(name) if self.is_builtin(name) => match &**name {
@@ -132,7 +135,11 @@ impl Linter<'_> {
                 "Enum" => Type::Object("Enums", true),
                 _ => Type::Unknown,
             },
-            ExprKind::Field(object, name, _) => self.infer_field(object, name),
+            ExprKind::Field(object, name, _) => match self.infer_field(object, name) {
+                Type::Unknown => self.type_here(expr),
+                ty => ty,
+            },
+            ExprKind::Index(..) => self.type_here(expr),
             ExprKind::Call(call) => self.infer_call(call),
             ExprKind::Unary(UnOp::Not, _) => Type::Bool,
             ExprKind::Unary(UnOp::Len, _) => Type::Number,
@@ -149,6 +156,24 @@ impl Linter<'_> {
                     }
                 }
             },
+            _ => Type::Unknown,
+        }
+    }
+
+    /// What a variable or a field is at this place, after all that happened before.
+    fn type_here(&self, expr: &Expr) -> Type {
+        let Some(value) = self.flow.value(expr) else { return Type::Unknown };
+        match &value.what {
+            What::Object(class, is_exact) if value.is(OTHER) => {
+                let known = self.api.types.get_key_value(&**class);
+                known.map_or(Type::Unknown, |(class, _)| Type::Object(class, *is_exact))
+            }
+            _ if value.is(NILS) => Type::Nil,
+            _ if value.is(TRUE | FALSE) => Type::Bool,
+            _ if value.is(NUMBER) => Type::Number,
+            _ if value.is(TEXT) => Type::Str,
+            _ if value.is(FUNCTION) => Type::Function,
+            // A table can have a metatable, which decides what can be done with it.
             _ => Type::Unknown,
         }
     }
@@ -249,9 +274,13 @@ impl Linter<'_> {
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::FloorDiv | BinOp::Mod | BinOp::Pow => {
                 for (ty, side) in sides {
+                    let is_no_number = |text: &Rc<[u8]>| crate::number::parse_runtime(text).is_none();
                     let text = match &side.ungrouped().kind {
-                        ExprKind::Str(text) => crate::number::parse_runtime(text).is_none(),
-                        _ => false,
+                        ExprKind::Str(text) => is_no_number(text),
+                        _ => match self.flow.value(side) {
+                            Some(Value { kinds: TEXT, what: What::Texts(texts) }) => texts.iter().all(is_no_number),
+                            _ => false,
+                        },
                     };
                     if text {
                         self.error(

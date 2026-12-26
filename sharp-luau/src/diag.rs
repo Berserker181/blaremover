@@ -2,6 +2,8 @@
 
 use std::fmt::Write;
 
+use crate::because::Reason;
+
 /// A byte range in one source file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Span {
@@ -30,6 +32,8 @@ pub struct Diagnostic {
     pub rule: &'static str,
     pub message: String,
     pub span: Span,
+    /// Why it is so, from the first place to the last one. Most problems don't need that.
+    pub because: Vec<Reason>,
 }
 
 /// Converts byte offsets to line and column numbers, both counted from 1.

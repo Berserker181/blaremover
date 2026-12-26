@@ -9,6 +9,7 @@ game.ReplicatedStorage.Trash.OnServerEvent:Connect(function(player, item)
 end)
 --@@ quiet: own list
 local packs = {}
+game.Players.PlayerAdded:Connect(function(player) packs[player] = require(script.Pack).new() end)
 game.ReplicatedStorage.Trash.OnServerEvent:Connect(function(player, item)
 	if not packs[player]:has(item) then return end
 	item:Destroy()

@@ -136,7 +136,7 @@ impl Compiler<'_> {
     }
 
     fn error<T>(&self, span: Span, message: String) -> Res<T> {
-        Err(Box::new(Diagnostic { severity: Severity::Error, rule: "Limit", message, span }))
+        Err(Box::new(Diagnostic { severity: Severity::Error, rule: "Limit", message, span, because: Vec::new() }))
     }
 
     /// Takes the next `count` registers.
