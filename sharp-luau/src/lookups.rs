@@ -93,6 +93,8 @@ impl Lookups {
         };
         let mut asked: Vec<Asked> = Vec::new();
         for (number, _) in scripts {
+            // A script often writes the same way in many lines. The first one is enough.
+            let mut seen = HashSet::new();
             for path in &self.known.get(number).map(|(_, found)| found.clone()).unwrap_or_default().paths {
                 let sure = path.steps.iter().take_while(|step| !may_miss(&step.name)).count();
                 if sure <= path.before {
@@ -104,6 +106,9 @@ impl Lookups {
                     .fold(if path.base == Base::Game { "game" } else { "script" }.to_owned(), |way, step| {
                         way + if step.is_child { ":" } else { "." } + &step.name
                     });
+                if !seen.insert((way.clone(), path.before)) {
+                    continue;
+                }
                 asked.push(Asked {
                     script: *number,
                     line: path.line,

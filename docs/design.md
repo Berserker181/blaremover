@@ -279,7 +279,7 @@ Before, `require(script.Parent.Config)` led to every script called Config. Now t
 
 `workspace.Door.Handel` stops a script if there is no `Handel`. The program can't know that: it has the scripts, not the things. The plugin has the things, and doesn't read code. So both do their part, if the setting is on (it's off at first, because it is new):
 
-- **The program lists the ways** that scripts write and that have to exist (`lookups.rs`). It leaves out `FindFirstChild`, `WaitForChild` with a time, what is inside a `pcall`, and every name that any script gives to something or writes as a text.
+- **The program lists the ways** that scripts write and that have to exist (`lookups.rs`). It leaves out `FindFirstChild`, `WaitForChild` with a time, what is inside a `pcall`, and every name that any script gives to something or writes as a text. The same way counts once for each script.
 - **The plugin follows them** in the game as it is right now (`Ways.luau`), name by name. A name after a point can be a property, so that ends quietly. So does everything that is copied to another place when the game starts, and a name that something in ReplicatedStorage, ServerStorage or the like has.
 - **What is missing goes back as an item** of the rule `missing-thing`, like a check on things. Nothing is checked twice for it. The same mistake is shown once for each script.
 - **It looks again after every change,** also when only a thing in the game got another name. It pauses between two names, before and after a check, so that Studio doesn't freeze.

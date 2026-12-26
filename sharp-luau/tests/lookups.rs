@@ -38,6 +38,20 @@ fn a_way_that_is_written_down_is_asked_for_once() {
 }
 
 #[test]
+fn the_same_way_is_asked_for_once_in_each_script() {
+    let twice = "workspace.Door.Handel:Destroy()\nworkspace.Door.Handel:Destroy()\nworkspace.Door:Destroy()";
+    assert_eq!(ways(twice), ["1 game.Workspace.Door.Handel", "3 game.Workspace.Door"]);
+    // The name after it can be missing, so the rest is the same.
+    let made = "make('Handel')\nworkspace.Door.Handel:Destroy()\nworkspace.Door:Destroy()";
+    assert_eq!(ways(made), ["2 game.Workspace.Door"]);
+    // One asks for the whole way, and the other only for what comes after the variable.
+    let apart = "local door = workspace.Door\ndoor.Handel:Destroy()\nworkspace.Door.Handel:Destroy()";
+    assert_eq!(ways(apart).len(), 3);
+    let scripts: Vec<(usize, Arc<str>)> = vec![(0, twice.into()), (1, twice.into())];
+    assert_eq!(Lookups::default().ask(&scripts, &Arc::default()).len(), 4);
+}
+
+#[test]
 fn over_a_name_for_a_part_of_it_only_the_new_part_is_asked_for() {
     let source = "local door = workspace.Door\nlocal handle = door.Handle\nhandle.Transparency = 1";
     let all = read(source);
