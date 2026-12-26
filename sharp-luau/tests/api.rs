@@ -18,6 +18,10 @@ const FAILS: &[(&str, &str)] = &[
     ("for _, one in workspace:GetChildren() do one:Destory() end", "did you mean 'Destroy'"),
     ("for _, one in workspace:GetChildren() do if one:IsA('Model') then one:PivotToo() end end", "'PivotTo'"),
     ("print(workspace:Raycast(shared.a, shared.b).Instanc)", ""),
+    // A service, also without GetService.
+    ("for _, p in game.Players:GetPlayers() do p:Kik() end", "did you mean 'Kick'"),
+    ("local p = game.Players:GetPlayers()[1] p:Kik()", "did you mean 'Kick'"),
+    ("game.Players.PlayerAdded:Connect(function(player) player:Kik() end)", "did you mean 'Kick'"),
     // What a property is.
     ("print('Anchored: ' .. Instance.new('Part').Anchored)", "Joining a boolean to text fails"),
     ("print(Instance.new('Part').Transparency > 'half')", "Comparing the size of a number and a string"),
@@ -55,6 +59,8 @@ const SILENT: &[&str] = &[
     "Instance.new('RemoteEvent').OnServerEvent:Connect(function(player, what) print(player, what:Kik()) end)",
     // Another event of that name.
     "return function(own) own.PlayerAdded:Connect(function(player) player:Kik() end) end",
+    // Names of the game's own are no services.
+    "print(game.Shop:Open(), workspace.Players:Open(), shared.game.Players:Open())",
     // It can be nil.
     "print(workspace:FindFirstChild('Door') == nil, Instance.new('ObjectValue').Value == nil)",
     "print(#game:GetService('Players'):GetPlayers() > 3)",

@@ -100,6 +100,11 @@ const FINDS: &[(&str, &str, &str)] = &[
 ];
 
 const SILENT: &[&str] = &[
+    // Asked, so it is something else than its type says.
+    "return function(x: Instance): CFrame? if typeof(x) == 'CFrame' then return x end return nil end",
+    "return function(x: Instance) if x:IsA('Humanoid') then x.Health = 5 end end",
+    // It can't be both, so nothing more is known.
+    "return function(x: Instance): BasePart? if x:IsA('Model') and x:IsA('BasePart') then return x end return nil end",
     // Tables that fit, or that have one of several types.
     "type Item = {Price: number?, Name: string} local i: Item = {Name = 'Bow'} print(i)",
     "type Item = {Price: number} | {Name: string} local i: Item = {Price = 'five', Name = 'Bow'} print(i)",

@@ -8,7 +8,7 @@ use super::roblox::closest;
 use super::{did_you_mean, Linter};
 use crate::ast::*;
 use crate::diag::Span;
-use crate::possible::{FALSE, FUNCTION, NILS, NUMBER, OTHER, TABLE, TEXT, TRUE};
+use crate::possible::{What, FALSE, FUNCTION, NILS, NUMBER, OTHER, TABLE, TEXT, TRUE};
 use crate::types::{nth, Field, Meant, Thing};
 
 /// A function of the script, or only its type.
@@ -72,6 +72,10 @@ impl<'a> Linter<'a> {
         }
         let meant = self.declared(expr)?;
         let ty = self.type_of(&meant);
+        // After "if x:IsA('Model')" the question says more than the type does.
+        if self.flow.value(expr).is_some_and(|value| value.is(OTHER) && matches!(value.what, What::Object(_, false))) {
+            return None;
+        }
         // After "if type(x) == 'table'" it is something else than its type says.
         let kinds = match ty {
             Type::Unknown => return Some(ty),

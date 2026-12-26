@@ -1208,20 +1208,16 @@ impl<'t, 'p> Walk<'t, 'p> {
                     _ => (OTHER, false),
                 };
                 match (yes, is_all) {
+                    (true, false) if api().types.contains_key(name) => left_by_class(value, name),
                     (true, _) => value.only(kinds),
                     (false, true) => value.only(!kinds),
                     (false, false) => value,
                 }
             }
-            Fact::IsA(class) => {
-                let is_class = |name: &str| api().types.get(name).is_some_and(|ty| ty.is_class);
-                match &value.what {
-                    _ if !value.can(OTHER) || !is_class(class) => value,
-                    What::Object(known, _) if api().inherits(known, class) => value.only(OTHER),
-                    What::Object(known, _) if !api().inherits(class, known) => value,
-                    _ => Value::new(What::Object(class.into(), false)),
-                }
+            Fact::IsA(class) if value.can(OTHER) && api().types.get(class).is_some_and(|ty| ty.is_class) => {
+                left_by_class(value, class)
             }
+            Fact::IsA(_) => value,
             Fact::Equal(other, yes) => {
                 let other = value_of(other);
                 match yes {
@@ -2069,6 +2065,17 @@ impl<'t, 'p> Walk<'t, 'p> {
             }
             ExprKind::Vararg | ExprKind::Global(_) | ExprKind::Error => Value::ALL,
         }
+    }
+}
+
+/// It is an object of this class or data type of Roblox.
+fn left_by_class(value: Value, class: &str) -> Value {
+    match &value.what {
+        What::Object(known, _) if api().inherits(known, class) => value.only(OTHER),
+        // It can't be both. Better to claim nothing.
+        What::Object(known, _) if !api().inherits(class, known) => Value::kinds(value.kinds & OTHER),
+        _ if !value.can(OTHER) => value.only(OTHER),
+        _ => Value::new(What::Object(class.into(), false)),
     }
 }
 

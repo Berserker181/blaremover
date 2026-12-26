@@ -114,6 +114,12 @@ fn is_a_tells_the_class() {
         "return function(x)\n\tif not x:IsA('Model') then return end\n\tprint(x) --> a Model\nend",
         "return function(x)\n\tif x:IsA('Part') and x:IsA('BasePart') then\n\t\tprint(x) --> a Part\n\tend\nend",
         "return function(x)\n\tif x:IsA('BasePart') and x:IsA('Part') then\n\t\tprint(x) --> a Part\n\tend\nend",
+        "return function(x)\n\tif typeof(x) == 'CFrame' then\n\t\tprint(x) --> a CFrame\n\tend\n\tprint(x) --> anything\nend",
+        "return function(x)\n\tif typeof(x) == 'Instance' and x:IsA('Model') then\n\t\tprint(x) --> a Model\n\tend\nend",
+        // It can't be both, so nothing more is claimed.
+        "return function(x)\n\tif x:IsA('Model') and x:IsA('BasePart') then\n\t\tprint(x) --> an object\n\tend\nend",
+        "return function(x)\n\tif x:IsA('Model') and typeof(x) == 'Instance' then\n\t\tprint(x) --> a Model\n\tend\nend",
+        "return function(x)\n\tif type(x) == 'userdata' then\n\t\tprint(x) --> an object\n\tend\nend",
         // Nobody knows such a class, so it may be an object that the script made up.
         "return function(x)\n\tif x:IsA('Weapon') then\n\t\tprint(x) --> anything\n\tend\nend",
         "return function(x)\n\tif x:IsA('KeyCode') then\n\t\tprint(x) --> anything\n\tend\nend",

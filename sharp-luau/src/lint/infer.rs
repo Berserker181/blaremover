@@ -219,8 +219,16 @@ impl Linter<'_> {
             _ => {}
         }
         let Type::Object(ty, _) = self.infer(object) else { return Type::Unknown };
-        let member = self.api.member(ty, name).and_then(|member| member.result.filter(|_| !member.is_method()));
-        member.map_or(Type::Unknown, |result| self.object(result))
+        match self.api.member(ty, name) {
+            Some(member) if member.is_method() => Type::Unknown,
+            Some(member) => member.result.map_or(Type::Unknown, |result| self.object(result)),
+            // "game.Players" is the service. Nothing else can be in there.
+            None if ty == "DataModel" => match self.api.types.get_key_value(name) {
+                Some((name, about)) if about.service => Type::Object(name, true),
+                _ => Type::Unknown,
+            },
+            None => Type::Unknown,
+        }
     }
 
     /// What is in a list that a method of Roblox gives back, such as "Players:GetPlayers()".
