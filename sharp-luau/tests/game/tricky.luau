@@ -81,6 +81,10 @@ local cases: { any } = {
 	-- Avatar joints -----------------------------------------------------------------------------
 	{ "both kinds of joints in one function", "", "local function joints(model)\n\tfor _, item in model:GetDescendants() do\n\t\tif item:IsA('Motor6D') then\n\t\t\tlocal part = item.Part1\n\t\t\tif part then\n\t\t\t\tout[part.Name] = item\n\t\t\tend\n\t\telseif item:IsA('AnimationConstraint') then\n\t\t\tout[item.Attachment1.Parent.Name] = item\n\t\tend\n\tend\nend" },
 	{ "the new joints only in another function", "feb-2027", "local function old(model)\n\tfor _, item in model:GetDescendants() do\n\t\tif item:IsA('Motor6D') then item.Enabled = false end\n\tend\nend\nlocal function new(item)\n\treturn item:IsA('AnimationConstraint')\nend" },
+	{ "both shoulders by their names", "feb-2027", "local new = arm:FindFirstChild('RightShoulder')\nif new and new:IsA('Motor6D') then return new end\nlocal old = torso and torso:FindFirstChild('Right Shoulder')\nif old and old:IsA('Motor6D') then return old end" },
+	{ "the shoulder of an R6 avatar", "", "local new = arm:FindFirstChild('RightUpperArm')\nlocal old = torso and torso:FindFirstChild('Right Shoulder')\nif old and old:IsA('Motor6D') then old.Transform = turn end" },
+	{ "one variable for the shoulders of both avatars", "feb-2027", "local joint = arm:FindFirstChild('RightShoulder')\nif not joint then joint = torso:FindFirstChild('Right Shoulder') end\nif joint:IsA('Motor6D') then joint.Transform = turn end" },
+	{ "one line for the shoulders of both avatars", "feb-2027", "local joint = arm:FindFirstChild('RightShoulder') or torso:FindFirstChild('Right Shoulder')\nif joint:IsA('Motor6D') then joint.Transform = turn end" },
 	{ "a neck joint kept in a variable", "feb-2027", "local neck = torso:WaitForChild('Neck')\nneck.C0 = original * tilt" },
 	{ "a door joint kept in a variable", "", "local hinge = door:WaitForChild('Hinge')\nhinge.C0 = original * tilt" },
 

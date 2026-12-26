@@ -131,7 +131,7 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "client-delete",
-        sure: Certainty::Likely,
+        sure: Certainty::Look,
         since: "0.1.0",
         on: true,
         label: Label::Hack,
@@ -431,7 +431,7 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         name: "feb-2027",
-        sure: Certainty::Sure,
+        sure: Certainty::Likely,
         since: "0.1.0",
         on: true,
         label: Label::Soon,

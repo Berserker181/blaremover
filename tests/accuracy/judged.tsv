@@ -971,9 +971,7 @@ steal-a-peptide	client-delete	src.server.Services.ThriftService:485
 steal-a-peptide	client-delete	src.server.Services.WardrobeService:132
 steal-a-peptide	client-delete	src.server.Services.WardrobeService:84
 steal-a-peptide	feb-2027	src.client.Controllers.FishingController:903
-steal-a-peptide	feb-2027	src.client.Controllers.FishingController:908
 steal-a-peptide	feb-2027	src.client.Controllers.FishingController:917
-steal-a-peptide	feb-2027	src.client.Controllers.FishingController:922
 survivor-core	client-delete	src.systems.Harvesting:303
 survivor-core	may-2027	demo.server.TradeTestStation:193
 tame-pets	feb-2027	src.shared.Pets.PetAnimator:42

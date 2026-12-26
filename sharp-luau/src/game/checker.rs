@@ -758,8 +758,6 @@ impl<'a> Checking<'_, 'a> {
     /// Is this script only about R6 avatars? Their joints have names of their own, and stay as they are. A script that
     /// also says a name of an R15 avatar is about both.
     fn is_only_for_r6(p: &Parsed) -> bool {
-        let is_r6 =
-            |name: &str| matches!(name, "Left Shoulder" | "Right Shoulder" | "Left Hip" | "Right Hip" | "RootJoint");
         let is_r15 = |name: &str| {
             let part = name.trim_start_matches("Left").trim_start_matches("Right");
             matches!(name, "R15" | "UpperTorso" | "LowerTorso" | "Waist" | "Root")
@@ -769,7 +767,7 @@ impl<'a> Checking<'_, 'a> {
         let mut words = (1..=p.size()).map(|index| p.text(index).unwrap_or_else(|| p.code(index)));
         let mut r6 = false;
         !words.any(|word| {
-            r6 |= is_r6(word);
+            r6 |= is_r6_joint(word);
             is_r15(word)
         }) && r6
     }
@@ -783,6 +781,18 @@ impl<'a> Checking<'_, 'a> {
             open.is_some_and(|open| matches!(p.code(open - 1), "FindFirstChild" | "WaitForChild"))
         };
         p.is_name(joint) && !p.is_part(joint) && (named.contains(&p.name(joint)) || is_found())
+    }
+
+    /// Is the joint in `joint:IsA("Motor6D")` always the one with a name that only R6 avatars have?
+    fn is_r6_by_name(&self, joint: At) -> bool {
+        let (p, name) = (self.p, self.p.name(joint));
+        let Some(found) = p.assigned.get(name).filter(|_| name.variable > 0) else { return false };
+        let asks = |open: At| {
+            matches!(p.code(open - 1), "FindFirstChild" | "WaitForChild") && p.text(open + 1).is_some_and(is_r6_joint)
+        };
+        p.open_of(found.last).is_some_and(asks)
+            && !(found.first..=found.last).any(|index| p.code(index) == "or")
+            && (1..=p.size()).filter(|index| p.name(*index) == name && p.code(index + 1) == "=").count() == 1
     }
 
     fn check_old(&mut self) {
@@ -813,7 +823,7 @@ impl<'a> Checking<'_, 'a> {
                     });
                     if matches!(finder, "IsA" | "FindFirstChildOfClass" | "FindFirstChildWhichIsA")
                         && !knows_new
-                        && !(finder == "IsA" && self.is_own_joint(index - 4))
+                        && !(finder == "IsA" && (self.is_own_joint(index - 4) || self.is_r6_by_name(index - 4)))
                         && !(finder == "IsA" && *only_r6 && self.goes_by_name(index - 4, &named))
                     {
                         self.report(Problem::new("feb-2027", line));
@@ -906,4 +916,9 @@ fn listens(name: &str) -> bool {
             | "onserverevent"
             | "onserverinvoke"
     )
+}
+
+/// The names of joints that only R6 avatars have.
+fn is_r6_joint(name: &str) -> bool {
+    matches!(name, "Left Shoulder" | "Right Shoulder" | "Left Hip" | "Right Hip" | "RootJoint")
 }
