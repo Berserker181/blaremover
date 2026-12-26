@@ -28,3 +28,8 @@ data/roblox.txt lists names from Roblox's creator documentation
 (https://github.com/Roblox/creator-docs), whose text is available under the
 Creative Commons Attribution 4.0 license and whose code samples are under the
 MIT license. It is compared with the API dump that Roblox publishes for each version of Studio.
+
+Only when built with the feature `ulua`: the program contains the parser of Ulua
+(https://github.com/webc-site/ulua, by x-at-01), a Rust port of Luau that builds on
+luaur (https://github.com/pjankiewicz/luaur). Its packages name the MIT license, but
+come without a license text. As a port of Luau it is also covered by Luau's license above.

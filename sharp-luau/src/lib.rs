@@ -46,6 +46,8 @@ pub mod studio;
 pub mod table;
 pub mod told;
 pub mod types;
+#[cfg(feature = "ulua")]
+pub mod ulua;
 pub mod value;
 pub mod vm;
 pub mod ways;

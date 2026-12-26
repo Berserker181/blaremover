@@ -8,6 +8,14 @@ license = "MIT OR Apache-2.0"
 publish = false
 default-run = "sharp-luau"
 
+[features]
+# Asks Ulua, a Rust port of Roblox's own Luau, about scripts that seem broken. See src/ulua.rs.
+ulua = ["dep:ulua-ast"]
+
+[dependencies]
+# The exact version, because it is young and changes a lot between versions.
+ulua-ast = { version = "=0.1.7", optional = true }
+
 [target.'cfg(windows)'.dependencies]
 win-msgbox = "0.2.2"
 
@@ -22,6 +30,11 @@ cap = "0.1.2"
 [[test]]
 name = "conformance"
 test = false
+
+# For tests/ulua/compare.mjs.
+[[example]]
+name = "readers"
+required-features = ["ulua"]
 
 [[bench]]
 name = "checker"

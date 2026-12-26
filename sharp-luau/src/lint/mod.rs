@@ -121,6 +121,9 @@ pub fn mistakes_in(source: &[u8], parsed: &Parsed) -> Vec<Diagnostic> {
 
 fn find(source: &[u8], parsed: &Parsed, only_errors: bool) -> Vec<Diagnostic> {
     if !parsed.errors.is_empty() {
+        #[cfg(feature = "ulua")]
+        return crate::ulua::second_opinion(source, parsed.errors.clone());
+        #[cfg(not(feature = "ulua"))]
         return parsed.errors.clone();
     }
     let mut linter = Linter::new(source, parsed);

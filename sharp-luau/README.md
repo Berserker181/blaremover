@@ -57,6 +57,15 @@ assert!(matches!(results[..], [Value::Number(n)] if n == 42.0));
 
 Scripts run this way cannot reach files, the network or other programs.
 
+## A second parser, optional
+
+    cargo build --release --features ulua
+
+This adds the parser of [Ulua](https://github.com/webc-site/ulua), a Rust port of Roblox's own Luau. It is asked only
+about scripts that the parser here can't read. A script is then called broken only if both refuse it, and the mistake is
+described as in Studio. It is off by default, because Ulua is young and contains `unsafe` code, and so far no script was
+found that only Ulua reads correctly. `src/ulua.rs` says more, and `node ../tests/run.mjs ulua` compares the two parsers.
+
 ## Differences from Roblox's Luau
 
 - `pairs` visits keys that are not in a list in the order they were added.
@@ -66,6 +75,7 @@ Scripts run this way cannot reach files, the network or other programs.
 - Local time is UTC in `os.date`.
 - `utf8.graphemes` and the `nfc`/`nfd` functions are missing.
 - Syntax that Luau only has as an experiment, such as `class`, is refused.
+- `export local`, `export const` and `export function` are read by `check`, but `run` doesn't know them yet.
 - It interprets code and has no machine code generation, so it is slower.
 
 `check` knows Roblox's classes, services, enums and data types from two lists of Roblox:
