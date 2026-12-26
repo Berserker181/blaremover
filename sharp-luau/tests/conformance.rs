@@ -18,13 +18,8 @@ const SCRIPTS: usize = 58;
 const UNSUPPORTED: &[(&str, &str, &str)] = &[
     ("classes", "experimental syntax that Roblox has not turned on", "error: Incomplete statement"),
     ("jit_inliner", "machine code generation, and experimental syntax", "class InlinedPoint"),
-    (
-        "native",
-        "OUR GAP: more than 250 registers in a function (Luau allows 255). And machine code generation",
-        "Out of registers",
-    ),
     ("native_atomic_calls", "machine code generation", "native_atomic_calls.luau:17: attempt to call a nil value"),
-    ("native_types", "machine code generation", "native_types.luau:6: assertion failed!"),
+    ("native_types", "machine code generation", "native_types.luau:12: assertion failed!"),
     ("types", "needs the type checker's data", "_G missing from type information"),
 ];
 
@@ -42,9 +37,11 @@ const HOST: &[(&str, &str, &str)] = &[
 
 const HOST_WHY: &str = "functions of Luau's C++ test program";
 
-/// What the scripts expect the test program to define.
+/// What the scripts expect the test program to define. There is no machine code here, but its results have to be the same,
+/// so a script about it can be run without it.
 const PRELUDE: &[u8] = b"
 function is_native_if_supported() return true end
+function is_native() return true end
 function cxxthrow() error('oops', 0) end
 function setblockallocations() end
 maxcstack = 8000
@@ -96,13 +93,6 @@ const CUTS: &[Cut] = &[
         "\n\n",
         "`__namecall`, which Luau doesn't officially support for scripts",
         "attempt to index userdata with 'Foo'",
-    ),
-    cut(
-        "coroutine",
-        "-- coroutine.finally (callback is allowed to yield",
-        "\n-- ",
-        "OUR GAP: callbacks of `coroutine.finally` can't yield",
-        "coroutine.luau:637: assertion",
     ),
     cut(
         "gc",

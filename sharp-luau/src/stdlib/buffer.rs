@@ -63,7 +63,7 @@ fn create(vm: &mut Vm, args: Args) -> Res<()> {
         return Err(vm.arg_error(0, "size"));
     };
     if size > 1 << 30 {
-        return Err(vm.error("memory allocation error: block too big"));
+        return Err(vm.engine_error("memory allocation error: buffer too big (exceeds maximum of 1073741824 bytes)"));
     }
     vm.check_allocation(size)?;
     let id = vm.heap.buffer(vec![0; size]);

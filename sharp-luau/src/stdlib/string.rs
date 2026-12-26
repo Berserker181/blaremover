@@ -267,7 +267,7 @@ fn gmatch(vm: &mut Vm, args: Args) -> Res<()> {
     let (text, pattern) = (vm.check_str(args, 0)?, vm.check_str(args, 1)?);
     let step = Function::Native {
         native: Native::Plain(next_match),
-        name: "gmatch",
+        name: "",
         upvalues: Box::new([Value::Str(text), Value::Str(pattern), Value::Number(0.0)]),
     };
     let step = vm.heap.function(step);

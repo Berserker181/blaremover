@@ -180,3 +180,171 @@ C("table.sort: items that are equal for the order function", function()
 	for place, item in list do names[place] = item.name end
 	return table.concat(names, " ")
 end)
+
+-- Found by whole programs (programs.mjs). A function's own variable is read when the operation happens, not before.
+C("order: a function changes the left operand", function()
+	local n = 1
+	local function change() n += 10 return 2 end
+	return n + change(), n * change(), n < change(), n .. change(), (n) - change(), -n + change()
+end)
+C("order: a function changes the variable of a compound assignment", function()
+	local n, t, u = 1, { x = 1 }, { x = 100 }
+	local function change() n = 50 return 2 end
+	local function other() t = u return 5 end
+	n += change()
+	local first = t
+	t.x += other()
+	return n, first.x, u.x
+end)
+C("order: a function changes the table or key of an index", function()
+	local n, t = 1, { 10, 20, 30 }
+	local function key() t = { 7, 8, 9 } return 2 end
+	local a = t[key()]
+	local function value() n = 3 return "set" end
+	t[n] = value()
+	return a, t[1], t[3], t[n - 0 + (function() n = 1 return 0 end)()]
+end)
+C("order: a function changes the object of a method call", function()
+	local object: any = { n = 1, get = function(self, ...) return self.n, ... end }
+	return object:get((function() object = { n = 2, get = function(self, ...) return "second", self.n, ... end } return 3 end)())
+end)
+C("order: arguments, lists and texts are read one after the other", function()
+	local n = 1
+	local function change() n += 1 return n end
+	local t = { n, change(), n, change() }
+	return n, change(), n, change(), `{n}{change()}{n}`, t[1], t[2], t[3], t[4]
+end)
+C("order: a function changes a variable of a several-part assignment", function()
+	local a, b, t = 1, 2, {} :: any
+	local function look() return a * 10 + b end
+	a, b = 5, look()
+	local first = b
+	a, t.x, b = b, look(), a
+	t.y, b = a, (function() a = 77 return 1 end)()
+	return first, a, b, t.x, t.y
+end)
+
+-- The line of an error is that of the part that Luau compiled last, or of the end of what is called.
+C("line: parts of an operation on several lines", function()
+	local n: any, t: any = nil, {}
+	local function line(body) return (select(2, pcall(body)) :: string):match(":(%d+):") end
+	return line(function() return n
+		+ t.x end), line(function() return n
+		+ 1 end), line(function() return (t.a
+		.. t
+			.b) end), line(function() return -
+		n end), line(function() return t
+		.a
+		.b end), line(function() return t.a[
+		1] end), line(function() return t.a[
+		t] end), line(function() return t
+		< n end)
+end)
+C("line: calls on several lines", function()
+	local t: any = {}
+	local function line(body) return (select(2, pcall(body)) :: string):match(":(%d+):") end
+	return line(function() t
+		.gone(1,
+		2) end), line(function() t:gone(
+		1) end), line(function() t
+		:gone(1) end), line(function() (function()
+			error("inside")
+		end)(
+		) end), line(function() (function()
+			error("caller", 2)
+		end)() end)
+end)
+C("line: assignments and loops on several lines", function()
+	local t: any = {}
+	local function line(body) return (select(2, pcall(body)) :: string):match(":(%d+):") end
+	return line(function() t
+		.gone
+		.x = 1 end), line(function() t.gone[
+		"x"] = 1 end), line(function() t.gone
+		.x += 1 end), line(function() for i = 1,
+		{} do end end), line(function() for _ in
+		5 do end end), line(function() t.x
+		-= 1 end)
+end)
+C("for: which wrong value is named", function() return select(2, pcall(function() for _ = {} :: any, "x" :: any, nil :: any do end end)), select(2, pcall(function() for _ = 1, "x" :: any, {} :: any do end end)), select(2, pcall(function() for _ = 1, 2, {} :: any do end end)) end)
+C("coroutine.wrap: an error that is a number", function() return pcall(coroutine.wrap(function() error(5, 0) end)), pcall(function() coroutine.wrap(function() error(5, 0) end)() end) end)
+C("coroutine.finally: errors without a place", function()
+	local co = coroutine.create(function() end)
+	coroutine.resume(co)
+	return pcall(function() coroutine.finally(co, print) end)
+end)
+C("coroutine.finally: a callback that yields", function()
+	local log = {}
+	local outer = coroutine.wrap(function()
+		local co = coroutine.create(function(...) return "result", ... end)
+		coroutine.finally(co, function(...) table.insert(log, `first {select("#", ...)}`) table.insert(log, coroutine.yield("from first", ...)) end)
+		coroutine.finally(co, function(...) table.insert(log, coroutine.yield("from second", ...)) end)
+		return "resumed", coroutine.resume(co, 7)
+	end)
+	local a, b, c, d = outer()
+	local e, f, g = outer("one")
+	return a, b, c, d, e, f, g, select("#", outer("two")), table.concat(log, "; ")
+end)
+C("coroutine.finally: callbacks of close, and which coroutine they run in", function()
+	return coroutine.wrap(function()
+		local me = coroutine.running()
+		local co = coroutine.create(function() coroutine.yield() end)
+		coroutine.resume(co)
+		local where
+		coroutine.finally(co, function(...) where = coroutine.running() == me E(coroutine.status(co), ...) end)
+		local a, b = coroutine.close(co)
+		local broken = coroutine.create(function() end)
+		coroutine.finally(broken, function() error("callback") end)
+		return a, b, where, coroutine.status(co), coroutine.close(broken)
+	end)()
+end)
+C("coroutine.finally: many callbacks of the library", function()
+	local co = coroutine.create(function() return 1 end)
+	for _ = 1, 5000 do coroutine.finally(co, type) end
+	return coroutine.resume(co)
+end)
+C("xpcall: which missing argument is named", function() return pcall(xpcall :: any) end)
+C("bit32: the distance is checked before the number", function() return pcall(bit32.rrotate :: any), pcall(bit32.lrotate :: any, "x", "y") end)
+C("next: a wrong key", function() return pcall(function() return next({}, "gone") end) end)
+C("weak tables: a removed key isn't kept", function()
+	local weak = setmetatable({}, { __mode = "k" }) :: any
+	local strong = {} :: any
+	coroutine.wrap(function() local key = {} weak[key] = 1 strong[key] = 1 strong[key] = nil end)();
+	(collectgarbage :: any)("collect")
+	return next(weak) == nil, next(strong) == nil
+end)
+C("call with 253 arguments, which takes 254 registers", function() return many(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2) end)
+C("150 variables and a call with 104 arguments", function()
+	local v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31, v32, v33, v34, v35, v36, v37, v38, v39, v40, v41, v42, v43, v44, v45, v46, v47, v48, v49, v50, v51, v52, v53, v54, v55, v56, v57, v58, v59, v60, v61, v62, v63, v64, v65, v66, v67, v68, v69, v70, v71, v72, v73, v74, v75, v76, v77, v78, v79, v80, v81, v82, v83, v84, v85, v86, v87, v88, v89, v90, v91, v92, v93, v94, v95, v96, v97, v98, v99, v100, v101, v102, v103, v104, v105, v106, v107, v108, v109, v110, v111, v112, v113, v114, v115, v116, v117, v118, v119, v120, v121, v122, v123, v124, v125, v126, v127, v128, v129, v130, v131, v132, v133, v134, v135, v136, v137, v138, v139, v140, v141, v142, v143, v144, v145, v146, v147, v148, v149, v150 = 1
+	return many(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3), v1, v150
+end)
+C("ipairs: only what is in the table itself", function()
+	local t = setmetatable({ 1, 2 }, { __index = function(_, key) E("__index", key) return if key < 5 then key else nil end }) :: any
+	local step, _, start = ipairs(t)
+	for index, value in ipairs(t) do E(index, value) end
+	return start, step(t, 1), step(t, 2), select("#", step(t, 2)), pcall(ipairs :: any, newproxy()), pcall(step :: any, 1, "x")
+end)
+C("__len: what it is called with", function() return #(setmetatable({}, { __len = function(...) return select("#", ...) end }) :: any) end)
+C("buffer.create: a size that is too large", function() return pcall(buffer.create, 2 ^ 30 + 1) end)
+C("functions without a name", function()
+	local names = {}
+	for index, f in { (string.gmatch("a", "a")), coroutine.wrap(print), (utf8.codes("a")), (ipairs({})), next, (pairs({})) } :: { any } do names[index] = `<{debug.info(f, "n")}>` end
+	return table.concat(names), pairs({}) == next, pcall((utf8.codes("a")) :: any, {}, 1)
+end)
+C("line: debug.traceback and debug.info", function()
+	local function lines() return debug.info(2, "l"), (string.gsub(debug.traceback(), "%[string.-%]", "")) end
+	local function outer(...) return ... end
+	return outer(
+		lines(
+			1,
+			2
+		)
+	), (outer(debug
+		.traceback(
+		"x")))
+end)
+C("debug.traceback: a message with a zero byte", function() return (string.gsub(debug.traceback("a\0b"), "\n.*", "")) end)
+C("a table with minus zero as a key, after zero was set to nil", function()
+	local plain, after = { [-0] = 1 }, { [0] = nil, [-0] = 1 } :: any
+	return next(plain), next(after)
+end)

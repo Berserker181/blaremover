@@ -45,6 +45,7 @@ pub struct LuaError {
 pub struct TraceEntry {
     pub source: String,
     pub line: u32,
+    /// Where the part that failed starts, on its own line. In an expression over several lines, that can be another one.
     pub column: u32,
     pub function: Option<String>,
 }
@@ -93,6 +94,19 @@ enum FrameKind {
     Pcall,
     /// `xpcall`. The handler is stored in the frame's `dest` register.
     Xpcall,
+    /// `coroutine.resume` or `coroutine.close`, while it runs the callbacks of [`Finalization`]. An error of one is
+    /// delivered here. Its registers: whether the coroutine succeeded, the word for how it ended, the number of callbacks
+    /// that are left, the number of results, the results, and the callbacks.
+    Finalize,
+}
+
+/// A coroutine has ended that has callbacks of `coroutine.finally`, which run before `coroutine.resume` or
+/// `coroutine.close` gives back its results. They run in the coroutine that called it, and can yield.
+pub(crate) struct Finalization {
+    pub succeeded: bool,
+    pub ending: &'static str,
+    pub results: Vec<Value>,
+    pub callbacks: Vec<Value>,
 }
 
 #[derive(Clone)]
@@ -183,6 +197,8 @@ enum Outcome {
     /// The call is complete and it was the one that entered the loop.
     Boundary,
     Yield,
+    /// The top frame is one of [`FrameKind::Finalize`] and goes on with [`Vm::next_callback`].
+    Finalize,
 }
 
 enum Exit {
@@ -216,12 +232,16 @@ pub struct Vm {
     waiting: Vec<(Exec, Option<ThreadId>)>,
     /// Results of the built-in function that is returning.
     results: Vec<Value>,
+    /// Set by a built-in function whose results have to wait for callbacks.
+    pub(crate) finalization: Option<Finalization>,
     /// Values that built-in functions need kept alive.
     pub(crate) pinned: Vec<Value>,
     pub(crate) names: Names,
     pub globals: TableId,
     pub(crate) string_meta: Option<TableId>,
     pub(crate) next_function: Option<FunctionId>,
+    /// Does the same as `next`, but is another function and has no name.
+    pub(crate) pairs_step: Option<FunctionId>,
     pub(crate) ipairs_step: Option<FunctionId>,
     native_depth: u32,
     /// How many `xpcall` handlers are running. They get room beyond the
@@ -280,11 +300,13 @@ impl Vm {
             current: None,
             waiting: Vec::new(),
             results: Vec::new(),
+            finalization: None,
             pinned: Vec::new(),
             names,
             globals,
             string_meta: None,
             next_function: None,
+            pairs_step: None,
             ipairs_step: None,
             native_depth: 0,
             handling_errors: 0,
@@ -431,14 +453,11 @@ impl Vm {
         // The outermost call has nothing below it that a yield could cut off.
         let nested = u32::from(floor > 0);
         self.x.unyieldable += nested;
-        let result = match self.call_value(start, args.len(), ANY, true) {
-            Ok(Outcome::Enter) => self.execute(floor).map(|_| ()),
-            Ok(_) => Ok(()),
-            Err(error) => self.recover_or_unwind(error, floor).and_then(|resumed| match resumed {
-                Outcome::Boundary => Ok(()),
-                _ => self.execute(floor).map(|_| ()),
-            }),
-        };
+        let started = self.call_value(start, args.len(), ANY, true);
+        let result = self.settle(started, floor).and_then(|outcome| match outcome {
+            Outcome::Boundary => Ok(()),
+            _ => self.execute(floor).map(|_| ()),
+        });
         self.x.unyieldable -= nested;
         self.native_depth -= 1;
         if result.is_err() {
@@ -519,11 +538,11 @@ impl Vm {
             .skip(level)
             .filter_map(|frame| {
                 let proto = frame.proto.as_ref()?;
-                let offset = proto.positions.get(frame.pc.saturating_sub(1)).copied().unwrap_or(0);
-                let (line, column) = proto.source.lines.position(offset);
+                let pc = frame.pc.saturating_sub(1);
+                let (_, column) = proto.source.lines.position(proto.positions.get(pc).copied().unwrap_or(0));
                 Some(TraceEntry {
                     source: proto.source.name.clone(),
-                    line,
+                    line: proto.line_at(pc),
                     column,
                     function: proto.name.as_ref().map(|n| n.to_string()),
                 })
@@ -619,7 +638,8 @@ impl Vm {
         roots.extend_from_slice(&self.results);
         roots.push(Value::Table(self.globals));
         roots.extend(self.string_meta.map(Value::Table));
-        roots.extend([self.next_function, self.ipairs_step].into_iter().flatten().map(Value::Function));
+        roots
+            .extend([self.next_function, self.pairs_step, self.ipairs_step].into_iter().flatten().map(Value::Function));
         let n = &self.names;
         let named =
             [n.index, n.newindex, n.call, n.concat, n.len, n.eq, n.lt, n.le, n.unm, n.iter, n.tostring, n.metatable];
@@ -885,7 +905,7 @@ impl Vm {
         }
         let handler = self.metamethod(value, self.names.len);
         if !handler.is_nil() {
-            let result = self.call_one(handler, &[value])?;
+            let result = self.call_one(handler, &[value, Value::Nil])?;
             if !matches!(result, Value::Number(_)) {
                 return Err(self.engine_error("'__len' must return a number"));
             }
@@ -1093,6 +1113,11 @@ impl Vm {
                         self.results.truncate(mark);
                         return Err(error);
                     }
+                    if let Some(finalization) = self.finalization.take() {
+                        self.results.truncate(mark);
+                        self.start_callbacks(finalization)?;
+                        return Ok(Outcome::Finalize);
+                    }
                     let count = self.results.len() - mark;
                     self.reserve_stack(at + count)?;
                     self.x.stack[at..at + count].copy_from_slice(&self.results[mark..]);
@@ -1116,12 +1141,13 @@ impl Vm {
                     self.x
                         .frames
                         .push(Frame { kind: if is_xpcall { FrameKind::Xpcall } else { FrameKind::Pcall }, ..frame });
-                    if args == 0 {
+                    // `xpcall` looks at its handler first.
+                    if args == 0 && !is_xpcall {
                         // Not for this call itself to catch.
                         self.x.frames.last_mut().expect("just pushed").kind = FrameKind::Native;
                         return Err(self.error("missing argument #1"));
                     }
-                    args -= 1;
+                    args = args.saturating_sub(1);
                     if is_xpcall {
                         let handler = if args == 0 { Value::Nil } else { self.x.stack[at + 2] };
                         if !matches!(handler, Value::Function(_)) {
@@ -1221,7 +1247,70 @@ impl Vm {
                     self.x.stack[outer.dest] = Value::Bool(true);
                     count = self.x.top - outer.dest;
                 }
+                Some(outer) if outer.kind == FrameKind::Finalize => return Outcome::Finalize,
                 _ => return Outcome::Done,
+            }
+        }
+    }
+
+    /// Lays out the registers of a frame of [`FrameKind::Finalize`], which so far is that of the built-in function.
+    fn start_callbacks(&mut self, finalization: Finalization) -> Res<()> {
+        let Finalization { succeeded, ending, results, callbacks } = finalization;
+        // Luau has the results on its stack twice then.
+        if results.len() * 2 + 6 > MAX_RESULTS {
+            return Err(self.engine_error("too many results to invoke finalizer"));
+        }
+        let base = self.x.frames.last().expect("the built-in function").base;
+        let ending = Value::Str(self.heap.string(ending.as_bytes()));
+        let numbers = [callbacks.len(), results.len()].map(|n| Value::Number(n as f64));
+        let registers = [Value::Bool(succeeded), ending].into_iter().chain(numbers).chain(results).chain(callbacks);
+        let registers: Vec<Value> = registers.collect();
+        let top = base + registers.len();
+        self.reserve_stack(top)?;
+        self.x.stack[base..top].copy_from_slice(&registers);
+        let frame = self.x.frames.last_mut().expect("as above");
+        frame.kind = FrameKind::Finalize;
+        frame.top = top;
+        Ok(())
+    }
+
+    /// Starts the next callback of the top frame, the latest one first, or finishes the frame if none is left.
+    fn next_callback(&mut self) -> Res<Outcome> {
+        let Frame { base, top, dest, .. } = *self.x.frames.last().expect("a frame that finalizes");
+        let count = |value| if let Value::Number(n) = value { n as usize } else { 0 };
+        let (left, results) = (count(self.x.stack[base + 2]), count(self.x.stack[base + 3]));
+        let first = base + 4;
+        if left == 0 {
+            self.x.stack[dest] = self.x.stack[base];
+            self.x.stack.copy_within(first..first + results, dest + 1);
+            return Ok(self.complete(1 + results));
+        }
+        self.x.stack[base + 2] = Value::Number(left as f64 - 1.0);
+        self.reserve_stack(top + 2 + results)?;
+        self.x.stack[top] = self.x.stack[first + results + left - 1];
+        self.x.stack[top + 1] = self.x.stack[base + 1];
+        self.x.stack.copy_within(first..first + results, top + 2);
+        self.call_value(top, 1 + results, ANY, false)
+    }
+
+    /// Goes on until there is something else to do than callbacks and errors that a frame from `floor` on catches.
+    fn settle(&mut self, outcome: Res<Outcome>, floor: usize) -> Res<Outcome> {
+        let mut outcome = outcome;
+        loop {
+            outcome = match outcome {
+                Ok(Outcome::Finalize) => self.next_callback(),
+                Err(error) => Ok(self.recover_or_unwind(error, floor)?),
+                settled => return settled,
+            };
+        }
+    }
+
+    /// Like [`Vm::settle`], but leaves errors to the caller.
+    fn run_callbacks(&mut self) -> Res<Outcome> {
+        loop {
+            match self.next_callback()? {
+                Outcome::Finalize => {}
+                outcome => return Ok(outcome),
             }
         }
     }
@@ -1229,7 +1318,7 @@ impl Vm {
     /// Delivers an error to the closest `pcall` among the frames from `floor`
     /// on. Returns how to go on, or the error if there is none.
     fn recover_or_unwind(&mut self, mut error: Box<LuaError>, floor: usize) -> Res<Outcome> {
-        let catches = |f: &Frame| matches!(f.kind, FrameKind::Pcall | FrameKind::Xpcall);
+        let catches = |f: &Frame| matches!(f.kind, FrameKind::Pcall | FrameKind::Xpcall | FrameKind::Finalize);
         // Something further out may catch the error. Its handler has to run
         // now, while all the frames are still there for it to look at.
         let found = if error.fatal { None } else { self.x.frames.iter().rposition(catches) };
@@ -1293,7 +1382,8 @@ impl Vm {
             Status::Suspended if self.native_depth >= MAX_NATIVE_DEPTH => Some("C stack overflow"),
             Status::Suspended => None,
             Status::Dead => Some("cannot resume dead coroutine"),
-            Status::Running | Status::Normal => Some("cannot resume non-suspended coroutine"),
+            Status::Running => Some("cannot resume running coroutine"),
+            Status::Normal => Some("cannot resume normal coroutine"),
         };
         if let Some(problem) = problem {
             return Ok(Err(Value::Str(self.heap.string(problem.as_bytes()))));
@@ -1350,14 +1440,10 @@ impl Vm {
                 Ok(self.complete(args.len()))
             }
         };
-        let started = match started {
-            Ok(outcome) => outcome,
-            Err(error) => self.recover_or_unwind(error, 0)?,
-        };
-        let exit = match started {
+        let exit = match self.settle(started, 0)? {
             Outcome::Boundary => Exit::Return,
             Outcome::Yield => Exit::Yield,
-            Outcome::Enter | Outcome::Done => self.execute(0)?,
+            _ => self.execute(0)?,
         };
         let values = match exit {
             Exit::Return => self.x.stack[0..self.x.top].to_vec(),
@@ -1373,11 +1459,11 @@ impl Vm {
         loop {
             match self.run() {
                 Ok(exit) => return Ok(exit),
-                Err(error) => {
-                    if let Outcome::Boundary = self.recover_or_unwind(error, floor)? {
-                        return Ok(Exit::Return);
-                    }
-                }
+                Err(error) => match self.settle(Err(error), floor)? {
+                    Outcome::Boundary => return Ok(Exit::Return),
+                    Outcome::Yield => return Ok(Exit::Yield),
+                    _ => {}
+                },
             }
         }
     }
@@ -1586,9 +1672,13 @@ impl Vm {
                         let at = base + a as usize;
                         let args = if args == MULTI { self.x.top - at - 1 } else { args as usize };
                         let results = if results == MULTI { ANY } else { i32::from(results) };
-                        match self.call_value(at, args, results, false)? {
+                        let mut outcome = self.call_value(at, args, results, false)?;
+                        if let Outcome::Finalize = outcome {
+                            outcome = self.run_callbacks()?;
+                        }
+                        match outcome {
                             Outcome::Enter => continue 'frame,
-                            Outcome::Done => {}
+                            Outcome::Done | Outcome::Finalize => {}
                             Outcome::Boundary => return Ok(Exit::Return),
                             Outcome::Yield => return Ok(Exit::Yield),
                         }
@@ -1602,8 +1692,13 @@ impl Vm {
                         } else {
                             self.x.stack.copy_within(from..from + count, dest);
                         }
-                        match self.complete(count) {
+                        let mut outcome = self.complete(count);
+                        if let Outcome::Finalize = outcome {
+                            outcome = self.run_callbacks()?;
+                        }
+                        match outcome {
                             Outcome::Boundary => return Ok(Exit::Return),
+                            Outcome::Yield => return Ok(Exit::Yield),
                             _ => continue 'frame,
                         }
                     }
@@ -1665,7 +1760,7 @@ impl Vm {
                         save!();
                         let mut range = [0.0; 3];
                         // Checked in the order that Luau reports them.
-                        for (offset, what) in [(1, "limit"), (2, "step"), (0, "initial value")] {
+                        for (offset, what) in [(0, "initial value"), (1, "limit"), (2, "step")] {
                             let value = reg!(a + offset);
                             let Some(n) = self.to_number(value) else {
                                 let kind = self.describe_type(value);
@@ -1718,9 +1813,13 @@ impl Vm {
                             Some(None) => pc += 1,
                             None => {
                                 self.x.stack.copy_within(at..at + 3, at + 3);
-                                match self.call_value(at + 3, 2, i32::from(n), false)? {
+                                let mut outcome = self.call_value(at + 3, 2, i32::from(n), false)?;
+                                if let Outcome::Finalize = outcome {
+                                    outcome = self.run_callbacks()?;
+                                }
+                                match outcome {
                                     Outcome::Enter => continue 'frame,
-                                    Outcome::Done => {}
+                                    Outcome::Done | Outcome::Finalize => {}
                                     Outcome::Boundary => return Ok(Exit::Return),
                                     Outcome::Yield => return Ok(Exit::Yield),
                                 }
@@ -1756,7 +1855,7 @@ impl Vm {
         let subject = self.x.stack[at];
         if self.closed {
             // "in t" and "in pairs(t)". Named fields come in an order that nobody can rely on.
-            let is_pairs = self.next_function.map(Value::Function) == Some(subject);
+            let is_pairs = self.pairs_step.map(Value::Function) == Some(subject);
             let list = if is_pairs { self.x.stack[at + 1] } else { subject };
             if matches!(list, Value::Table(id) if !self.heap.tables.get(id).is_list()) {
                 self.doubt(Doubt::Unsure);
@@ -1766,7 +1865,7 @@ impl Vm {
             Value::Function(id) => {
                 let state = self.x.stack[at + 1];
                 let start = self.x.stack[at + 2];
-                if Some(id) == self.next_function && start.is_nil() {
+                if (Some(id) == self.pairs_step || Some(id) == self.next_function) && start.is_nil() {
                     if let Value::Table(_) = state {
                         self.x.stack[at] = Value::Nil;
                         self.x.stack[at + 2] = Value::Number(0.0);

@@ -125,3 +125,31 @@ call with 200 arguments	2	true	number 4066c00000000000 182	|
 string.format: sign of a NaN made from two	3	true	string 8 nan -nan	string 3 nan	|
 table.sort: zero and minus zero are equal	12	true	number c08e680000000000 -973	number 8000000000000000 -0	number 8000000000000000 -0	number 0000000000000000 0	number 8000000000000000 -0	number 0000000000000000 0	number 0000000000000000 0	number 0000000000000000 0	number 3ff0000000000000 1	number 4008000000000000 3	number 4014000000000000 5	|
 table.sort: items that are equal for the order function	2	true	string 150 n1 n21 n9 n13 n17 n25 n37 n33 n29 n5 n2 n30 n18 n34 n6 n26 n38 n14 n10 n22 n27 n23 n35 n19 n7 n3 n39 n11 n15 n31 n36 n32 n20 n24 n4 n28 n8 n16 n12 n40	|
+order: a function changes the left operand	7	true	number 402a000000000000 13	number 4045000000000000 42	false	string 3 312	number 4048800000000000 49	number c048800000000000 -49	|
+order: a function changes the variable of a compound assignment	4	true	number 404a000000000000 52	number 3ff0000000000000 1	number 4018000000000000 6	|
+order: a function changes the table or key of an index	5	true	number 4020000000000000 8	number 401c000000000000 7	string 3 set	string 3 set	|
+order: a function changes the object of a method call	4	true	string 6 second	number 4000000000000000 2	number 4008000000000000 3	|
+order: arguments, lists and texts are read one after the other	10	true	number 4008000000000000 3	number 4010000000000000 4	number 4010000000000000 4	number 4014000000000000 5	string 3 566	number 3ff0000000000000 1	number 4000000000000000 2	number 4000000000000000 2	number 4008000000000000 3	|
+order: a function changes a variable of a several-part assignment	6	true	number 404a000000000000 52	number 4053400000000000 77	number 3ff0000000000000 1	number 4059800000000000 102	number 4053400000000000 77	|
+line: parts of an operation on several lines	9	true	string 3 331	string 3 331	string 3 334	string 3 335	string 3 337	string 3 338	string 3 339	string 3 340	|
+line: calls on several lines	6	true	string 3 346	string 3 347	string 3 349	string 3 350	string 3 354	|
+line: assignments and loops on several lines	7	true	string 3 359	string 3 362	string 3 362	string 3 364	string 3 365	string 3 365	|
+for: which wrong value is named	4	true	string 74 ./edges.luau:368: invalid 'for' initial value (number expected, got table)	string 67 ./edges.luau:368: invalid 'for' limit (number expected, got string)	string 65 ./edges.luau:368: invalid 'for' step (number expected, got table)	|
+coroutine.wrap: an error that is a number	4	true	false	false	string 19 ./edges.luau:369: 5	|
+coroutine.finally: errors without a place	3	true	false	string 45 cannot register a finalizer on dead coroutine	|
+coroutine.finally: a callback that yields	10	true	string 11 from second	string 8 finished	string 6 result	number 401c000000000000 7	string 10 from first	string 8 finished	string 6 result	number 4010000000000000 4	string 17 one; first 3; two	|
+coroutine.finally: callbacks of close, and which coroutine they run in	7	true	true	nil	true	string 4 dead	false	string 26 ./edges.luau:396: callback	|dead
+coroutine.finally: many callbacks of the library	3	true	true	number 3ff0000000000000 1	|
+xpcall: which missing argument is named	3	true	false	string 51 missing argument #2 to 'xpcall' (function expected)	|
+bit32: the distance is checked before the number	4	true	false	false	string 62 invalid argument #2 to 'lrotate' (number expected, got string)	|
+next: a wrong key	3	true	false	string 21 invalid key to 'next'	|
+weak tables: a removed key isn't kept	3	true	true	true	|
+call with 253 arguments, which takes 254 registers	2	true	number 406fa00000000000 253	|
+150 variables and a call with 104 arguments	4	true	number 405a000000000000 104	number 3ff0000000000000 1	nil	|
+ipairs: only what is in the table itself	8	true	number 0000000000000000 0	number 4000000000000000 2	nil	number 0000000000000000 0	false	false	string 49 invalid argument #2 (number expected, got string)	|1 2
+__len: what it is called with	2	true	number 4000000000000000 2	|
+buffer.create: a size that is too large	3	true	false	string 77 memory allocation error: buffer too big (exceeds maximum of 1073741824 bytes)	|
+functions without a name	5	true	string 16 <><><><><next><>	false	false	string 48 invalid argument #1 (string expected, got table)	|
+line: debug.traceback and debug.info	3	true	number 407b500000000000 437	string 63 x\010./edges.luau:442\010./edges.luau:96 function C\010./edges.luau:433\010	|
+debug.traceback: a message with a zero byte	2	true	string 1 a	|
+a table with minus zero as a key, after zero was set to nil	4	true	number 8000000000000000 -0	number 0000000000000000 0	number 3ff0000000000000 1	|

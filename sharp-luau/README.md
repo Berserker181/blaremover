@@ -64,7 +64,6 @@ Scripts run this way cannot reach files, the network or other programs.
 - Types are not checked before a script runs. `check` gives hints where a script doesn't fit its own types, but it is
   no complete type checker as `luau-analyze` is. `../docs/design.md` lists what it leaves out.
 - Local time is UTC in `os.date`.
-- Callbacks of `coroutine.finally` cannot yield.
 - `utf8.graphemes` and the `nfc`/`nfd` functions are missing.
 - Syntax that Luau only has as an experiment, such as `class`, is refused.
 - It interprets code and has no machine code generation, so it is slower.

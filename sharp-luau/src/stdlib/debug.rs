@@ -1,6 +1,6 @@
 use super::library;
 use crate::value::*;
-use crate::vm::{Args, Res, TraceEntry, Vm};
+use crate::vm::{c_text, Args, Res, TraceEntry, Vm};
 
 pub(super) fn install(vm: &mut Vm) {
     library(vm, "debug", &[("info", info), ("traceback", traceback)]);
@@ -87,7 +87,7 @@ fn traceback(vm: &mut Vm, args: Args) -> Res<()> {
     }
     let mut out = Vec::new();
     if let Some(id) = message {
-        out.extend_from_slice(vm.heap.bytes(id));
+        out.extend_from_slice(c_text(vm.heap.bytes(id)));
         out.push(b'\n');
     }
     let trace = match thread {

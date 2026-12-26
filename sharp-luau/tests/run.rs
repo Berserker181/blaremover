@@ -182,3 +182,13 @@ fn values_pass_in_and_out() {
     assert_eq!(vm.to_bytes(results[1]).expect("text"), b"hi!");
     assert_eq!(results[2..], [Value::Nil, Value::Bool(true)]);
 }
+
+/// What official Luau gives for these depends on the level of its compiler, so they aren't in `edges.luau`.
+#[test]
+fn registers_run_out_where_they_do_in_luau() {
+    let long = |part: &str| vec![part; 300].join(" + ");
+    assert_eq!(run(&format!("print({})", long("1"))), Ok("300\n".into()), "known before it runs");
+    let error =
+        run(&format!("local x = 1 print({})", long("x")).replace("local x = 1", "local x = 1 x = 2")).unwrap_err();
+    assert!(error.contains("Out of registers when trying to allocate 1 registers: exceeded limit 255"), "{error}");
+}

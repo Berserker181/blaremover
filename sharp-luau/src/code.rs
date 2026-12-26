@@ -237,6 +237,8 @@ pub struct Proto {
     pub code: Vec<Op>,
     /// Source offset of each instruction.
     pub positions: Vec<u32>,
+    /// The line that error messages name for each instruction. Not always the one of its position.
+    pub lines: Vec<u32>,
     /// How many registers each instruction and the ones after it may still
     /// read. The rest hold leftovers, which must not keep objects alive.
     pub live: Vec<u8>,
@@ -253,7 +255,7 @@ pub struct Proto {
 
 impl Proto {
     pub fn line_at(&self, pc: usize) -> u32 {
-        self.source.lines.line(self.positions.get(pc).copied().unwrap_or(0))
+        self.lines.get(pc).copied().unwrap_or(1)
     }
 
     pub fn line_defined(&self) -> u32 {

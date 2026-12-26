@@ -108,13 +108,13 @@ fn arshift(vm: &mut Vm, args: Args) -> Res<()> {
 }
 
 fn lrotate(vm: &mut Vm, args: Args) -> Res<()> {
-    let (value, distance) = (vm.check_u32(args, 0)?, vm.check_int(args, 1)?);
+    let (distance, value) = (vm.check_int(args, 1)?, vm.check_u32(args, 0)?);
     vm.ret_number(value.rotate_left(distance.rem_euclid(32) as u32));
     Ok(())
 }
 
 fn rrotate(vm: &mut Vm, args: Args) -> Res<()> {
-    let (value, distance) = (vm.check_u32(args, 0)?, vm.check_int(args, 1)?);
+    let (distance, value) = (vm.check_int(args, 1)?, vm.check_u32(args, 0)?);
     vm.ret_number(value.rotate_right(distance.rem_euclid(32) as u32));
     Ok(())
 }

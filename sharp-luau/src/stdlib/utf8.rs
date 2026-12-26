@@ -147,7 +147,7 @@ fn offset(vm: &mut Vm, args: Args) -> Res<()> {
 
 fn codes(vm: &mut Vm, args: Args) -> Res<()> {
     let text = vm.check_str(args, 0)?;
-    let step = Function::Native { native: Native::Plain(next_code), name: "codes", upvalues: Box::default() };
+    let step = Function::Native { native: Native::Plain(next_code), name: "", upvalues: Box::default() };
     let step = vm.heap.function(step);
     vm.ret(Value::Function(step));
     vm.ret(Value::Str(text));

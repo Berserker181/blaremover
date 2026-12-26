@@ -13,7 +13,8 @@ use crate::heap::Heap;
 use crate::value::Value;
 use crate::vm::arithmetic;
 
-const MAX_REGISTERS: usize = 250;
+/// As many as official Luau has.
+const MAX_REGISTERS: usize = 255;
 /// Values of a table constructor stored per instruction.
 const LIST_BATCH: usize = 32;
 
@@ -29,6 +30,8 @@ pub fn compile(ast: &Ast, source: Rc<Source>, heap: &mut Heap, optimize: bool) -
         source,
         heap,
         position: 0,
+        line_from: 0,
+        last_line: (0, 1),
     };
     let (proto, _) = compiler.function(&ast.main)?;
     Ok(Rc::new(proto))
@@ -54,6 +57,8 @@ pub(crate) fn compile_piece(
         source: source.clone(),
         heap,
         position: 0,
+        line_from: 0,
+        last_line: (0, 1),
     };
     for id in known {
         let register = compiler.allocate(1)?;
@@ -73,6 +78,7 @@ pub(crate) fn compile_piece(
         name: None,
         code: state.code,
         positions: state.positions,
+        lines: state.lines,
         live: state.live,
         constants: state.constants,
         protos: state.protos,
@@ -108,6 +114,7 @@ const LONGEST_KNOWN_TEXT: usize = 4096;
 struct FunctionState {
     code: Vec<Op>,
     positions: Vec<u32>,
+    lines: Vec<u32>,
     live: Vec<u8>,
     constants: Vec<Value>,
     constant_ids: HashMap<ConstantKey, u32>,
@@ -136,7 +143,22 @@ struct Compiler<'a> {
     functions: Vec<FunctionState>,
     source: Rc<Source>,
     heap: &'a mut Heap,
+    /// What an error in the next instruction points at.
     position: u32,
+    /// The place whose line the next instruction gets, as error messages name it. Like in official Luau, that is the part
+    /// that was compiled last, which can be on another line than `position`.
+    line_from: u32,
+    /// The last place whose line was looked up, and its line.
+    last_line: (u32, u32),
+}
+
+/// A value for an instruction that comes later.
+#[derive(Clone, Copy)]
+struct Operand {
+    register: u8,
+    /// Set for a variable of this function that is in a cell. Luau reads those only in the instruction itself, so a
+    /// function that runs before it can still change what it gets. [`Compiler::fetch`] does the reading.
+    cell: Option<u8>,
 }
 
 /// Where a variable is, seen from the function being compiled.
@@ -158,11 +180,22 @@ impl Compiler<'_> {
 
     fn emit(&mut self, op: Op) -> usize {
         let position = self.position;
+        if self.last_line.0 != self.line_from {
+            self.last_line = (self.line_from, self.source.lines.line(self.line_from));
+        }
+        let line = self.last_line.1;
         let f = self.f();
         f.code.push(op);
         f.positions.push(position);
+        f.lines.push(line);
         f.live.push(f.top as u8);
         f.code.len() - 1
+    }
+
+    /// The next instructions belong to this place, both what an error points at and the line it names.
+    fn go_to(&mut self, position: u32) {
+        self.position = position;
+        self.line_from = position;
     }
 
     fn here(&mut self) -> usize {
@@ -292,9 +325,9 @@ impl Compiler<'_> {
     // ------------------------------------------------------------- functions
 
     fn function(&mut self, function: &Function) -> Res<(Proto, Vec<Capture>)> {
-        let outer_position = self.position;
+        let outer = (self.position, self.line_from);
         self.functions.push(FunctionState::default());
-        self.position = function.span.start;
+        self.go_to(function.span.start);
         for param in &function.params {
             let register = self.allocate(1)?;
             self.homes[*param] = (self.functions.len() - 1, register);
@@ -303,14 +336,15 @@ impl Compiler<'_> {
             self.bind(*param, self.homes[*param].1);
         }
         self.block(&function.body)?;
-        self.position = function.body.end.start;
+        self.go_to(function.body.end.start);
         self.emit(Op::Return { a: 0, n: 0 });
-        self.position = outer_position;
+        (self.position, self.line_from) = outer;
         let state = self.functions.pop().expect("pushed above");
         let proto = Proto {
             name: function.name.clone(),
             code: state.code,
             positions: state.positions,
+            lines: state.lines,
             live: state.live,
             constants: state.constants,
             protos: state.protos,
@@ -353,7 +387,7 @@ impl Compiler<'_> {
 
     fn unscoped_block(&mut self, block: &Block) -> Res<()> {
         for stat in &block.stats {
-            self.position = stat.span.start;
+            self.go_to(stat.span.start);
             self.statement(stat)?;
         }
         Ok(())
@@ -392,7 +426,7 @@ impl Compiler<'_> {
             }
             StatKind::Function { target, func } => {
                 let top = self.top();
-                let target = self.target(target, false)?;
+                let target = self.target(target)?;
                 let temp = self.allocate(1)?;
                 self.closure(func, temp, false)?;
                 self.store(&target, temp)?;
@@ -413,7 +447,7 @@ impl Compiler<'_> {
                 self.f().loops.push(LoopState::default());
                 self.block(body)?;
                 self.f().top = top;
-                self.position = body.end.start;
+                self.go_to(body.end.start);
                 // `continue` goes to the jump back, which counts the steps, and not straight to the start.
                 let back = self.here();
                 self.end_loop(start, back, exits);
@@ -424,7 +458,7 @@ impl Compiler<'_> {
                 self.f().loops.push(LoopState::default());
                 self.unscoped_block(body)?;
                 let test = self.here();
-                self.position = cond.span.start;
+                self.go_to(cond.span.start);
                 let exits = self.branch(cond, true)?;
                 self.f().top = top;
                 self.end_loop(start, test, exits);
@@ -432,6 +466,9 @@ impl Compiler<'_> {
             StatKind::If { arms, otherwise } => {
                 let mut ends = Vec::new();
                 for (index, (cond, body)) in arms.iter().enumerate() {
+                    if index > 0 {
+                        self.go_to(cond.span.start);
+                    }
                     self.position = cond.span.start;
                     let top = self.top();
                     let skip = self.condition(cond)?;
@@ -466,7 +503,7 @@ impl Compiler<'_> {
                 self.f().loops.push(LoopState::default());
                 self.bind(*var, base + 3);
                 self.block(body)?;
-                self.position = stat.span.start;
+                self.go_to(stat.span.start);
                 let state = self.f().loops.pop().unwrap_or_default();
                 self.patch_here(state.continues);
                 self.emit(Op::ForLoop { a: base, to: start as u32 });
@@ -488,6 +525,7 @@ impl Compiler<'_> {
                     self.bind(*var, first + offset as u8);
                 }
                 self.block(body)?;
+                self.go_to(stat.span.start);
                 self.position = values.first().map_or(stat.span, |v| v.span).start;
                 let state = self.f().loops.pop().unwrap_or_default();
                 self.patch_here(state.continues);
@@ -508,6 +546,10 @@ impl Compiler<'_> {
                         self.emit(Op::Return { a, n: 1 });
                     }
                     _ => {
+                        if values.len() >= MULTI as usize {
+                            return self
+                                .error(stat.span, "Exceeded return count limit; simplify the code to compile".into());
+                        }
                         let n = self.list(values)?;
                         self.emit(Op::Return { a: top as u8, n });
                     }
@@ -552,7 +594,12 @@ impl Compiler<'_> {
             } else if is_last && value.is_multi() && index + 1 < count {
                 let wanted = count - index;
                 let at = self.top();
-                self.multi(value, wanted as u8)?;
+                // One less than all registers, as the number for all of them stands for "any number".
+                let fixed = u8::try_from(wanted).ok().filter(|n| *n != MULTI);
+                let Some(fixed) = fixed else {
+                    return self.error(value.span, format!("Out of registers when trying to allocate {wanted} registers: exceeded limit {MAX_REGISTERS}"));
+                };
+                self.multi(value, fixed)?;
                 self.f().top = at;
                 self.allocate(wanted)?;
             } else {
@@ -586,12 +633,10 @@ impl Compiler<'_> {
     fn multi(&mut self, expr: &Expr, count: u8) -> Res<()> {
         if let ExprKind::Vararg = expr.kind {
             let a = self.top() as u8;
-            if count != MULTI {
-                let top = self.top();
-                self.allocate(count as usize)?;
-                self.f().top = top;
-            }
-            self.position = expr.span.start;
+            let top = self.top();
+            self.allocate(if count == MULTI { 1 } else { count as usize })?;
+            self.f().top = top;
+            self.go_to(expr.span.start);
             self.emit(Op::Vararg { a, n: count });
             return Ok(());
         }
@@ -603,134 +648,232 @@ impl Compiler<'_> {
     fn assign(&mut self, targets: &[Expr], values: &[Expr]) -> Res<()> {
         let top = self.top();
         if let ([target], [value]) = (targets, values) {
-            if let ExprKind::Local(id) = target.kind {
-                if let Place::Register(register) = self.place(id)? {
-                    // Written directly only if the old value is not needed
-                    // after the first instruction that writes the register.
-                    if is_single_step(value) {
-                        self.expr_to(value, register)?;
-                    } else {
-                        let temp = self.allocate(1)?;
-                        self.expr_to(value, temp)?;
-                        self.emit(Op::Move { a: register, b: temp });
-                    }
-                    self.f().top = top;
-                    return Ok(());
+            let place = self.target(target)?;
+            match self.own_register(&place)? {
+                Some(register) => self.expr_to_local(value, register)?,
+                None => {
+                    let from = self.operand(value)?;
+                    let from = self.fetch(from);
+                    self.store(&place, from)?;
                 }
             }
-            let target = self.target(target, false)?;
-            let from = self.any(value)?;
-            self.store(&target, from)?;
-            self.f().top = top;
-            return Ok(());
-        }
-        let places = targets.iter().map(|t| self.target(t, true)).collect::<Res<Vec<_>>>()?;
-        let first = self.values_to(values, targets.len())?;
-        let depth = self.functions.len() - 1;
-        // From left to right, with the function's own locals last, as they can't be seen by a metamethod.
-        for own in [false, true] {
-            for (place, from) in places.iter().zip(first..) {
-                if own == matches!(place.kind, TargetKind::Local(id) if self.homes[id].0 == depth) {
-                    self.store(place, from)?;
-                }
-            }
+        } else {
+            self.assign_many(targets, values)?;
         }
         self.f().top = top;
         Ok(())
     }
 
-    /// Evaluates the parts of an assignment target. `copy` protects them from
-    /// being changed by the same statement, as in `t, t.x = a, b`.
-    fn target(&mut self, expr: &Expr, copy: bool) -> Res<Target> {
-        let part = |c: &mut Self, e: &Expr| {
-            if copy {
-                let register = c.allocate(1)?;
-                c.expr_to(e, register)?;
-                Ok(register)
+    /// `a, t.x = 1, 2`. In Luau's order: a variable of this function gets its value at once, unless another part of the
+    /// statement still needs the old one. Then come all other targets from left to right, and last the variables that waited.
+    fn assign_many(&mut self, targets: &[Expr], values: &[Expr]) -> Res<()> {
+        let places = targets.iter().map(|target| self.target(target)).collect::<Res<Vec<_>>>()?;
+        let waiting = self.needed_later(targets, &places, values);
+        let mut from = Vec::with_capacity(places.len());
+        for (index, value) in values.iter().enumerate() {
+            let Some(place) = places.get(index) else {
+                let top = self.top();
+                let unused = self.allocate(1)?;
+                self.expr_to(value, unused)?;
+                self.f().top = top;
+                continue;
+            };
+            if index + 1 == values.len() && values.len() < places.len() {
+                let first = self.values_to(&values[index..], places.len() - index)?;
+                from.extend(
+                    (first..).take(places.len() - index).map(|register| Some(Operand { register, cell: None })),
+                );
+            } else if !self.is_own(place) {
+                from.push(Some(self.operand(value)?));
+            } else if waiting[index] {
+                let register = self.allocate(1)?;
+                self.expr_to(value, register)?;
+                from.push(Some(Operand { register, cell: None }));
             } else {
-                c.any(e)
+                match self.own_register(place)? {
+                    Some(register) => self.expr_to_local(value, register)?,
+                    None => {
+                        let top = self.top();
+                        let register = self.allocate(1)?;
+                        self.expr_to(value, register)?;
+                        self.store(place, register)?;
+                        self.f().top = top;
+                    }
+                }
+                from.push(None);
             }
+        }
+        for own in [false, true] {
+            for (place, from) in places.iter().zip(&from) {
+                if let (true, Some(from)) = (self.is_own(place) == own, *from) {
+                    let from = self.fetch(from);
+                    self.store(place, from)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// For each target, whether it is a variable of this function whose old value the statement reads after Luau would
+    /// have written the new one. Only what is written in the statement counts, not what a function in it does.
+    fn needed_later(&self, targets: &[Expr], places: &[Target], values: &[Expr]) -> Vec<bool> {
+        let own = |index: usize| match places[index].kind {
+            TargetKind::Local(id) if self.is_own(&places[index]) => Some(id),
+            _ => None,
         };
+        let mut assigned: Vec<LocalId> = Vec::new();
+        let mut needed: Vec<LocalId> = Vec::new();
+        let used_in = |value: &Expr, id: LocalId| {
+            let local = &self.locals[id];
+            local
+                .reads
+                .iter()
+                .chain(&local.writes)
+                .any(|r| !r.in_type && value.span.start <= r.span.start && r.span.end <= value.span.end)
+        };
+        for (index, _) in targets.iter().enumerate() {
+            if let Some(id) = own(index) {
+                needed.extend(
+                    values.get(index).into_iter().flat_map(|value| assigned.iter().filter(|id| used_in(value, **id))),
+                );
+                assigned.push(id);
+            }
+        }
+        for (index, value) in values.iter().enumerate() {
+            if index >= targets.len() || own(index).is_none() {
+                needed.extend(assigned.iter().filter(|id| used_in(value, **id)));
+            }
+        }
+        for target in targets {
+            let parts = match &target.kind {
+                ExprKind::Field(object, ..) => [Some(&**object), None],
+                ExprKind::Index(object, key) => [Some(&**object), Some(&**key)],
+                _ => [None, None],
+            };
+            needed.extend(parts.into_iter().flatten().filter_map(|part| match part.ungrouped().kind {
+                ExprKind::Local(id) => Some(id),
+                _ => None,
+            }));
+        }
+        (0..targets.len()).map(|index| own(index).is_some_and(|id| needed.contains(&id))).collect()
+    }
+
+    /// Whether the target is a variable of the function that is being compiled.
+    fn is_own(&self, target: &Target) -> bool {
+        matches!(target.kind, TargetKind::Local(id) if self.homes[id].0 == self.functions.len() - 1)
+    }
+
+    /// The register of a target that is a variable without a cell.
+    fn own_register(&mut self, target: &Target) -> Res<Option<u8>> {
+        let TargetKind::Local(id) = target.kind else { return Ok(None) };
+        Ok(match self.place(id)? {
+            Place::Register(register) => Some(register),
+            _ => None,
+        })
+    }
+
+    /// Evaluates into the register of a variable, which the expression may use.
+    fn expr_to_local(&mut self, value: &Expr, register: u8) -> Res<()> {
+        // Written directly only if the old value is not needed after the first instruction that writes the register.
+        if is_single_step(value) {
+            return self.expr_to(value, register);
+        }
+        let top = self.top();
+        let temp = self.allocate(1)?;
+        self.expr_to(value, temp)?;
+        self.emit(Op::Move { a: register, b: temp });
+        self.f().top = top;
+        Ok(())
+    }
+
+    /// Evaluates the parts of an assignment target.
+    fn target(&mut self, expr: &Expr) -> Res<Target> {
+        self.go_to(expr.span.start);
+        let mut line_from = expr.span.start;
         let kind = match &expr.kind {
             ExprKind::Local(id) => TargetKind::Local(*id),
             ExprKind::Global(name) => TargetKind::Global(self.string(name.as_bytes())),
             ExprKind::Field(object, name, _) => {
-                let object = part(self, object)?;
+                let object = self.operand(object)?;
                 TargetKind::Field(object, self.string(name.as_bytes()))
             }
             ExprKind::Index(object, key) => {
-                let object = part(self, object)?;
-                TargetKind::Index(object, part(self, key)?)
+                line_from = key.span.start;
+                let object = self.operand(object)?;
+                TargetKind::Index(object, self.operand(key)?)
             }
             _ => return self.error(expr.span, "Assigned expression must be a variable or a field".into()),
         };
-        Ok(Target { kind, position: focus(expr).start })
+        Ok(Target { kind, position: focus(expr).start, line_from })
+    }
+
+    fn at_target(&mut self, target: &Target) {
+        self.position = target.position;
+        self.line_from = target.line_from;
     }
 
     fn store(&mut self, target: &Target, from: u8) -> Res<()> {
-        let outer = std::mem::replace(&mut self.position, target.position);
+        self.at_target(target);
         match target.kind {
             TargetKind::Local(id) => self.store_local(id, from)?,
             TargetKind::Global(k) => {
                 self.emit(Op::SetGlobal { a: from, k });
             }
-            TargetKind::Field(a, k) => {
+            TargetKind::Field(object, k) => {
+                let a = self.fetch(object);
                 self.emit(Op::SetField { a, b: from, k });
             }
-            TargetKind::Index(a, b) => {
+            TargetKind::Index(object, key) => {
+                let (a, b) = (self.fetch(object), self.fetch(key));
                 self.emit(Op::SetIndex { a, b, c: from });
             }
         }
-        self.position = outer;
+        Ok(())
+    }
+
+    /// Reads the value that a target has now into `a`.
+    fn load(&mut self, target: &Target, expr: &Expr, a: u8) -> Res<()> {
+        self.at_target(target);
+        match target.kind {
+            TargetKind::Local(_) => self.expr_to(expr, a)?,
+            TargetKind::Global(k) => {
+                self.emit(Op::GetGlobal { a, k });
+            }
+            TargetKind::Field(object, k) => {
+                let b = self.fetch(object);
+                self.emit(Op::GetField { a, b, k });
+            }
+            TargetKind::Index(object, key) => {
+                let (b, c) = (self.fetch(object), self.fetch(key));
+                self.emit(Op::GetIndex { a, b, c });
+            }
+        }
         Ok(())
     }
 
     fn compound(&mut self, target: &Expr, op: BinOp, value: &Expr) -> Res<()> {
         let top = self.top();
-        let place = self.target(target, false)?;
-        self.position = place.position;
-        let old = match place.kind {
-            TargetKind::Local(_) if op != BinOp::Concat => self.any(target)?,
-            TargetKind::Local(_) => {
-                let a = self.allocate(1)?;
-                self.expr_to(target, a)?;
-                a
-            }
-            TargetKind::Global(k) => {
-                let a = self.allocate(1)?;
-                self.emit(Op::GetGlobal { a, k });
-                a
-            }
-            TargetKind::Field(b, k) => {
-                let a = self.allocate(1)?;
-                self.emit(Op::GetField { a, b, k });
-                a
-            }
-            TargetKind::Index(b, c) => {
-                let a = self.allocate(1)?;
-                self.emit(Op::GetIndex { a, b, c });
-                a
-            }
-        };
+        let place = self.target(target)?;
         if op == BinOp::Concat {
-            // `old` is in the newest register, so the value goes right after.
+            // The old value is in the newest register, so the new one goes right after.
+            let old = self.allocate(1)?;
+            self.load(&place, target, old)?;
             let right = self.allocate(1)?;
             self.expr_to(value, right)?;
             self.position = place.position;
             self.emit(Op::Concat { a: old, b: old, n: 2 });
             self.store(&place, old)?;
         } else {
-            let direct = match place.kind {
-                TargetKind::Local(id) => match self.place(id)? {
-                    Place::Register(register) => Some(register),
-                    _ => None,
-                },
-                _ => None,
+            let direct = self.own_register(&place)?;
+            // A variable of this function is only read when the new value is there.
+            let old = if self.is_own(&place) {
+                self.operand(target)?
+            } else {
+                let register = self.allocate(1)?;
+                self.load(&place, target, register)?;
+                Operand { register, cell: None }
             };
-            let a = match direct {
-                Some(register) => register,
-                None => self.allocate(1)?,
-            };
+            let a = direct.unwrap_or(old.register);
             self.arith(op, a, old, value, target.span.start)?;
             if direct.is_none() {
                 self.store(&place, a)?;
@@ -742,8 +885,8 @@ impl Compiler<'_> {
 
     // --------------------------------------------------------- known values
 
-    /// The value of an expression, if Luau's compiler knows it at level 1. This only has to be right for powers, the one
-    /// operation that gives something else when a value is known. Not covered: fields of constant tables.
+    /// The value of an expression, if Luau's compiler knows it at level 1. A power can give something else when its values
+    /// are known, and an expression whose value is known needs only one register. Not covered: fields of constant tables.
     fn known(&self, expr: &Expr) -> Option<Known> {
         let truthy = |value: &Known| !matches!(value, Known::Nil | Known::Bool(false));
         Some(match &expr.kind {
@@ -815,30 +958,63 @@ impl Compiler<'_> {
 
     /// Evaluates to some register: a local's own, or a new temporary.
     fn any(&mut self, expr: &Expr) -> Res<u8> {
-        if let ExprKind::Local(id) = expr.kind {
-            if let Place::Register(register) = self.place(id)? {
-                return Ok(register);
+        let operand = self.operand(expr)?;
+        Ok(self.fetch(operand))
+    }
+
+    /// Like `any`, for a value that isn't used at once: whatever the code in between changes, it changes too.
+    fn operand(&mut self, expr: &Expr) -> Res<Operand> {
+        if let ExprKind::Local(id) = expr.ungrouped().kind {
+            match self.place(id)? {
+                Place::Register(register) => return Ok(Operand { register, cell: None }),
+                Place::Cell(cell) => return Ok(Operand { register: self.allocate(1)?, cell: Some(cell) }),
+                _ => {}
             }
         }
         let register = self.allocate(1)?;
         self.expr_to(expr, register)?;
-        Ok(register)
+        Ok(Operand { register, cell: None })
     }
 
-    fn arith(&mut self, op: BinOp, a: u8, b: u8, right: &Expr, position: u32) -> Res<()> {
+    fn fetch(&mut self, operand: Operand) -> u8 {
+        if let Some(b) = operand.cell {
+            self.emit(Op::GetCell { a: operand.register, b });
+        }
+        operand.register
+    }
+
+    /// Whether Luau has an own instruction for this key, which then is a part of it.
+    fn is_short_key(&self, key: &Expr) -> bool {
+        if !self.optimize {
+            return matches!(key.kind, ExprKind::Str(_));
+        }
+        match self.known(key) {
+            Some(Known::Str(_)) => true,
+            Some(Known::Number(n)) => (1.0..=256.0).contains(&n) && n.fract() == 0.0,
+            _ => false,
+        }
+    }
+
+    fn arith(&mut self, op: BinOp, a: u8, left: Operand, right: &Expr, position: u32) -> Res<()> {
         let op = arithmetic_op(op).expect("only arithmetic is compiled here");
         let constant = match right.kind {
             // A known exponent can change the result, so it has to be known exactly where Luau knows it.
-            _ if op == Arith::Pow => self.known_number(right),
-            ExprKind::Number(n) => Some(n),
+            _ if self.optimize || op == Arith::Pow => self.known_number(right),
+            ExprKind::Number(n) => {
+                self.line_from = right.span.start;
+                Some(n)
+            }
             _ => None,
         };
         let compiled = match constant {
             Some(n) => {
                 let k = self.constant(ConstantKey::Number(n.to_bits()));
-                Op::ArithK { op, a, b, k }
+                Op::ArithK { op, a, b: self.fetch(left), k }
             }
-            _ => Op::Arith { op, a, b, c: self.any(right)? },
+            _ => {
+                let right = self.operand(right)?;
+                Op::Arith { op, a, b: self.fetch(left), c: self.fetch(right) }
+            }
         };
         self.position = position;
         self.emit(compiled);
@@ -848,7 +1024,21 @@ impl Compiler<'_> {
     /// Evaluates into `dst`, whose old value must no longer be needed unless
     /// `is_single_step` holds for the expression.
     fn expr_to(&mut self, expr: &Expr, dst: u8) -> Res<()> {
-        self.position = expr.span.start;
+        self.go_to(expr.span.start);
+        let has_parts = matches!(
+            expr.kind,
+            ExprKind::Unary(..) | ExprKind::Binary(..) | ExprKind::IfElse(_) | ExprKind::Interp(..)
+        );
+        if let Some(known) = if has_parts && self.optimize { self.known(expr) } else { None } {
+            let op = match known {
+                Known::Nil => Op::LoadNil { a: dst, n: 1 },
+                Known::Bool(value) => Op::LoadBool { a: dst, value },
+                Known::Number(n) => Op::LoadK { a: dst, k: self.constant(ConstantKey::Number(n.to_bits())) },
+                Known::Str(text) => Op::LoadK { a: dst, k: self.constant(ConstantKey::Str(text)) },
+            };
+            self.emit(op);
+            return Ok(());
+        }
         let top = self.top();
         match &expr.kind {
             ExprKind::Nil | ExprKind::Error => {
@@ -891,17 +1081,21 @@ impl Compiler<'_> {
             ExprKind::Field(object, name, span) => {
                 let b = self.any(object)?;
                 let k = self.string(name.as_bytes());
-                self.position = span.start;
+                self.go_to(span.start);
                 self.emit(Op::GetField { a: dst, b, k });
             }
             ExprKind::Index(object, key) => {
-                let b = self.any(object)?;
+                let object = self.operand(object)?;
                 let op = if let ExprKind::Str(s) = &key.kind {
-                    Op::GetField { a: dst, b, k: self.constant(ConstantKey::Str(s.clone())) }
+                    Op::GetField { a: dst, b: self.fetch(object), k: self.constant(ConstantKey::Str(s.clone())) }
                 } else {
-                    Op::GetIndex { a: dst, b, c: self.any(key)? }
+                    let key = self.operand(key)?;
+                    Op::GetIndex { a: dst, b: self.fetch(object), c: self.fetch(key) }
                 };
                 self.position = key.span.start;
+                if self.is_short_key(key) {
+                    self.line_from = key.span.start;
+                }
                 self.emit(op);
             }
             ExprKind::Call(_) => self.call(expr, Some(dst), 1)?,
@@ -950,14 +1144,9 @@ impl Compiler<'_> {
                     parts.push(rest);
                     self.concat(&parts, dst, expr.span.start)?;
                 }
-                BinOp::Pow if self.known_number(expr).is_some() => {
-                    let n = self.known_number(expr).unwrap_or_default();
-                    let k = self.constant(ConstantKey::Number(n.to_bits()));
-                    self.emit(Op::LoadK { a: dst, k });
-                }
                 _ => {
-                    let b = self.any(left)?;
-                    self.arith(*op, dst, b, right, expr.span.start)?;
+                    let left = self.operand(left)?;
+                    self.arith(*op, dst, left, right, expr.span.start)?;
                 }
             },
             ExprKind::IfElse(parts) => {
@@ -1049,15 +1238,16 @@ impl Compiler<'_> {
                     let temps = self.top();
                     let b = self.any(value)?;
                     let k = self.string(name.as_bytes());
-                    self.position = span.start;
+                    self.go_to(span.start);
                     self.emit(Op::SetField { a: dst, b, k });
                     self.f().top = temps;
                 }
                 TableItem::Keyed(key, value) => {
                     let temps = self.top();
-                    let b = self.any(key)?;
-                    let c = self.any(value)?;
-                    self.position = key.span.start;
+                    let position = key.span.start;
+                    let (key, value) = (self.operand(key)?, self.operand(value)?);
+                    self.go_to(position);
+                    let (b, c) = (self.fetch(key), self.fetch(value));
                     self.emit(Op::SetIndex { a: dst, b, c });
                     self.f().top = temps;
                 }
@@ -1096,14 +1286,14 @@ impl Compiler<'_> {
         let a = self.allocate(1)?;
         let object = match &call.method {
             Some(_) => {
-                let object = self.any(&call.func)?;
+                let object = self.operand(&call.func)?;
                 self.f().top = base + 1;
                 self.allocate(1)?;
                 object
             }
             None => {
                 self.expr_to(&call.func, a)?;
-                a
+                Operand { register: a, cell: None }
             }
         };
         let first_arg = self.top();
@@ -1115,11 +1305,15 @@ impl Compiler<'_> {
             // The arguments come first, so an object without the method is noticed only after them.
             Some((name, span)) => {
                 let k = self.string(name.as_bytes());
-                self.position = span.start;
+                self.go_to(span.start);
+                let object = self.fetch(object);
                 self.emit(Op::Method { a, b: object, multi: args == MULTI, k });
                 span.start
             }
-            None => focus(&call.func).start,
+            None => {
+                self.line_from = call.func.span.end;
+                focus(&call.func).start
+            }
         };
         // Room for the results.
         if results != MULTI {
@@ -1181,8 +1375,8 @@ impl Compiler<'_> {
                 left,
                 right,
             ) => {
-                let l = self.any(left)?;
-                let r = self.any(right)?;
+                let (l, r) = (self.operand(left)?, self.operand(right)?);
+                let (l, r) = (self.fetch(l), self.fetch(r));
                 let (cmp, a, b) = match (op, when) {
                     (BinOp::Eq, true) | (BinOp::Ne, false) => (Cmp::Eq, l, r),
                     (BinOp::Eq | BinOp::Ne, _) => (Cmp::Ne, l, r),
@@ -1224,13 +1418,14 @@ fn arithmetic_op(op: BinOp) -> Option<Arith> {
 struct Target {
     kind: TargetKind,
     position: u32,
+    line_from: u32,
 }
 
 enum TargetKind {
     Local(LocalId),
     Global(u32),
-    Field(u8, u32),
-    Index(u8, u8),
+    Field(Operand, u32),
+    Index(Operand, Operand),
 }
 
 /// The part of an expression that an error about it should point at.

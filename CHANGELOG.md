@@ -35,6 +35,7 @@ The version is in the plugin under **Help > Copy details for help**. Everything 
 - **Fixed:** in the very largest games every edit led to a complete check, which took seconds.
 - **Fixed:** on Linux the program could crash, very rarely, when a check ended.
 - **`sharp-luau serve --timings`** shows where the time and the memory of each check go. For whoever works on the checker, or has a game that takes long.
+- **Our Luau interpreter is closer to Luau** (`sharp-luau run`, and the safe calculations). A new test runs random programs in both. It led to corrections for functions that change a variable in the middle of a calculation, line numbers of errors in code over several lines, `coroutine.finally`, `ipairs` with `__index`, and some error messages.
 - **For the tests only:** the crate `cap` 0.1.2 (MIT OR Apache-2.0) counts what the program asks for, because our own code has no `unsafe` to do that. It isn't in the program.
 - **A script that stops in the middle** is shown where its code ends. An empty line or a comment below no longer makes it a new problem.
 - **Several Studio windows at once** no longer mix, and neither do their playtests.

@@ -64,22 +64,23 @@ fn set_native(vm: &mut Vm, table: TableId, name: &'static str, native: Native) -
 
 /// Reading arguments. Positions count from 0 here and from 1 in messages.
 impl Vm {
-    fn function_name(&self) -> &'static str {
+    /// " to 'name'", or nothing for a function that has no name in Luau, such as the iterator of `ipairs`.
+    fn to_function(&self) -> String {
         match self.callee().map(|id| self.heap.functions.get(id)) {
-            Some(Function::Native { name, .. }) => name,
-            _ => "?",
+            Some(Function::Native { name, .. }) if !name.is_empty() => format!(" to '{name}'"),
+            _ => String::new(),
         }
     }
 
     pub(crate) fn arg_error(&mut self, index: usize, message: &str) -> Box<LuaError> {
-        let name = self.function_name();
-        self.error(format!("invalid argument #{} to '{name}' ({message})", index + 1))
+        let to = self.to_function();
+        self.error(format!("invalid argument #{}{to} ({message})", index + 1))
     }
 
     pub(crate) fn type_error(&mut self, args: Args, index: usize, expected: &str) -> Box<LuaError> {
         if index >= args.count {
-            let name = self.function_name();
-            return self.error(format!("missing argument #{} to '{name}' ({expected} expected)", index + 1));
+            let to = self.to_function();
+            return self.error(format!("missing argument #{}{to} ({expected} expected)", index + 1));
         }
         let got = self.describe_type(self.arg(args, index));
         self.arg_error(index, &format!("{expected} expected, got {got}"))

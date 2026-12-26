@@ -308,14 +308,21 @@ impl Heap {
                 self.mark(*value);
             }
         }
+        let mut has_removed_objects = false;
         for (key, value) in table.entries() {
-            if !weak_keys {
+            if value.is_nil() && !matches!(key, Value::Str(_)) {
+                // What is left of a removed key only keeps its place, and not the object.
+                has_removed_objects = true;
+            } else if !weak_keys {
                 self.mark(*key);
             }
             // As in Luau, a value that refers to its own weak key keeps it.
             if !weak_values {
                 self.mark(*value);
             }
+        }
+        if has_removed_objects && !weak_keys && !weak_values {
+            self.weak.push(id);
         }
         *self.tables.get_mut(id) = table;
     }

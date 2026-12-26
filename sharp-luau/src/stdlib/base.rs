@@ -41,12 +41,11 @@ pub(super) fn install(vm: &mut Vm) {
             set_native(vm, globals, name, Native::Plain(function));
         }
     }
-    let step = Function::Native { native: Native::Plain(ipairs_step), name: "ipairs", upvalues: Box::default() };
+    let step = Function::Native { native: Native::Plain(ipairs_step), name: "", upvalues: Box::default() };
     vm.ipairs_step = Some(vm.heap.function(step));
+    let step = Function::Native { native: Native::Plain(next), name: "", upvalues: Box::default() };
+    vm.pairs_step = Some(vm.heap.function(step));
     if is_closed {
-        // "pairs" gives this to a loop. It has no name there.
-        let next = Function::Native { native: Native::Plain(next), name: "next", upvalues: Box::default() };
-        vm.next_function = Some(vm.heap.function(next));
         return;
     }
     let next = set_native(vm, globals, "next", Native::Plain(next));
@@ -206,7 +205,7 @@ pub(super) fn next(vm: &mut Vm, args: Args) -> Res<()> {
     let key = vm.arg(args, 1);
     let table = vm.heap.tables.get(table);
     let Ok(position) = table.position_after(key) else {
-        return Err(vm.error("invalid key to 'next'"));
+        return Err(vm.engine_error("invalid key to 'next'"));
     };
     match table.entry_from(position) {
         Some((_, key, value)) => {
@@ -223,31 +222,28 @@ fn pairs(vm: &mut Vm, args: Args) -> Res<()> {
     if !matches!(table, Value::Table(_)) {
         return Err(vm.type_error(args, 0, "table"));
     }
-    let next = vm.next_function.map_or(Value::Nil, Value::Function);
-    vm.ret(next);
+    let step = vm.pairs_step.map_or(Value::Nil, Value::Function);
+    vm.ret(step);
     vm.ret(table);
     vm.ret(Value::Nil);
     Ok(())
 }
 
 fn ipairs(vm: &mut Vm, args: Args) -> Res<()> {
-    let table = vm.check_any(args, 0)?;
-    if !matches!(table, Value::Table(_) | Value::Userdata(_)) {
-        return Err(vm.type_error(args, 0, "table"));
-    }
+    let table = vm.check_table(args, 0)?;
     let step = vm.ipairs_step.map_or(Value::Nil, Value::Function);
     vm.ret(step);
-    vm.ret(table);
+    vm.ret(Value::Table(table));
     vm.ret_number(0);
     Ok(())
 }
 
 fn ipairs_step(vm: &mut Vm, args: Args) -> Res<()> {
-    let index = vm.check_number(args, 1)? + 1.0;
-    let value = vm.index(vm.arg(args, 0), Value::Number(index))?;
-    if value.is_nil() {
-        vm.ret(Value::Nil);
-    } else {
+    let index = f64::from(vm.check_int(args, 1)?.wrapping_add(1));
+    // As in Luau, `__index` isn't asked.
+    let table = vm.check_table(args, 0)?;
+    let value = vm.raw_get(table, Value::Number(index));
+    if !value.is_nil() {
         vm.ret_number(index);
         vm.ret(value);
     }

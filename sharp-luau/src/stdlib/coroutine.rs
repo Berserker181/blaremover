@@ -1,6 +1,6 @@
 use super::{library, set_native};
 use crate::value::*;
-use crate::vm::{Args, Res, Vm};
+use crate::vm::{Args, Finalization, Res, Vm};
 
 pub(super) fn install(vm: &mut Vm) {
     let table = library(
@@ -38,15 +38,15 @@ fn resume(vm: &mut Vm, args: Args) -> Res<()> {
     let thread = check_thread(vm, args)?;
     let values = vm.args(args)[1..].to_vec();
     let result = vm.resume(thread, &values)?;
-    let result = match result {
-        Ok(values) if vm.heap.threads.get(thread).status == Status::Dead => {
-            finalize(vm, thread, "finished", &values)?.map(|()| values)
+    if vm.heap.threads.get(thread).status == Status::Dead {
+        let waits = match &result {
+            Ok(values) => finalizes(vm, thread, true, "finished", values),
+            Err(error) => finalizes(vm, thread, false, "error", &[*error]),
+        };
+        if waits {
+            return Ok(());
         }
-        Err(error) if vm.heap.threads.get(thread).status == Status::Dead => {
-            Err(finalize(vm, thread, "error", &[error])?.err().unwrap_or(error))
-        }
-        result => result,
-    };
+    }
     match result {
         Ok(values) if !vm.can_return(values.len() as i64 + 1) => return Err(vm.error("too many results to resume")),
         Ok(values) => {
@@ -64,8 +64,7 @@ fn resume(vm: &mut Vm, args: Args) -> Res<()> {
 fn wrap(vm: &mut Vm, args: Args) -> Res<()> {
     let function = vm.check_function(args, 0)?;
     let thread = Value::Thread(vm.new_thread(function));
-    let wrapper =
-        Function::Native { native: Native::Plain(resume_wrapped), name: "wrap", upvalues: Box::new([thread]) };
+    let wrapper = Function::Native { native: Native::Plain(resume_wrapped), name: "", upvalues: Box::new([thread]) };
     let wrapper = vm.heap.function(wrapper);
     vm.ret(Value::Function(wrapper));
     Ok(())
@@ -91,9 +90,10 @@ fn resume_wrapped(vm: &mut Vm, args: Args) -> Res<()> {
             values.into_iter().for_each(|v| vm.ret(v));
             Ok(())
         }
-        Err(Value::Str(id)) => {
+        // Like all of Luau's functions that want a text, this takes a number for one.
+        Err(value @ (Value::Str(_) | Value::Number(_))) => {
             let mut text = vm.where_(1).into_bytes();
-            text.extend_from_slice(vm.heap.bytes(id));
+            text.extend_from_slice(&vm.to_bytes(value)?);
             let id = vm.heap.string(&text);
             Err(vm.error_value(Value::Str(id)))
         }
@@ -138,7 +138,8 @@ fn close(vm: &mut Vm, args: Args) -> Res<()> {
     thread.exec = Default::default();
     let error = match thread.error.take() {
         Some(error) => Some(error),
-        None => finalize(vm, id, "cancelled", &[])?.err(),
+        None if finalizes(vm, id, true, "cancelled", &[]) => return Ok(()),
+        None => None,
     };
     vm.ret(Value::Bool(error.is_none()));
     if let Some(error) = error {
@@ -155,38 +156,18 @@ fn finally(vm: &mut Vm, args: Args) -> Res<()> {
     }
     let thread = vm.heap.threads.get_mut(id);
     if thread.status == Status::Dead {
-        return Err(vm.error("cannot register a finalizer on dead coroutine"));
+        return Err(vm.engine_error("cannot register a finalizer on dead coroutine"));
     }
     thread.finalizers.push(callback);
     Ok(())
 }
 
-/// Runs the callbacks of a coroutine that has ended, the latest one first,
-/// until one fails.
-fn finalize(vm: &mut Vm, id: ThreadId, status: &str, values: &[Value]) -> Res<Result<(), Value>> {
+/// Takes the callbacks of a coroutine that has ended. If there are any, they run before the results are given back.
+fn finalizes(vm: &mut Vm, id: ThreadId, succeeded: bool, ending: &'static str, results: &[Value]) -> bool {
     let callbacks = std::mem::take(&mut vm.heap.threads.get_mut(id).finalizers);
     if callbacks.is_empty() {
-        return Ok(Ok(()));
+        return false;
     }
-    let mut args = vec![Value::Str(vm.heap.string(status.as_bytes()))];
-    args.extend_from_slice(values);
-    let pins = vm.pinned.len();
-    vm.pinned.extend(callbacks.iter().chain(&args));
-    let result = run_callbacks(vm, &callbacks, &args);
-    vm.pinned.truncate(pins);
-    result
-}
-
-fn run_callbacks(vm: &mut Vm, callbacks: &[Value], args: &[Value]) -> Res<Result<(), Value>> {
-    for callback in callbacks.iter().rev() {
-        // In a coroutine of its own, so that an error stops here.
-        let thread = vm.new_thread(*callback);
-        if let Err(error) = vm.resume(thread, args)? {
-            return Ok(Err(error));
-        }
-        if vm.heap.threads.get(thread).status != Status::Dead {
-            return Ok(Err(Value::Str(vm.heap.string(b"attempt to yield in a callback of coroutine.finally"))));
-        }
-    }
-    Ok(Ok(()))
+    vm.finalization = Some(Finalization { succeeded, ending, results: results.to_vec(), callbacks });
+    true
 }
