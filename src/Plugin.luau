@@ -616,7 +616,7 @@ else
 				if session:isEmpty() then
 					scan()
 				end
-				session:setEvents(events)
+				session:setEvents(events, newBreather(SECONDS_PER_STEP))
 				widget.Enabled = true
 				show(`Your playtest had {#events} {if #events == 1 then "problem" else "problems"}.`, "warning")
 			end)

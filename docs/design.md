@@ -282,7 +282,7 @@ Before, `require(script.Parent.Config)` led to every script called Config. Now t
 - **The program lists the ways** that scripts write and that have to exist (`lookups.rs`). It leaves out `FindFirstChild`, `WaitForChild` with a time, what is inside a `pcall`, and every name that any script gives to something or writes as a text.
 - **The plugin follows them** in the game as it is right now (`Ways.luau`), name by name. A name after a point can be a property, so that ends quietly. So does everything that is copied to another place when the game starts, and a name that something in ReplicatedStorage, ServerStorage or the like has.
 - **What is missing goes back as an item** of the rule `missing-thing`, like a check on things. Nothing is checked twice for it. The same mistake is shown once for each script.
-- **It looks again after every change,** also when only a thing in the game got another name.
+- **It looks again after every change,** also when only a thing in the game got another name. It pauses between two names, before and after a check, so that Studio doesn't freeze.
 - **What it can't know:** things that a free model or a script in a package makes under a calculated name. So it is "likely", and says "right now".
 
 ## The panel (2026-12-25)

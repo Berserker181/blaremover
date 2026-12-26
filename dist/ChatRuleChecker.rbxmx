@@ -1787,8 +1787,6 @@ local function sendChanges(self: Session, progress: ((number, number) -> ())?)
 	end
 end
 
--- Asks the program to check everything that was sent, and keeps the answer. What is new stays marked until the
--- person starts the next check.
 -- The names in the scripts that lead nowhere in the game as it is now.
 local function lookForNames(self: Session, step: () -> ()): { any }
 	return Ways.look(self.ways, function(id)
@@ -1800,7 +1798,9 @@ local function lookForNames(self: Session, step: () -> ()): { any }
 	end, step)
 end
 
-local function recheck(self: Session, started: boolean?)
+-- Asks the program to check everything that was sent, and keeps the answer. What is new stays marked until the
+-- person starts the next check. `pause` runs between small pieces of work and may wait.
+local function recheck(self: Session, pause: () -> (), started: boolean?)
 	local function ask(): any
 		local items = table.clone(self.things.items)
 		table.move(self.events, 1, #self.events, #items + 1, items)
@@ -1811,7 +1811,7 @@ local function recheck(self: Session, started: boolean?)
 	self.ways = answer.ways or {}
 	-- Only this side knows what is in the game, and only the program knows the words for a problem. So it is asked a
 	-- second time if something is missing now that wasn't before. For that it doesn't have to check anything again.
-	local missing = lookForNames(self, doNothing)
+	local missing = lookForNames(self, pause)
 	if not Ways.isSame(missing, self.missing) then
 		self.missing = missing
 		answer = ask()
@@ -1893,7 +1893,9 @@ function Session.scan(self: Session, step: (number) -> (), sent: (number, number
 		self.things = Scanner.check(self.watched, self.unreadable, Objects.world(), function()
 			step(#found.known)
 		end)
-		recheck(self, true)
+		recheck(self, function()
+			step(#found.known)
+		end, true)
 	end)
 	if ok then
 		check = old.check
@@ -2047,7 +2049,7 @@ function Session.update(self: Session, changed: { [Instance]: boolean }, step: (
 			self.isStale = true
 		end
 		if self.isStale then
-			recheck(self)
+			recheck(self, pause)
 			updated = true
 		end
 	end)
@@ -2055,7 +2057,7 @@ function Session.update(self: Session, changed: { [Instance]: boolean }, step: (
 end
 
 -- Adds what happened in a playtest to the list. Each playtest replaces the one before.
-function Session.setEvents(self: Session, events: { any })
+function Session.setEvents(self: Session, events: { any }, step: (() -> ())?)
 	-- The first script with each path, and how many there are.
 	local byPath: { [string]: { id: number, count: number } } = {}
 	for id, item in self.known do
@@ -2075,7 +2077,7 @@ function Session.setEvents(self: Session, events: { any })
 		end
 	end
 	self.isStale = true
-	self:update({})
+	self:update({}, step)
 end
 
 -- Checks only what is inside one model, apart from everything else. Used for models that were just added.
@@ -2090,7 +2092,7 @@ function Session.inspect(root: Instance): { any }
 	local ok, problem = pcall(function()
 		sendChanges(one)
 		one.things = Scanner.check(one.watched, one.unreadable, nil, doNothing)
-		recheck(one)
+		recheck(one, doNothing)
 	end)
 	pcall(Program.finish, one.check)
 	if not ok then
@@ -5298,7 +5300,7 @@ else
 				if session:isEmpty() then
 					scan()
 				end
-				session:setEvents(events)
+				session:setEvents(events, newBreather(SECONDS_PER_STEP))
 				widget.Enabled = true
 				show(`Your playtest had {#events} {if #events == 1 then "problem" else "problems"}.`, "warning")
 			end)

@@ -741,7 +741,6 @@ elseif marker then
 				local fine, problem = pcall(session.update, session, { [one] = true }, newBreather(SECONDS_PER_QUIET_STEP))
 				local edit, editFrame = os.clock() - started, longest
 				Program.check = ask
-				connection:Disconnect()
 				assert(fine, problem)
 				assert(work, "the edit wasn't checked")
 				print(string.format("CRC EDIT %d scripts: one edit %d ms, of these %.1f ms in the program, longest frame %d ms; %d changed, %d checked, %d kept", session.scripts, edit * 1000, work.milliseconds, editFrame * 1000, work.changed, work.checked, work.reused))
@@ -752,20 +751,29 @@ elseif marker then
 				assert(work.milliseconds < size[2] / 20 + 50, `the program took {work.milliseconds} ms for one edit`)
 				-- The new setting. A Model has no "Touched", so here every script has a wrong name: more can't happen.
 				session:setLooksForNames(true)
-				started = os.clock()
-				session:update({}, newBreather(SECONDS_PER_QUIET_STEP))
-				local turnedOn = os.clock() - started
-				started = os.clock()
-				session:update({}, newBreather(SECONDS_PER_QUIET_STEP))
-				local again = os.clock() - started
+				task.wait(1)
+				local function look(changed: { [Instance]: boolean }): (number, number)
+					longest = 0
+					started = os.clock()
+					session:update(changed, newBreather(SECONDS_PER_QUIET_STEP))
+					local passed = os.clock() - started
+					task.wait() -- What was done last only counts with the next frame.
+					return passed, longest
+				end
+				local turnedOn, turnedOnFrame = look({})
+				local again, againFrame = look({})
+				one.Source ..= "\nprint(2)"
+				local typed, typedFrame = look({ [one] = true })
+				connection:Disconnect()
 				local missing = 0
 				for _, finding in session.findings do
 					if finding.rule == "missing-thing" then missing += 1 end
 				end
 				session:setLooksForNames(false)
-				print(string.format("CRC NAMES %d scripts: %d wrong names in %d ms, a quiet look %d ms", session.scripts, missing, turnedOn * 1000, again * 1000))
+				print(string.format("CRC NAMES %d scripts: %d wrong names in %d ms, longest frame %d ms; a quiet look %d ms, longest frame %d ms; one edit %d ms, longest frame %d ms", session.scripts, missing, turnedOn * 1000, turnedOnFrame * 1000, again * 1000, againFrame * 1000, typed * 1000, typedFrame * 1000))
 				assert(missing >= size[2], `only {missing} wrong names in {session.scripts} scripts`)
 				assert(turnedOn < size[2] / 1000 + 1, `looking for names took {turnedOn} s`)
+				assert(math.max(turnedOnFrame, againFrame, typedFrame) < 0.2, "Studio was frozen while it looked for names")
 				folder:Destroy()
 				task.wait(1)
 				settingsStore.values.watch = true

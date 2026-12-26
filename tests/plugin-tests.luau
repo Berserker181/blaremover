@@ -1931,6 +1931,44 @@ do
 		finish(studio)
 	end)
 
+	test("performance", "looking for names after a check can pause between any two of them", function()
+		local studio = start(nil, function(studio, s)
+			for index = 1, 40 do
+				studio.new("Script", "S" .. index, s.ServerScriptService, { Source = `workspace.Door{index}.Anchored = true` })
+			end
+		end)
+		local session = studio.modules.session
+		session:setLooksForNames(true)
+		-- How many chances to pause there were after the program's first answer.
+		local function chances(work: (() -> ()) -> ()): number
+			local count, asked = 0, false
+			local ask = studio.modules.Program.check
+			studio.modules.Program.check = function(...)
+				local answer = ask(...)
+				asked = true
+				return answer
+			end
+			local done = false
+			studio.globals.task.spawn(function()
+				work(function() count += if asked then 1 else 0 end)
+				done = true
+			end)
+			studio.wait(60)
+			studio.modules.Program.check = ask
+			equal(done, true)
+			equal(#session.findings >= 40, true)
+			return count
+		end
+		equal(chances(function(step) session:scan(step, function() end) end) >= 40, true, "a complete check")
+		equal(chances(function(step)
+			local one = studio.services.ServerScriptService:FindFirstChild("S1")
+			one.Source ..= "\nprint(1)"
+			session:update({ [one] = true }, step)
+		end) >= 40, true, "one edit")
+		equal(chances(function(step) session:setEvents({}, step) end) >= 40, true, "after a playtest")
+		finish(studio)
+	end)
+
 	-- Finding the right problem ------------------------------------------------------------------------------------------------------
 
 	test("user interface", "problems that can be fixed have their own filter", function()
