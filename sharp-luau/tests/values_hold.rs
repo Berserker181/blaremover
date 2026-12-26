@@ -120,7 +120,7 @@ impl Writer {
         if self.has_tables && self.random.below(3) > 0 {
             return match self.random.below(if simple { 5 } else { 9 }) {
                 0..=3 => self.name(),
-                4 => format!("{}.{}", self.name(), self.random.one(&["a", "b"])),
+                4 => format!("{}{}", self.name(), self.random.one(&["[1]", ".a", ".b"])),
                 5 | 6 => format!("{{ a = {} }}", self.value(depth - 1)),
                 7 => format!("({} or {})", self.name(), self.name()),
                 _ => format!("(if maybe() then {} else {})", self.name(), self.name()),
@@ -131,7 +131,7 @@ impl Writer {
             3 => self.random.one(&["'a'", "'b'", "'1'", "'x'", "''"]).into(),
             4 => self.random.one(&["nil", "true", "false", "math.huge", "nil"]).into(),
             5..=8 => self.name(),
-            9 | 10 => format!("{}.{}", self.name(), self.random.one(&["a", "b"])),
+            9 | 10 => format!("{}{}", self.name(), self.random.one(&["[1]", ".a", ".b"])),
             11 => format!("{}[{}]", self.name(), self.random.one(&["1", "2", "'a'"])),
             12 | 13 => "unknown()".into(),
             14 | 15 => format!("{{ a = {}, b = {} }}", self.value(depth - 1), self.value(depth - 1)),
@@ -168,7 +168,7 @@ impl Writer {
             0..=2 => self.random.one(&["0", "1", "2", "3", "-1", "0.5", "10"]).into(),
             3 => self.random.one(&["'a'", "'b'", "'1'", "nil", "true"]).into(),
             4..=7 => self.name(),
-            8 => format!("{}.{}", self.name(), self.random.one(&["a", "b"])),
+            8 => format!("{}{}", self.name(), self.random.one(&["[1]", ".a", ".b"])),
             9..=12 => {
                 let op = self.random.one(&["+", "-", "*", "/", "%", "+", "..", "^"]);
                 format!("({} {op} {})", self.plain(depth - 1), self.plain(depth - 1))
@@ -193,7 +193,7 @@ impl Writer {
     fn library(&mut self, depth: usize) -> String {
         let depth = depth.saturating_sub(1);
         let (one, two) = (self.plain(depth), self.plain(0));
-        match self.random.below(18) {
+        match self.random.below(22) {
             0 | 1 => format!("tonumber({one})"),
             2 => format!("tostring({one})"),
             3 => format!("type({one})"),
@@ -210,6 +210,10 @@ impl Writer {
             14 => format!("table.find({{ 1, 2, 'a' }}, {two})"),
             15 => format!("table.pack({one}, {two})"),
             16 => format!("table.clone({one})"),
+            17 => format!("table.create(3, {one})"),
+            18 => "table.create(2)".into(),
+            19 => format!("('a b'):split({two})"),
+            20 => "string.split('a,b', ',')".into(),
             _ => format!("(string.gsub('banana', 'a', {two}))"),
         }
     }
@@ -296,8 +300,8 @@ impl Writer {
         }
         match self.random.below(3) {
             0 => {
-                let field = self.random.one(&["a", "b"]);
-                self.line(&format!("if type({name}) == 'table' then check({place}, {name}.{field}) end"));
+                let field = self.random.one(if self.has_help { &["[1]", ".a", "[2]"] } else { &[".a", ".b"] });
+                self.line(&format!("if type({name}) == 'table' then check({place}, {name}{field}) end"));
             }
             _ => self.line(&format!("check({place}, {name})")),
         }
@@ -333,6 +337,15 @@ impl Writer {
                 self.line(&text);
                 return self.names.extend([one, two]);
             }
+        }
+        if self.has_help && self.random.below(6) == 0 {
+            let (name, other) = (self.name(), self.value(1));
+            let text = match self.random.below(4) {
+                0 | 1 => format!("if type({name}) == 'table' then table.insert({name}, {other}) end"),
+                2 => format!("if type({name}) == 'table' then table.clear({name}) end"),
+                _ => format!("if type({name}) == 'table' then {name}[1] = {other} end"),
+            };
+            return self.assign(&text);
         }
         let mut choice = self.random.below(if self.depth > 4 { 14 } else { 30 });
         if self.has_tables && self.random.below(3) == 0 {

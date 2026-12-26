@@ -162,7 +162,10 @@ impl<'t> Acts<'t> {
             ExprKind::Group(inner) | ExprKind::Let(_, inner) => self.can_hold(inner),
             ExprKind::Binary(BinOp::And | BinOp::Or, a, b) => self.can_hold(a) || self.can_hold(b),
             ExprKind::IfElse(parts) => self.can_hold(&parts[1]) || self.can_hold(&parts[2]),
-            ExprKind::Call(call) => call.method.is_none() && matches!(call.func.kind, ExprKind::Local(_)),
+            ExprKind::Call(call) => {
+                let is_own = call.method.is_none() && matches!(call.func.kind, ExprKind::Local(_));
+                is_own || self.has_calls && is_library(call)
+            }
             _ => false,
         }
     }
