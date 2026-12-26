@@ -9,6 +9,14 @@ const DATA: &str = include_str!("../data/roblox.txt");
 
 /// Each has exactly one error. The code, and a part of the message.
 const FAILS: &[(&str, &str)] = &[
+    // Asked for nil, so it doesn't matter what else it could be.
+    (
+        "game:GetService('Players').PlayerAdded:Connect(function(p) local s = p:FindFirstChild('s') if s == nil then s.Name = 's' end end)",
+        "'s' is always nil here",
+    ),
+    ("local s = workspace:FindFirstChildOfClass('Folder') if s == nil then s.Name = 's' end", "'s' is always nil here"),
+    ("local s = workspace:FindFirstChildWhichIsA('Folder') if s == nil then s.Name = 's' end", "'s' is always nil here"),
+    ("local s = workspace.PrimaryPart if s == nil then s.Name = 's' end", "'s' is always nil here"),
     // What a method gives back.
     ("for _, p in game:GetService('Players'):GetPlayers() do p:Kik() end", "did you mean 'Kick'"),
     ("for _, p in ipairs(game:GetService('Players'):GetPlayers()) do p:Kik() end", "did you mean 'Kick'"),

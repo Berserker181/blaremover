@@ -136,10 +136,14 @@ impl Linter<'_> {
             ExprKind::Group(inner) => self.infer(inner),
             ExprKind::Local(id) => match self.facts[*id].ty {
                 Type::Unknown => self.type_here(expr),
-                Type::Object(class, false) => match self.type_here(expr) {
+                Type::Object(class, is_exact) => match self.type_here(expr) {
+                    // After "if one == nil".
+                    Type::Nil => Type::Nil,
                     // After "if one:IsA('Model')" it is more than an Instance.
-                    Type::Object(here, is_exact) if self.api.inherits(here, class) => Type::Object(here, is_exact),
-                    _ => Type::Object(class, false),
+                    Type::Object(here, is_here_exact) if !is_exact && self.api.inherits(here, class) => {
+                        Type::Object(here, is_here_exact)
+                    }
+                    _ => Type::Object(class, is_exact),
                 },
                 ty => ty,
             },
