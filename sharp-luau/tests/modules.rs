@@ -153,6 +153,49 @@ fn what_somebody_can_change_stays_unknown() {
     }
 }
 
+/// In a table that contains itself, everything has more than one way to it.
+#[test]
+fn a_module_that_contains_itself_can_change_through_that() {
+    let main = format!("{REQUIRE}{BAD}");
+    let found = |config: &str, other: &str| {
+        let other = format!("{REQUIRE}{other}");
+        stops(&[
+            ("ReplicatedStorage.Config", config),
+            ("ServerScriptService.Main", &main),
+            ("ServerScriptService.Other", &other),
+        ])
+    };
+    let itself = "local Config = { Speed = 1, Inner = {} } Config.Me = Config Config.Inner.Me = Config return Config";
+    for other in [
+        "Config.Me.Speed = {}",
+        "Config.Me.Me.Speed = {}",
+        "Config.Inner.Me.Speed = {}",
+        "for _, one in Config do if type(one) == 'table' then one.Speed = {} end end",
+        "someone(Config.Me)",
+        "someone(Config.Inner)",
+        "for _, one in Config.Me do someone(one) end",
+    ] {
+        let found = found(itself, other);
+        assert!(found.is_empty(), "{other}: {found:?}");
+    }
+    for config in [
+        "local Config = { Speed = 1 } Config.Me = Config Config.Me.Speed = {} return Config",
+        "local Config = { Speed = 1 } Config[x] = Config Config.Me.Speed = {} return Config",
+        "local Config = { Speed = 1 } Config.Me = Config function Config.f() Config.Me.Speed = {} end return Config",
+        "local Config = { Speed = 1 } Config.Me = Config someone(Config.Me) return Config",
+        "local Config = { Speed = 1 } Config.Me = { Config } Config.Me[1].Speed = {} return Config",
+        "local Config = { Speed = 1 } Config.Me = { [x] = Config } Config.Me[x].Speed = {} return Config",
+    ] {
+        let found = found(config, "");
+        assert!(found.is_empty(), "{config}: {found:?}");
+    }
+    // "M.__index = M" is in many modules, and says nothing against what is in there.
+    let class = "local Config = { Speed = 1 } Config.__index = Config return Config";
+    for other in ["", "Config.Other = {}", "print(Config.__index.Speed)", "Config.__index = {}"] {
+        assert_eq!(found(class, other), [format!("Main:2 {NUMBER}")], "{other}");
+    }
+}
+
 #[test]
 fn what_does_not_matter_changes_nothing() {
     let main = format!("{REQUIRE}{BAD}");

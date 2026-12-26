@@ -25,6 +25,7 @@ The version is in the plugin under **Help > Copy details for help**. Everything 
 - **New, and still an experiment: the checker works out safe calculations.** Small pieces such as `string.upper("axe")`, or a function that only calculates, run in the checker's own Luau interpreter, closed off from everything. Your scripts never run.
 - **Values from other scripts count.** If `Config.Items` has no `Bow`, then `Config.Items.Bow.Price` is shown in every script that uses it, and goes away as soon as you correct one of the two.
 - **Settings > Find more mistakes** turns this off, or chooses between Fast, Balanced and Deep.
+- **Fixed:** in a module whose table contains itself (`M.Me = M`), a change through `M.Me.Speed` now counts as a change of `M.Speed`.
 - **Joints with a name of your own** no longer give the warning about the new avatars of 2027. Neither do scripts that go by the names of R6 joints, which stay as they are.
 - **A load that is checked in another function** no longer counts as never checked.
 - **Two new hints for `sharp-luau check`:** `ImplicitReturn` (a function returns something on one path and nothing on another) and `ImpossibleCondition` (the answer is always the same).

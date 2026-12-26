@@ -237,12 +237,34 @@ pub struct Offer {
     pub touches: Vec<(usize, Path, Act)>,
     /// What it reads of them.
     pub reads: Vec<(usize, Path)>,
+    /// Where the table that it gives is in itself, as after "M.__index = M".
+    pub selves: Vec<Path>,
     /// The names of all fields that it writes, of whatever table, as [`Name::print`] and sorted.
     pub writes: Box<[u64]>,
     /// It has a module without knowing which, and changes it or gives it to somebody.
     pub is_loader: bool,
     /// It writes fields with any names into a module, and nobody knows into which.
     pub is_wild: bool,
+}
+
+/// The same thing done to a table that contains itself at `inner`, seen from its start. Nothing if that is another
+/// part of it. Without an act, something is only read.
+pub fn through_itself<'p>(
+    inner: &[Option<Name>],
+    path: &'p [Option<Name>],
+    act: Option<Act>,
+) -> Option<(&'p [Option<Name>], Option<Act>)> {
+    let is_same = |(a, b): (&Option<Name>, &Option<Name>)| a.is_none() || b.is_none() || a == b;
+    if !inner.iter().zip(path).all(is_same) {
+        return None;
+    }
+    match act {
+        // Another value in its place changes nothing in the table.
+        Some(Act::Writes) if path.len() <= inner.len() => None,
+        // Somebody has something that it is in.
+        Some(_) if path.len() < inner.len() => Some((&[], Some(Act::Leaks))),
+        _ => path.get(inner.len()..).map(|rest| (rest, act)),
+    }
 }
 
 /// What is known about the modules that a script requires, by the places of the calls.
@@ -263,6 +285,8 @@ enum Node<'t> {
     Function(&'t Function),
     Table(Vec<(Name, u32, Node<'t>)>, bool, u32),
     Module(usize),
+    /// The whole table that the module gives.
+    Own,
     /// It can be anything.
     Open,
 }
@@ -363,6 +387,7 @@ pub fn offer(source: &[u8], parsed: &Parsed, script: usize) -> Offer {
         needs: look.needs,
         touches: look.touches,
         reads: look.reads,
+        selves: look.selves,
         writes: prints(&look.writes),
         is_loader: look.is_loader,
         is_wild: look.is_wild,
@@ -417,6 +442,10 @@ struct Look<'t> {
     own_reads: Vec<Path>,
     /// The modules that were in there at some time.
     inner: Vec<usize>,
+    /// Where it was in itself at some time.
+    selves: Vec<Path>,
+    /// What it gets while the module loads.
+    own_writes: Vec<(Path, u32)>,
     /// What can happen to that at any time. It counts after everything that happens while the module loads.
     later: Vec<(Path, Act, u32)>,
     needs: Vec<Need>,
@@ -440,6 +469,8 @@ impl<'t> Look<'t> {
             node: None,
             own_reads: Vec::new(),
             inner: Vec::new(),
+            selves: Vec::new(),
+            own_writes: Vec::new(),
             later: Vec::new(),
             needs: Vec::new(),
             touches: Vec::new(),
@@ -480,6 +511,7 @@ impl<'t> Look<'t> {
 
     fn last_node(&mut self) -> Option<Node<'t>> {
         let mut node = self.node.take()?;
+        self.follow_itself();
         for (path, act, at) in &std::mem::take(&mut self.later) {
             self.touch_inner(&node, path, *act);
             match act {
@@ -488,6 +520,25 @@ impl<'t> Look<'t> {
             }
         }
         Some(node).filter(|node| !matches!(node, Node::Open))
+    }
+
+    /// If the table is in itself, "M.Me.Speed = 1" writes "M.Speed".
+    fn follow_itself(&mut self) {
+        if self.selves.is_empty() {
+            return;
+        }
+        let writes = std::mem::take(&mut self.own_writes).into_iter().map(|(path, at)| (path, Act::Writes, at));
+        let mut open: Vec<(Path, Act, u32)> = writes.chain(self.later.iter().cloned()).collect();
+        while let Some((path, act, at)) = open.pop() {
+            for inner in &self.selves {
+                let Some((rest, Some(act))) = through_itself(inner, &path, Some(act)) else { continue };
+                let one = (rest.to_vec(), act, at);
+                if !self.later.contains(&one) {
+                    self.later.push(one.clone());
+                    open.push(one);
+                }
+            }
+        }
     }
 
     fn block(&mut self, block: &'t Block, is_top: bool) {
@@ -600,6 +651,7 @@ impl<'t> Look<'t> {
         match &value.ungrouped().kind {
             ExprKind::Table(items) if items.len() <= MANY && depth < DEEP => {
                 let (mut fields, mut is_whole, mut count) = (Vec::<(Name, u32, Node)>::new(), true, 0.0);
+                let mut has_own = false;
                 for (at, item) in items.iter().enumerate() {
                     let (name, value) = match item {
                         TableItem::Positional(value) => {
@@ -619,11 +671,18 @@ impl<'t> Look<'t> {
                             fields.retain(|(other, ..)| *other != name);
                             fields.push((name, value.span.start, node));
                         }
-                        None => is_whole = false,
+                        None => {
+                            node.each_self(&mut Path::new(), &mut |_| has_own = true);
+                            is_whole = false;
+                        }
                     }
                 }
                 if !is_whole {
                     // The field without a known name may be any of them.
+                    fields.iter().for_each(|(_, _, node)| node.each_self(&mut Path::new(), &mut |_| has_own = true));
+                    if has_own {
+                        self.later.push((Path::new(), Act::Leaks, value.span.start));
+                    }
                     fields.clear();
                 }
                 Node::Table(fields, is_whole, value.span.start)
@@ -639,7 +698,7 @@ impl<'t> Look<'t> {
                     Node::Module(need)
                 }
                 // "M.__index = M" is in many modules.
-                Some((Root::Own, path)) if path.is_empty() => Node::Open,
+                Some((Root::Own, path)) if path.is_empty() => Node::Own,
                 _ => {
                     self.value(value, How::Leaks);
                     Node::Value(value)
@@ -656,11 +715,15 @@ impl<'t> Look<'t> {
             Some((Root::Need(need), path)) => self.touch(need, path, Act::Writes),
             Some((Root::Own, path)) => {
                 let at = target.span.start;
+                if let Some(node) = &node {
+                    node.each_self(&mut path.clone(), &mut |path| self.selves.push(path));
+                }
                 match (node, self.node.take()) {
                     (Some(node), Some(mut own)) if is_top => {
                         self.touch_inner(&own, &path, Act::Writes);
                         own.put(&path, at, node);
                         self.node = Some(own);
+                        self.own_writes.push((path, at));
                     }
                     (_, own) => {
                         self.node = own;
@@ -867,7 +930,7 @@ impl<'t> Node<'t> {
         match self {
             Self::Value(expr) => tell(expr),
             Self::Table(fields, ..) => fields.iter().for_each(|(_, _, node)| node.each_value(tell)),
-            Self::Function(_) | Self::Module(_) | Self::Open => {}
+            Self::Function(_) | Self::Module(_) | Self::Own | Self::Open => {}
         }
     }
 
@@ -875,6 +938,21 @@ impl<'t> Node<'t> {
         match self {
             Self::Module(need) => tell(*need),
             Self::Table(fields, ..) => fields.iter().for_each(|(_, _, node)| node.each_module(tell)),
+            _ => {}
+        }
+    }
+
+    /// Tells where the whole table is in here. `path` leads here.
+    fn each_self(&self, path: &mut Path, tell: &mut dyn FnMut(Path)) {
+        match self {
+            Self::Own => tell(path.clone()),
+            Self::Table(fields, ..) => {
+                for (name, _, node) in fields {
+                    path.push(Some(name.clone()));
+                    node.each_self(path, tell);
+                    path.pop();
+                }
+            }
             _ => {}
         }
     }
@@ -973,7 +1051,7 @@ impl<'t> Make<'t> {
             Node::Value(expr) => self.value(expr),
             Node::Function(function) => self.function(function.id),
             Node::Module(need) => Gift::Module(*need),
-            Node::Open => Gift::ANYTHING,
+            Node::Own | Node::Open => Gift::ANYTHING,
             Node::Table(fields, is_whole, at) => {
                 let fields = fields
                     .iter()

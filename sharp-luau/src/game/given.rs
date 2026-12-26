@@ -16,7 +16,7 @@ use super::util::Set;
 use super::weigh::{weigh, weighs_nothing, Seen, Weigh};
 use super::Mistake;
 use crate::budget::Budget;
-use crate::gives::{Act, Field, Gift, Gifts, Imports, Name, Need, Offer, Place, Snippet};
+use crate::gives::{through_itself, Act, Field, Gift, Gifts, Imports, Name, Need, Offer, Place, Snippet};
 use crate::possible::{ANY, FUNCTION};
 use crate::room::Mode;
 
@@ -255,6 +255,9 @@ impl<'g> All<'g> {
                 return;
             }
             let Some(gift) = &self.givers[module].offer.gift else { continue };
+            for inner in &self.givers[module].offer.selves {
+                open.extend(through_itself(inner, path, act).map(|(path, act)| (module, path, act)));
+            }
             match act {
                 Some(act) => self.touches[module].push((path, act)),
                 None => self.reads[module].push(path),
@@ -502,7 +505,7 @@ weigh!(Slot { linked, meant } given);
 weigh!(Meant { maybe } is_certain);
 weigh!(Linked { result } print);
 weigh!(Result { mistakes, gift });
-weigh!(Offer { gift, needs, touches, reads, writes } is_loader, is_wild);
+weigh!(Offer { gift, needs, touches, reads, selves, writes } is_loader, is_wild);
 weigh!(Need { steps, at } base, is_certain);
 weigh!(Gifts { fields } is_open, place, has_modules, has_readers, print);
 weigh!(Field { gift } place);
