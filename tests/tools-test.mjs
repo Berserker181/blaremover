@@ -12,6 +12,7 @@ import { makeCase, operations, simpler, text } from "./agreement/cases.mjs";
 import { Comparison, explanation, group, kindOfDifference, random } from "./agreement/compare.mjs";
 import { AREAS, makeProgram } from "./agreement/programs.mjs";
 import { ENOUGH, list, verified } from "./agreement/allowed.mjs";
+import { damage, readCases, summary } from "./ulua/compare.mjs";
 import { exeProblem, sha256, sourceHash } from "./exe.mjs";
 import { changes, releaseProblem, version } from "./release.mjs";
 
@@ -141,6 +142,24 @@ test("the comparison with official Luau is incomplete without it", () => {
 	const { status, stdout } = run(["tests/run.mjs", "agreement", "--rounds", "10"], { LUAU_CONFORMANCE: join(folder, "missing") });
 	assert.equal(status, 3, stdout);
 	assert.match(stdout, /NOT RUN/);
+});
+
+test("the comparison of the parsers damages scripts the same way each time, and counts who is right", () => {
+	const source = "local a = 1\nlocal b = f(a, 2)\nprint(a + b)\n";
+	const all = Array.from({ length: 100 }, (_, seed) => damage(source, seed));
+	assert.deepEqual(all, Array.from({ length: 100 }, (_, seed) => damage(source, seed)));
+	assert.ok(new Set(all).size > 30, "many kinds of damage");
+	const cases = readCases("-- note\n--- one\nprint(1)\n--- two\n@brackets 2\n");
+	assert.deepEqual(cases, [["one", "print(1)\n"], ["two", "print(((1)))\n"]]);
+
+	const [fine, broken] = [{ state: "fine", line: 0, words: "" }, { state: "broken", line: 3, words: "no" }];
+	const says = (judge, ours, ulua, both) => ({ judge, ours, ulua, both });
+	const found = summary(new Map([["same", says(broken, broken, broken, broken)], ["hidden", says(broken, broken, fine, fine)], ["new", says(fine, fine, broken, broken)], ["limit", says({ ...broken, state: "limit" }, fine, broken, fine)], ["bytes", says(fine, fine, { ...fine, state: "unknown", line: -1 }, fine)]]), (path) => path);
+	const names = (list) => found[list].map(({ script }) => script);
+	assert.deepEqual([found.valid, found.broken], [2, 3]);
+	assert.deepEqual([names("hidden"), names("newlyWrong"), names("onlyUluaRight"), names("bothWrong")], [["hidden"], ["new"], ["limit"], []]);
+	assert.deepEqual(names("onlyOursRight"), ["hidden", "new", "bytes"]);
+	assert.deepEqual(found.ulua, { validCalledBroken: 1, brokenCalledValid: 1, unknown: 1, sameLine: 2, sameWords: 2 });
 });
 
 test("a Studio run without Studio is not a success", { skip: process.platform === "win32" }, () => {

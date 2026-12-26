@@ -1,5 +1,5 @@
 // Runs one kind of test and says exactly what was tested and what was not.
-// Usage: node tests/run.mjs <quick|full|studio|conformance|agreement|programs|sequences|random|accuracy|bench|overnight|ci> [options]
+// Usage: node tests/run.mjs <quick|full|studio|conformance|agreement|programs|ulua|sequences|random|accuracy|bench|overnight|ci> [options]
 // docs/testing.md explains each one. Reports and the output of every step go to test-results/.
 //
 // The status is 0 only if everything that was asked for ran and passed, 1 if something failed, and 3 if nothing failed
@@ -26,8 +26,8 @@ const { positionals, values: options } = parseArgs({
 	allowPositionals: true,
 	options: {
 		only: { type: "string" }, // conformance: the scripts to run
-		rounds: { type: "string" }, // random: how many damaged scripts; agreement, programs: how many random cases; sequences: how many
-		seed: { type: "string" }, // random, agreement, programs, sequences: the first one
+		rounds: { type: "string" }, // random: how many damaged scripts; agreement, programs, ulua: how many random cases; sequences: how many
+		seed: { type: "string" }, // random, agreement, programs, ulua, sequences: the first one
 		save: { type: "boolean", default: false }, // agreement: record again what official Luau gives for the examples
 		hours: { type: "string", default: "8" }, // overnight
 		large: { type: "boolean", default: false }, // bench: also 10,000 and 20,000 scripts
@@ -241,6 +241,43 @@ async function allAgreement() {
 	await randomPrograms(programsFor(rounds), seed);
 }
 
+/** The option `ulua`: its tests, and that the program doesn't have it unless somebody asks for it. */
+async function ulua(args = ["--lib", "--test", "ulua"]) {
+	const what = args.length ? "the option ulua" : "all Rust tests with the option ulua";
+	const tested = await cargoTest(what, ["--features", "ulua", ...args], { ignored: HAVE_THEIR_OWN_STEP });
+	const name = "nothing of ulua is in the usual program";
+	const { status, stdout, stderr } = spawnSync("cargo", ["tree", "--locked", "--target", "all", "--edges", "normal", "--prefix", "none"], { cwd: rust, encoding: "utf8" });
+	const found = stdout?.split("\n").filter((line) => /ulua|luaur/i.test(line)) ?? [];
+	const problem = status !== 0 ? stderr : found.length ? `found ${found.join(", ")}` : null;
+	return note(name, problem ? "FAILED" : "passed", problem) && tested;
+}
+
+/** Which scripts official Luau, our parser and Ulua's can read: tests/ulua/compare.mjs. */
+async function readers(rounds, seed) {
+	const name = "scripts that each parser can read";
+	const { problem, program } = await officialLuau();
+	if (problem) return note(name, "NOT RUN", problem);
+	const luau = join(program, "..");
+	const target = process.env.CARGO_TARGET_DIR ?? join(rust, "target");
+	const judge = join(target, "luau-judge");
+	const parts = ["compiler", "bytecode", "ast", "common"];
+	const includes = ["Ast", "Common", "Compiler", "Bytecode"].map((part) => `-I${join(luau, part, "include")}`);
+	const built = await step("build the judge", "c++", ["-O2", "-std=c++17", ...includes, join(root, "tests/ulua/judge.cpp"), ...parts.map((part) => join(luau, `build/release/libluau${part}.a`)), "-o", judge]);
+	if (!built || !(await step("build both parsers", "cargo", ["build", "--release", "--features", "ulua", "--example", "readers"]))) return false;
+	const { projects, problems } = openProjects();
+	if (problems.length) note("get the public projects", "NOT RUN", problems.join("\n"));
+	const list = join(results, "logs", "ulua-scripts.txt");
+	writeFileSync(list, projects.flatMap(({ folder, scripts }) => scripts.map((script) => `${join(folder, script)}\n`)).join(""));
+	const report = join(results, "logs", "ulua-readers.json");
+	rmSync(report, { force: true });
+	return node(name, "tests/ulua/compare.mjs", ["--judge", judge, "--readers", join(target, "release/examples/readers"), "--report", report, "--failures", failures, "--luau", luau, "--list", list, "--rounds", `${rounds}`, "--seed", `${seed}`], {
+		look(output, result) {
+			result.readers = JSON.parse(readFileSync(report, "utf8"));
+			result.said = output.trim();
+		},
+	});
+}
+
 const accuracy = () =>
 	cargoTest("labelled examples and games", ["--test", "accuracy", "--", "--nocapture"], {
 		look(output, result) {
@@ -257,15 +294,21 @@ const accuracy = () =>
 		},
 	});
 
-/** What the checks say about public projects, next to what people think of it. */
-async function publicProjects() {
-	const name = "public projects";
+/** The public projects that everybody may look at, downloaded once. */
+function openProjects() {
 	const problems = [];
 	const projects = readProjects().filter(({ set }) => set === "open").flatMap((project) => {
 		const { problem, ...got } = fetchProject(project);
 		if (problem) problems.push(problem);
 		return problem ? [] : [{ name: project.name, ...got }];
 	});
+	return { projects, problems };
+}
+
+/** What the checks say about public projects, next to what people think of it. */
+async function publicProjects() {
+	const name = "public projects";
+	const { projects, problems } = openProjects();
 	if (problems.length) note("get the public projects", "NOT RUN", problems.join("\n"));
 	if (!projects.length) return [];
 	const findings = findingsOf(projects);
@@ -554,6 +597,7 @@ async function leavable(name, work) {
 async function style() {
 	await step("Rust formatting", "cargo", ["fmt", "--check"]);
 	await step("Rust warnings", "cargo", ["clippy", "--release", "--all-targets", "--test", "conformance", "--", "-D", "warnings"]);
+	await step("Rust warnings with the option ulua", "cargo", ["clippy", "--release", "--features", "ulua", "--lib", "--test", "ulua", "--example", "readers", "--", "-D", "warnings"]);
 }
 
 function machine() {
@@ -570,6 +614,7 @@ function committed() {
 async function ci() {
 	await style();
 	await full();
+	await ulua();
 	committed();
 }
 
@@ -618,6 +663,7 @@ const suites = {
 	agreement: allAgreement,
 	programs: () => randomPrograms(Number(options.rounds ?? 40_000), Number(options.seed ?? Math.floor(Date.now() / 1000))),
 	random: () => random(Number(options.rounds ?? 60_000), Number(options.seed ?? Math.floor(Date.now() / 1000))),
+	ulua: async () => void ((await ulua([])) && (await readers(Number(options.rounds ?? 25_000), Number(options.seed ?? Math.floor(Date.now() / 1000))))),
 	sequences: () => sequences(Number(options.rounds ?? 10_000), Number(options.seed ?? Math.floor(Date.now() / 1000))),
 	accuracy: wholeAccuracy,
 	bench,

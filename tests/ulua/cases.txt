@@ -1,0 +1,128 @@
+-- Newer or unusual parts of the language, for compare.mjs. Each case begins with "--- " and its name.
+--- if local
+if local part = workspace:FindFirstChild("Part") then print(part) end
+--- if local with a second condition
+if local part = find(); part.Anchored then print(part) end
+--- if local in brackets
+if (local part = find()) then print(part) end
+--- elseif local
+if a then b() elseif local c = d() then print(c) end
+--- if local with a type
+if local part: Part? = find() then print(part) end
+--- while local
+while local line = read() do print(line) end
+--- if const
+if const part = find() then print(part) end
+--- if local as a value
+local name = if local part = find() then part.Name else "none"
+--- a script that begins with byte order mark
+@bom
+--- const
+const limit = 5 print(limit)
+--- const function
+const function add(a, b) return a + b end print(add(1, 2))
+--- a changed const
+const limit = 5 limit = 6
+--- export a value
+export local limit = 5
+--- export a function
+export function add(a, b) return a + b end
+--- export a type
+export type Item = { name: string, price: number? }
+--- type function
+type function pair(t) return types.newtable() end
+--- read and write in types
+type Item = { read name: string, write price: number }
+--- two indexers in one type
+type Bag = { [string]: number, [number]: string }
+--- two types in a list
+type Pair = { number, string }
+--- a list with a field
+type Bag = { Name: string, number }
+--- a comma after the type of a list
+type List = { number, }
+--- fields in brackets
+type Item = { ["Name"]: string, ["Price"]: number, [string]: any }
+--- a list that is only read
+type List = { read number }
+--- attributes
+@native local function f() end
+--- attributes with values
+@[deprecated { reason = "old" }] local function f() end
+--- an attribute that doesn't exist
+@fast local function f() end
+--- a type for generic calls
+local list = make<<number>>(1)
+--- continue
+for i = 1, 3 do if i == 2 then continue end print(i) end
+--- continue as a name
+local continue = 5 print(continue)
+--- compound assignment
+local a = 1 a += 1 a //= 2 a ..= "x"
+--- text with values
+print(`{1 + 1} and {"two"}`)
+--- text with an empty value
+print(`{}`)
+--- numbers
+print(0b1010, 0x_FF, 1_000, 1e-3, .5, 5.)
+--- a wrong number
+print(0b12)
+--- whole numbers
+print(5i)
+--- a wrong escape
+print("\xZZ")
+--- unfinished text
+print("abc
+--- unfinished comment
+--[[ abc
+--- a class
+class Point
+	public x: number
+	function length(self) return self.x end
+end
+--- break outside of a loop
+break
+--- continue outside of a loop
+do continue end
+--- varargs outside
+local function f() return ... end
+--- return in the middle
+return 1 print(2)
+--- goto
+goto done
+--- integer division
+print(7 // 2)
+--- C operators
+print(1 & 2)
+--- not equal in another language
+if a != b then end
+--- plus plus
+local a = 1 a++
+--- a wrong assignment
+if a = 1 then end
+--- a function call as a target
+f() = 1
+--- a long attribute list
+@[native, checked] function f() end
+--- a type pack
+type Call<T...> = (T...) -> (number, ...string)
+--- a wrong optional type
+local x: number?? = 1
+--- typeof
+type T = typeof(print)
+--- cast
+local x = (y :: any) :: number
+--- a function with 201 variables
+@locals 201
+--- a function with 200 variables
+@locals 200
+--- a function with 201 variables that nothing uses
+@unused 201
+--- a function that uses 201 variables of another one
+@upvalues 201
+--- 1100 brackets
+@brackets 1100
+--- 900 brackets
+@brackets 900
+--- a script with 300 values in a call
+@values 300

@@ -123,6 +123,7 @@ These replace anything above that says otherwise.
 - **A playtest is another copy of the game,** with its own copy of the plugin. That copy leaves errors and wrong spawns with the program (`/report`), and the copy in the editor picks them up (`/reports`). Studio starts the game's scripts before the plugins, so the first errors come from the output (`LogService:GetLogHistory`). The player's copy can't send requests, so it tells the server's copy through a `RemoteEvent` that only the playtest has. Each event has a time, because an older playtest can leave some behind.
 - **Presets are saved searches that come with the plugin.** Both are the same kind of table, so a preset is a few words in `Report.PRESETS`.
 - **`if local` and `while local`** are read like any other code.
+- **`export local`, `export const` and `export function`** are read since December 2026, when they were a beta of Studio. Other scripts can call such a function and change what is in such a table, so neither counts as only used here (`Local.is_exported`). What another script gets from them isn't followed yet: it is unknown.
 - **Left out on purpose:** templates for building things. The plugin reads a game and changes script text, nothing else. Undo steps aren't kept after Studio closes, because the scripts may have changed in the meantime.
 
 ## Protocol 4 (2026-12-25)
@@ -358,3 +359,27 @@ Before, `require(script.Parent.Config)` led to every script called Config. Now t
 - `sharp-luau/tests/sequences.rs`: long random work, where each check in part has to say the same as a complete one
 - `sharp-luau/tests/server.rs`: the connection, and who may use it
 - [testing.md](testing.md): the tests of the plugin, in the stand-in for Studio and in the real one
+
+## A second parser as an option: Ulua (2026-12-26)
+
+[Ulua](https://github.com/webc-site/ulua) is a Rust port of Roblox's own Luau. With the feature `ulua` the program asks its parser about each script that ours can't read (`sharp-luau/src/ulua.rs`). The usual program doesn't contain it, and `ci` makes sure of that.
+
+`node tests/run.mjs ulua` lets three readers read the same scripts, with official Luau 0.751 as the judge. The results for Ulua 0.1.7:
+
+| Scripts | How many | Ours wrong | Ulua wrong |
+|---|---|---|---|
+| Of 60 public projects | 10,430 | 0 | 0 |
+| The same, damaged at random | 25,000 | 0 | 0 |
+| Luau's own tests | 804 | 0 | 38, and 2 that it can't read |
+| The same, damaged at random | 25,000 | 0 | 391 |
+| Written by hand, rare things only | 62 | 4 | 11 |
+
+"Wrong" is a valid script that is called broken, or the other way round. What Ulua gets wrong is nearly always newer syntax: `if local`, `while local`, `export local`.
+
+- **It stays off.** Official Luau agreed with ours wherever Ulua didn't, apart from two rare cases by hand. The only gain is that nearly all mistakes are described in Studio's own words, and ours are for about half.
+- **What it costs:** the Windows program is a tenth larger. The time of a check doesn't change, because few scripts are broken.
+- **What speaks against it:** Miri, the tool that looks for wrong use of memory in Rust, reports a mistake in its parser, and its packages come without the text of a licence.
+- **Its type checker stays out.** It crashed or panicked on 17 of 3,000 public scripts, and official Luau on none.
+- **Look again** when there is a version after 0.1.7: change the number in Cargo.toml and run the comparison. A test in `sharp-luau/tests/ulua.rs` fails as soon as Ulua reads `if local`.
+
+The comparison was worth more than the option: it showed about twenty kinds of wrong types that our own parser had let through, and that `export local` was called broken. Known differences of ours that are left: a byte order mark at the start is allowed, 201 variables are too many even if nothing uses some of them, and nothing is said about more than 200 variables of outer functions or 255 values in a call.

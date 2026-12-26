@@ -16,6 +16,7 @@ builds the plugin and runs every test that doesn't need Studio. It is the same a
 | `conformance` | Luau's official scripts. `--only "calls gc"` runs some of them | 2 s |
 | `agreement` | Our interpreter against official Luau: 20,000 expressions, 155 examples, 331,252 results at special numbers, 100,000 random expressions, and 10,000 random programs. `--rounds N --seed N` | 1 min, and 2 min to build Luau once |
 | `programs` | Only the random programs of `agreement`, and more of them: 40,000. `--rounds N --seed N` | 1 min |
+| `ulua` | The option `ulua`: all Rust tests with it, and which scripts official Luau, our parser and Ulua's can read. Public projects, Luau's own scripts, and 25,000 damaged ones of each. `--rounds N --seed N` | 20 s, and 4 min for the tests |
 | `sequences` | Random work in one to three made-up windows: edits, new names, moves, models, undo, circles, broken text, restarts, late and lost messages. After each part, what the program says after checking only the changes has to be the same as from a program that was just started. 10,000 sequences. `--rounds N --seed N` | 2 min |
 | `random` | 1,000 such sequences, 10,000 random scripts and 30,000 random functions that really run in our interpreter, random clicks and edits in the plugin, random changes in the labelled games, 60,000 damaged scripts, and 15,000 damaged official ones. `--rounds N --seed N` | 2 min |
 | `accuracy` | How often each rule is right and what it misses: labelled examples and games, and 55 public projects that are downloaded once. See [tests/accuracy](../tests/accuracy/README.md) | 10 s, the first time some minutes |
@@ -82,6 +83,18 @@ how often each operation was used, and names what was used rarely or not at all.
 
 `cargo test --test agreement` checks the examples against the recorded results, without official Luau.
 
+### Our parser against official Luau
+
+    node tests/run.mjs ulua
+
+compares what counts as a broken script: official Luau is the judge (`tests/ulua/judge.cpp`), and our parser and the one
+of Ulua are measured. It fails if the option `ulua` hides a mistake or calls a valid script broken. Everything else is
+counted, and `test-results/logs/ulua-readers.json` lists each script about which somebody is wrong. Damaged ones are
+kept in `test-results/failures/`. After a change to `parser.rs`, run it with a `--seed` that nobody used before, and look
+at "ours". Newer or rare syntax goes into `tests/ulua/cases.txt`.
+
+`ci` only runs the few tests of the option itself, and makes sure that the usual program has nothing of Ulua.
+
 ### Roblox's names, for a new version of Studio
 
     git clone --depth 1 https://github.com/Roblox/creator-docs ../creator-docs
@@ -137,6 +150,7 @@ Studio's. It refuses to run while another checker runs.
 | `sharp-luau/tools/roblox_data_test.py` | The program that makes `data/roblox.txt`, with two small lists. `tools-test.mjs` starts it |
 | `sharp-luau/tests/names.rs` | The names that saved settings and other programs depend on, in `tests/stable-names.json` |
 | `tests/agreement/` | Cases for comparing our interpreter with official Luau |
+| `sharp-luau/tests/ulua.rs`, `tests/ulua/` | The option `ulua`, and the comparison of the parsers with official Luau |
 | `tests/tools-test.mjs` | The programs that count and judge the other tests |
 
 A new test goes next to its likes: `test(kind, name, body)`. Write it first, and see it fail.
