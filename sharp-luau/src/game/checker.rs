@@ -3,7 +3,7 @@
 use super::facts::{self, At, Call, File, Harm, Id, Key, Listener, Need, Step, Text, OWN};
 use super::follow::{Seen, World};
 use super::learn::{kept, note_saves, record_flows, stored, Guards};
-use super::parse::{Func, Parsed};
+use super::parse::{Func, Name, Parsed};
 use super::rules;
 use super::side::Side;
 use super::timings::{self, Part};
@@ -11,6 +11,7 @@ use super::token::Kind;
 use super::trace::{own, trace, Harmed};
 use super::util::{self, add, has_any, is_player_name, Set};
 use super::whole::Ask;
+use std::cell::LazyCell;
 
 /// A change to the text of a script. `start` and `end` are bytes.
 #[derive(Clone, Debug)]
@@ -706,9 +707,43 @@ impl<'a> Checking<'_, 'a> {
         matches!(p.code(open - 1), "FindFirstChild" | "WaitForChild") && p.text(open + 1).is_some_and(is_own)
     }
 
+    /// Is this script only about R6 avatars? Their joints have names of their own, and stay as they are. A script that
+    /// also says a name of an R15 avatar is about both.
+    fn is_only_for_r6(p: &Parsed) -> bool {
+        let is_r6 =
+            |name: &str| matches!(name, "Left Shoulder" | "Right Shoulder" | "Left Hip" | "Right Hip" | "RootJoint");
+        let is_r15 = |name: &str| {
+            let part = name.trim_start_matches("Left").trim_start_matches("Right");
+            matches!(name, "R15" | "UpperTorso" | "LowerTorso" | "Waist" | "Root")
+                || (part != name && matches!(part, "Shoulder" | "Elbow" | "Wrist" | "Hip" | "Knee" | "Ankle"))
+                || matches!(part, "UpperArm" | "LowerArm" | "Hand" | "UpperLeg" | "LowerLeg" | "Foot")
+        };
+        let mut words = (1..=p.size()).map(|index| p.text(index).unwrap_or_else(|| p.code(index)));
+        let mut r6 = false;
+        !words.any(|word| {
+            r6 |= is_r6(word);
+            is_r15(word)
+        }) && r6
+    }
+
+    /// Is the joint in `joint:IsA("Motor6D")` found by its name? Or is it one of `named`, whose name the script asks for?
+    /// If not, the script means every joint.
+    fn goes_by_name(&self, joint: At, named: &Set<Name<'a>>) -> bool {
+        let p = self.p;
+        let is_found = || {
+            let open = p.assigned.get(p.name(joint)).and_then(|value| p.open_of(value.last));
+            open.is_some_and(|open| matches!(p.code(open - 1), "FindFirstChild" | "WaitForChild"))
+        };
+        p.is_name(joint) && !p.is_part(joint) && (named.contains(&p.name(joint)) || is_found())
+    }
+
     fn check_old(&mut self) {
         let _timer = timings::part(Part::Old);
         let p = self.p;
+        let only_r6 = LazyCell::new(|| Self::is_only_for_r6(p));
+        let named: LazyCell<Set<Name>, _> = LazyCell::new(|| {
+            (1..=p.size()).filter(|at| p.code(at + 1) == "." && p.code(at + 2) == "Name").map(|at| p.name(at)).collect()
+        });
         let later = |name: &str, line: u32| Problem {
             todo: Some(rules::later_todo(name).into()),
             ..Problem::new("may-2027", line)
@@ -725,6 +760,7 @@ impl<'a> Checking<'_, 'a> {
                     if matches!(finder, "IsA" | "FindFirstChildOfClass" | "FindFirstChildWhichIsA")
                         && !knows_new
                         && !(finder == "IsA" && self.is_own_joint(index - 4))
+                        && !(finder == "IsA" && *only_r6 && self.goes_by_name(index - 4, &named))
                     {
                         self.report(Problem::new("feb-2027", line));
                     }
@@ -748,7 +784,9 @@ impl<'a> Checking<'_, 'a> {
                     self.report(Problem { edits: vec![edit], ..Problem::new("blank-filter", line) });
                 }
                 ("C0" | "C1", ".") if p.code(index + 1) == "=" => {
-                    if is_avatar_joint(p.code(index - 2)) || p.name_ending(index - 2).is_some_and(is_avatar_joint) {
+                    let is_joint =
+                        is_avatar_joint(p.code(index - 2)) || p.name_ending(index - 2).is_some_and(is_avatar_joint);
+                    if is_joint && !*only_r6 {
                         self.report(Problem::new("feb-2027", line));
                     }
                 }

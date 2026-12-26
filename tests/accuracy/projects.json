@@ -404,7 +404,7 @@
 		"repo": "TheSalzu/Hotshot-OpenSource",
 		"commit": "5f9544428940ac7dd19c601748d4902b0e7432d9",
 		"licence": "MIT",
-		"set": "reserved",
+		"set": "open",
 		"about": "game: survival with a revolver",
 		"scripts": 1137,
 		"sha256": "b8f8bc8834b6b7c3e50ab7a4f40f947c9b62658af4d74224f6c26e71fe1f7a48"
@@ -414,7 +414,7 @@
 		"repo": "niconexeder/Project-Ability-Codex",
 		"commit": "661850ca70381ab6313f21c21a128794109605df",
 		"licence": "Apache-2.0",
-		"set": "reserved",
+		"set": "open",
 		"about": "game: fights with abilities",
 		"scripts": 879,
 		"sha256": "b1e483e2afeb0b4be6a5d8d049ba29436ddfad97473b84828a83406fa0b5bdf4"
@@ -424,7 +424,7 @@
 		"repo": "Gorzoomer/space-base-odyssey",
 		"commit": "00fde53be0a2a86534e2148f29ded0501e466a37",
 		"licence": "Apache-2.0",
-		"set": "reserved",
+		"set": "open",
 		"about": "game: a mission trainer for several players",
 		"scripts": 99,
 		"sha256": "b9176913e5c41c919301bb657078a663155fb9e6adb8da2feada2c6918432c69"
@@ -434,7 +434,7 @@
 		"repo": "JehanzebAli11/worldsmith",
 		"commit": "892a6ec7929e5c89ef47457a1fdb7f056498ca0f",
 		"licence": "Apache-2.0",
-		"set": "reserved",
+		"set": "open",
 		"about": "game: rooms that get repaired",
 		"scripts": 872,
 		"sha256": "7f0d9852a60bb71909ac065d2dd785addf547ad6328744a6386fa0c2a2fe1a4e"
@@ -444,9 +444,59 @@
 		"repo": "JonahLederman/ROBLOX-Obstacle-Tower",
 		"commit": "7c793b0193484c6539d0247d7207d2d2c49ef8b7",
 		"licence": "Apache-2.0",
-		"set": "reserved",
+		"set": "open",
 		"about": "game: an obstacle course",
 		"scripts": 29,
 		"sha256": "9c21cebe1994eba8a7d01bd2783359f7107ca6d5d51b34347592618bab484fe7"
+	},
+	{
+		"name": "paintball-insanity",
+		"repo": "Devon-ODell/paintball-insanity",
+		"commit": "a40bb82027e7522a17053a78511a5beadb9ca27a",
+		"licence": "Apache-2.0",
+		"set": "reserved",
+		"about": "game: a shooter with paint",
+		"scripts": 184,
+		"sha256": "8579b5ff61f8c96296f748c38177ac9c4868f1206fd6c7b47965b569aace5621"
+	},
+	{
+		"name": "bocchi-upgrade-tree",
+		"repo": "evilbocchi/bocchi-upgrade-tree",
+		"commit": "b623927ebe50d876c4c048aad9f217e3617348f9",
+		"licence": "MIT",
+		"set": "reserved",
+		"about": "game: upgrades in a tree",
+		"scripts": 159,
+		"sha256": "e0d51fe31782f604d4e1811196fbefdaa5223f0e28eb1224d6f02d3b6eb860c4"
+	},
+	{
+		"name": "karma",
+		"repo": "sstangkh73/Karma",
+		"commit": "dd2a6e1ee6a569b1c8944dd5b1baf80eda5eece8",
+		"licence": "MIT",
+		"set": "reserved",
+		"about": "game: horror",
+		"scripts": 56,
+		"sha256": "d9a8254598e9bd9919bd4757702bfc6a73735f412c5599c53f351705ff4dbc98"
+	},
+	{
+		"name": "minigolf",
+		"repo": "ThatRandomMaker/Roblox-Minigolf",
+		"commit": "c5a057f03a60ceb8d8875bc4827ef98a30e99808",
+		"licence": "Apache-2.0",
+		"set": "reserved",
+		"about": "game: minigolf",
+		"scripts": 53,
+		"sha256": "992e2f9df86c5a301ab06df1406147b124eaba64ba7459458e4782bf9a9b77d7"
+	},
+	{
+		"name": "barish-bash",
+		"repo": "wolwisher/barish-bash",
+		"commit": "0e9fe307fd520198bc786c25c381791b5cd564ab",
+		"licence": "MIT",
+		"set": "reserved",
+		"about": "game: surviving a flood",
+		"scripts": 65,
+		"sha256": "e4836fcce5cc3429a15b0c6ff41ee972f59d373475fad5b7a4595fea023894a8"
 	}
 ]

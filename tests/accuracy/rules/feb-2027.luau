@@ -25,3 +25,35 @@ for _, part in workspace.Rig:GetDescendants() do
 		part:Destroy()
 	end
 end
+--@@ quiet: joints that only R6 avatars have
+local torso = workspace.Rig:WaitForChild("Torso")
+local neck = torso:FindFirstChild("Neck")
+neck.C0 = CFrame.Angles(0, 0.1, 0)
+local turns = { ["Left Hip"] = 1, ["Right Hip"] = 2 }
+for _, part in workspace.Rig:GetDescendants() do
+	if part:IsA("Motor6D") and turns[part.Name] then
+		part:Destroy()
+	end
+end
+--@@ still: one R6 joint, and then every joint of any avatar
+local hip = workspace.Shopkeeper.Torso:FindFirstChild("Left Hip")
+print(hip)
+for _, part in workspace.Rig:GetDescendants() do
+	if part:IsA("Motor6D") then
+		part:Destroy()
+	end
+end
+--@@ still: joints of both kinds of avatars
+local names = { "Left Hip", "LeftHip" }
+for _, part in workspace.Rig:GetDescendants() do
+	if part:IsA("Motor6D") and table.find(names, part.Name) then
+		part:Destroy()
+	end
+end
+--@@ still: asks which kind of avatar it is
+local names = if workspace.Rig.Humanoid.RigType == Enum.HumanoidRigType.R15 then {} else { "Left Hip" }
+for _, part in workspace.Rig:GetDescendants() do
+	if part:IsA("Motor6D") then
+		print(names, part)
+	end
+end

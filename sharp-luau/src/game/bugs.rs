@@ -100,10 +100,28 @@ impl<'a> Checking<'_, 'a> {
         vec![Edit { start: from.start(), end: to.end(), line: from.line, old, text }]
     }
 
-    /// Is the name `ok` never looked at again after `from`, in the function around `inside`?
-    fn is_ignored(&self, ok: &str, from: At, inside: At) -> bool {
-        let last = self.p.enclosing(inside).map_or(self.p.size(), |func| func.last);
-        !(from..=last).any(|at| self.p.code(at) == ok)
+    /// Does nothing look at the name at `ok`, which says since `from` if something worked? A variable from further out
+    /// can be looked at anywhere in the script.
+    fn is_ignored(&self, ok: At, from: At, inside: At) -> bool {
+        let p = self.p;
+        if p.code(ok) != "_" && p.code(ok - 1) != "local" {
+            return !(1..=p.size()).any(|at| p.name(at) == p.name(ok) && !self.is_set_at(at));
+        }
+        let last = p.enclosing(inside).map_or(p.size(), |func| func.last);
+        !(from..=last).any(|at| p.code(at) == p.code(ok))
+    }
+
+    /// Does the name at `index` only get a value there, as in "local ok, data" or "ok, data = ..."?
+    fn is_set_at(&self, index: At) -> bool {
+        let p = self.p;
+        let (mut first, mut last) = (index, index);
+        while p.code(first - 1) == "," && p.is_name(first - 2) {
+            first -= 2;
+        }
+        while p.code(last + 1) == "," && p.is_name(last + 2) {
+            last += 2;
+        }
+        p.code(first - 1) == "local" || (p.code(last + 1) == "=" && p.starts_statement(first))
     }
 
     /// "local ok, data = pcall(...)" where ok is never looked at again.
@@ -116,7 +134,7 @@ impl<'a> Checking<'_, 'a> {
             && p.is_name(back - 2)
             && p.code(back - 3) == ","
             && p.is_name(back - 4)
-            && self.is_ignored(p.code(back - 4), close, back)
+            && self.is_ignored(back - 4, close, back)
         {
             self.report(Problem::new("ignored-load-error", p.line(back)));
         }
@@ -212,8 +230,9 @@ impl<'a> Checking<'_, 'a> {
                 Some(func) => world.surely_has(super::trace::own(func), facts::LOADS),
                 None => world.call_surely_has(&p.call_at(given.range.last), facts::LOADS, OWN),
             };
-            let ok = p.code(first - 4);
-            if catches && loads() && (ok == "_" || self.is_ignored(ok, p.end_of(given.index + 1), given.index)) {
+            let ok = first - 4;
+            if catches && loads() && (p.code(ok) == "_" || self.is_ignored(ok, p.end_of(given.index + 1), given.index))
+            {
                 self.report(Problem::new("ignored-load-error", p.line(given.index)));
             }
         }

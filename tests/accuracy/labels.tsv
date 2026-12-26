@@ -7,6 +7,27 @@
 #   cause of a false alarm: check not seen, name guess, wrong side, wrong module, value replaced, library or other
 #   note
 # A label only counts for findings that somebody has seen: those are in judged.tsv.
+ability-codex	feb-2027	src.server.specs.Gerson:28	wrong	other	the joint of the game's own hammer, which stays
+hotshot	feb-2027	src.ReplicatedStorage.Modules.Utils.Scaler:36	unsure		nothing says which models it is for
+hotshot	client-delete	*	wrong	value replaced	deletes a chat channel that the server just made
+hotshot	unfiltered-text	src.ReplicatedStorage.Modules.Guns.Server.GunShootingController:246	wrong	other	the id of the player who was hit, not a text
+obstacle-tower	client-amount	*	wrong	check not seen	only for two people whose ids are in a list, and checked
+cmdr	unprotected-save	*	wrong	check not seen	the dispatcher runs every command in xpcall
+ability-codex	unprotected-save	~keyPath	wrong	check not seen	the dispatcher of Cmdr runs every command in xpcall
+hotshot	unprotected-save	~keyPath	wrong	check not seen	the dispatcher of Cmdr runs every command in xpcall
+ability-codex	failing-line	src.shared.packages.Bridge.Codec:422	right		CFrame has no such function
+ability-codex	failing-line	src.shared.packages.Crane.Utils:*	right		nothing gives Copy a value
+hotshot	missing-function	*	right		the module has no Ban and no Unban
+hotshot	broken-script	*	right		the last bracket is missing
+worldsmith	broken-script	runner.templates.p0_controller:*	right		a template that a tool fills in: Roblox can not run it as it is
+worldsmith	broken-script	runner.templates.p0_controller_v1:*	right		a template that a tool fills in: Roblox can not run it as it is
+worldsmith	broken-script	runner.templates.p0_controller_v2:*	right		a template that a tool fills in: Roblox can not run it as it is
+worldsmith	broken-script	runner.templates.p0_controller_v3:*	right		a template that a tool fills in: Roblox can not run it as it is
+worldsmith	broken-script	~local NONCE	unsure		one of 98 copies of the templates above, which would count the same thing again and again
+worldsmith	broken-script	*	right		a template that a tool fills in: Roblox can not run it as it is
+worldsmith	failing-line	grammar.templates.footer:*	wrong	other	a tool puts this text behind another that sets the name
+ability-codex	dead-branch	*	right		nothing gives this variable another value
+hotshot	dead-branch	*	right		the function always gives false
 jojo-stand-legacy	feb-2027	src.clientchar.Ragdoll:10	right		every joint of the avatar
 jojo-stand-legacy	feb-2027	*	wrong	other	the game's own joint, which stays a Motor6D
 jojo-stand-legacy	free-item	*	right		takes an item of any other player, who isn't asked
@@ -33,6 +54,7 @@ fusion	hidden-code	~getfenv	wrong	library	a test asks for "it" and "expect" by t
 *	hidden-code	~LoadAsset	right		loads something from outside the game
 *	hidden-code	~setfenv(1	unsure		the names in this script come from somewhere else, here openly
 *	hidden-code	~getfenv(1	unsure		the names in this script come from somewhere else, here openly
+adonis	failing-line	MainModule.Client.UI.Default.Music:*	right		visualiser never gets a value, so asking it for its Sound fails
 adonis	hidden-code	~require(7679952474)	right		loads something from outside the game
 adonis	hidden-code	~require(580330877)	right		loads something from outside the game
 adonis	hidden-code	~require(data.Backup)	right		loads something from outside the game
