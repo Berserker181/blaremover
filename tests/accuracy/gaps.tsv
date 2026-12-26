@@ -13,5 +13,4 @@ validation/oop-inventory	wrong-call	ServerScriptService.Backpacks:25	missed
 validation/oop-inventory	missing-function	ServerScriptService.Backpacks:34	missed
 validation/procedural-terrain	failing-line	ServerScriptService.Terrain.Count:2	missed
 validation/procedural-terrain	failing-line	ServerScriptService.Terrain.Count:3	missed
-validation/procedural-terrain	freezing-loop	ServerScriptService.Terrain.Smooth:2	missed
 validation/shop-marketplace	client-amount	ServerScriptService.Market:36	false alarm

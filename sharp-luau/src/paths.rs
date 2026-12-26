@@ -148,9 +148,15 @@ pub enum Given<'t> {
     Nothing,
     /// There are more variables than values, so this one is nil.
     Missing,
-    Function,
-    Number,
-    /// A further result of a call, or what a loop goes through.
+    Function(FunctionId),
+    /// A further result of the last value, which can have several. The first one is number 0.
+    Further(&'t Expr, usize),
+    /// `x += value`
+    Adds(BinOp, &'t Expr),
+    /// What a loop counts through: the first and the last number, and the step.
+    Counted(&'t Expr, &'t Expr, Option<&'t Expr>),
+    /// The first thing that a loop gives, which is never nil inside the loop.
+    Looped,
     Unknown,
 }
 
@@ -163,6 +169,8 @@ pub struct Code<'t> {
     pub given: Vec<Given<'t>>,
     /// For each of [`Paths::tests`], the new variable of "if local x = f() then".
     pub lets: Vec<Option<LocalId>>,
+    /// The values of each "return", and the spot where they are given. Sorted by the spots.
+    pub returns: Vec<(u32, &'t [Expr])>,
 }
 
 impl Paths {
@@ -322,15 +330,16 @@ struct Builder<'t> {
 }
 
 /// The function that is being walked through.
-struct Walk {
+struct Walk<'t> {
     number: u32,
     spots: Vec<Spot>,
     ways: Vec<Way>,
     /// The loops around the current place, with what leaves them and what goes on with the next round.
     loops: Vec<(Loose, Loose)>,
+    returns: Vec<(u32, &'t [Expr])>,
 }
 
-impl Walk {
+impl<'t> Walk<'t> {
     fn here(&self) -> u32 {
         self.spots.len() as u32 - 1
     }
@@ -365,7 +374,8 @@ impl<'t> Builder<'t> {
         let number = self.all.functions.len() as u32;
         self.all.functions.push(Route { start, end, id: func.id as u32, parent, in_place, ..Route::default() });
         let loops = self.all.loops.len();
-        let mut walk = Walk { number, spots: vec![Spot { at: start }], ways: Vec::new(), loops: Vec::new() };
+        let mut walk =
+            Walk { number, spots: vec![Spot { at: start }], ways: Vec::new(), loops: Vec::new(), returns: Vec::new() };
         self.block(&mut walk, &func.body);
         let on = walk.on();
         walk.lead(vec![on], ENDS);
@@ -391,16 +401,17 @@ impl<'t> Builder<'t> {
             (one.first, one.last) = (one.first + first, one.last + first);
         }
         self.all.open.extend(walk.ways.iter().map(|way| reached[(way.from - first) as usize] && !way.is_past()));
+        self.code.returns.extend(walk.returns.iter().map(|(spot, values)| (first + spot, *values)));
         self.all.spots.append(&mut walk.spots);
         self.all.reached.append(&mut reached);
         self.all.ways.append(&mut walk.ways);
     }
 
-    fn block(&mut self, walk: &mut Walk, block: &'t Block) {
+    fn block(&mut self, walk: &mut Walk<'t>, block: &'t Block) {
         block.stats.iter().for_each(|stat| self.stat(walk, stat));
     }
 
-    fn stat(&mut self, walk: &mut Walk, stat: &'t Stat) {
+    fn stat(&mut self, walk: &mut Walk<'t>, stat: &'t Stat) {
         let Span { start, end } = stat.span;
         match &stat.kind {
             StatKind::If { arms, otherwise } => {
@@ -450,10 +461,16 @@ impl<'t> Builder<'t> {
                 // Each round begins with looking whether there is one.
                 let (one, first) = self.enter(walk, stat.span, begins);
                 let mut values = Vec::new();
+                let mut is_first = true;
                 stat.parts(&mut |part| match part {
                     Part::Expr(value) => values.push(value),
                     Part::Declares(id) => {
-                        let given = if is_count { Given::Number } else { Given::Unknown };
+                        let given = match values[..] {
+                            [from, to, ..] if is_count => Given::Counted(from, to, values.get(2).copied()),
+                            _ if is_first => Given::Looped,
+                            _ => Given::Unknown,
+                        };
+                        is_first = false;
                         self.change(walk, Span { start, end: begins }, id, &values, given, false);
                     }
                     _ => {}
@@ -469,6 +486,7 @@ impl<'t> Builder<'t> {
             }
             StatKind::Return(values) => {
                 values.iter().for_each(|value| self.value(walk, value));
+                walk.returns.push((walk.here(), values));
                 walk.leave(ENDS, end);
             }
             StatKind::Break | StatKind::Continue => {
@@ -483,7 +501,7 @@ impl<'t> Builder<'t> {
     }
 
     /// Begins a loop. Gives its number, and the spot that every round begins with.
-    fn enter(&mut self, walk: &mut Walk, span: Span, at: u32) -> (usize, u32) {
+    fn enter(&mut self, walk: &mut Walk<'t>, span: Span, at: u32) -> (usize, u32) {
         let on = walk.on();
         walk.open(at, vec![on]);
         walk.loops.push(Default::default());
@@ -491,7 +509,7 @@ impl<'t> Builder<'t> {
         self.all.loops.push(Loop { start: span.start, end: span.end, function: walk.number, first, last: first });
         (self.all.loops.len() - 1, first)
     }
-    fn close(&mut self, walk: &mut Walk, one: usize, at: u32, after: Loose) {
+    fn close(&mut self, walk: &mut Walk<'t>, one: usize, at: u32, after: Loose) {
         walk.open(at, after);
         let here = walk.here();
         walk.lead(vec![(self.all.loops[one].first, PAST)], here);
@@ -499,7 +517,7 @@ impl<'t> Builder<'t> {
     }
 
     /// A statement that goes on with the next one.
-    fn plain(&mut self, walk: &mut Walk, stat: &'t Stat) {
+    fn plain(&mut self, walk: &mut Walk<'t>, stat: &'t Stat) {
         // The value for each target. The last one can be a call that gives several.
         let (values_of, count): (&[Expr], usize) = match &stat.kind {
             StatKind::Local { vars, values } => (values, vars.len()),
@@ -534,20 +552,23 @@ impl<'t> Builder<'t> {
             if let (true, Some(value), false) = (is_new, values_of.get(place), self.ast.locals[id].assigned()) {
                 self.values[id] = Some(value);
             }
-            let is_function = matches!(stat.kind, StatKind::LocalFunction { .. } | StatKind::Function { .. });
-            let is_fixed = is_function || value.is_none_or(is_fixed);
-            let adds = matches!(stat.kind, StatKind::Compound { .. });
-            let values: Vec<&Expr> = value.into_iter().collect();
-            let given = match (values.first(), values_of.is_empty()) {
-                _ if is_function => Given::Function,
-                _ if adds => Given::Unknown,
-                (Some(value), _) if place < values_of.len() => Given::Value(value),
-                (Some(_), _) => Given::Unknown,
-                (None, true) => Given::Nothing,
-                (None, false) => Given::Missing,
+            let function = match &stat.kind {
+                StatKind::LocalFunction { func, .. } | StatKind::Function { func, .. } => Some(func.id),
+                _ => None,
             };
-            self.change(walk, stat.span, id, &values, given, is_fixed && !adds);
-            if adds {
+            let is_fixed = function.is_some() || value.is_none_or(is_fixed);
+            let adds = if let StatKind::Compound { op, .. } = &stat.kind { Some(*op) } else { None };
+            let values: Vec<&Expr> = value.into_iter().collect();
+            let given = match (function, value, adds) {
+                (Some(function), ..) => Given::Function(function),
+                (_, Some(value), Some(op)) => Given::Adds(op, value),
+                (_, Some(value), _) if place < values_of.len() => Given::Value(value),
+                (_, Some(value), _) => Given::Further(value, place + 1 - values_of.len()),
+                (_, None, _) if values_of.is_empty() => Given::Nothing,
+                _ => Given::Missing,
+            };
+            self.change(walk, stat.span, id, &values, given, is_fixed && adds.is_none());
+            if adds.is_some() {
                 // What was known about "x" still says something after "x += 1".
                 let change = self.all.changes.last_mut().expect("the one from above");
                 self.all.sources.push(id as u32);
@@ -556,7 +577,15 @@ impl<'t> Builder<'t> {
         }
     }
 
-    fn change(&mut self, walk: &Walk, span: Span, id: LocalId, values: &[&'t Expr], given: Given<'t>, is_fixed: bool) {
+    fn change(
+        &mut self,
+        walk: &Walk<'t>,
+        span: Span,
+        id: LocalId,
+        values: &[&'t Expr],
+        given: Given<'t>,
+        is_fixed: bool,
+    ) {
         self.code.given.push(given);
         let first = self.all.sources.len();
         for value in values {
@@ -577,7 +606,7 @@ impl<'t> Builder<'t> {
         });
     }
 
-    fn part(&mut self, walk: &mut Walk, part: Part<'t>) {
+    fn part(&mut self, walk: &mut Walk<'t>, part: Part<'t>) {
         match part {
             Part::Expr(value) => self.value(walk, value),
             Part::Function(func) => self.function(func, walk.number, (func.span.start, func.span.end), false),
@@ -586,7 +615,7 @@ impl<'t> Builder<'t> {
     }
 
     /// Works out a value that decides nothing.
-    fn value(&mut self, walk: &mut Walk, expr: &'t Expr) {
+    fn value(&mut self, walk: &mut Walk<'t>, expr: &'t Expr) {
         match &expr.kind {
             ExprKind::Binary(op @ (BinOp::And | BinOp::Or), a, b) => {
                 let (yes, no) = self.test(walk, a);
@@ -616,7 +645,7 @@ impl<'t> Builder<'t> {
         }
     }
 
-    fn call(&mut self, walk: &mut Walk, call: &'t Call, end: u32) {
+    fn call(&mut self, walk: &mut Walk<'t>, call: &'t Call, end: u32) {
         let name = match (&call.method, &call.func.kind) {
             (None, ExprKind::Global(name)) if !self.replaced.contains(&&**name) => &**name,
             _ => "",
@@ -642,7 +671,7 @@ impl<'t> Builder<'t> {
     }
 
     /// Asks a question. Gives the ways to go on with a yes and with a no.
-    fn test(&mut self, walk: &mut Walk, cond: &'t Expr) -> (Loose, Loose) {
+    fn test(&mut self, walk: &mut Walk<'t>, cond: &'t Expr) -> (Loose, Loose) {
         match &cond.kind {
             ExprKind::Group(inner) => self.test(walk, inner),
             ExprKind::Unary(UnOp::Not, inner) => {

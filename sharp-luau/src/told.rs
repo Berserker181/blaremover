@@ -27,8 +27,10 @@ pub enum Fact<'t> {
         or_equal: bool,
         or_nan: bool,
     },
-    /// `list[x]` has something, or `table.find(list, x)` finds it.
+    /// `list[x]` has something.
     Member(&'t Expr, bool),
+    /// `table.find(list, x)` finds it.
+    Listed(&'t Expr, bool),
 }
 
 /// Tells what follows from the answer to a condition, from left to right. A no to `a and b` tells nothing about either
@@ -70,7 +72,7 @@ pub fn tells<'t>(cond: &'t Expr, answer: bool, tell: &mut dyn FnMut(&'t Expr, Fa
         ExprKind::Call(call) => {
             if let (Some("find"), [list, value]) = (library(call, "table"), &call.args[..]) {
                 if value.place().is_some() {
-                    tell(value, Fact::Member(list, answer));
+                    tell(value, Fact::Listed(list, answer));
                 }
             }
         }

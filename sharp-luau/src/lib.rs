@@ -13,12 +13,14 @@
 //! assert!(matches!(results[..], [Value::Number(n)] if n == 42.0));
 //! ```
 
+mod acts;
 pub mod ast;
 pub mod budget;
+pub mod calc;
 mod code;
 mod compile;
 pub mod diag;
-mod flow;
+pub mod flow;
 pub mod game;
 pub mod heap;
 pub mod json;
@@ -29,6 +31,7 @@ mod number;
 pub mod parser;
 pub mod paths;
 pub mod picture;
+pub mod possible;
 pub mod server;
 pub mod stdlib;
 pub mod studio;

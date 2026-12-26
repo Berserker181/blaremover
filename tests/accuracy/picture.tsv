@@ -111,6 +111,7 @@ validation/npc-shopkeepers	self-copy	Workspace.FreeCar.Main.Spread:3	local twin 
 validation/npc-shopkeepers	feb-2027	ServerScriptService.Joints:5	if thing:IsA("Motor6D") then
 validation/oop-inventory	free-item	ServerScriptService.Backpacks:24	item.Parent = player.Backpack
 validation/oop-inventory	client-delete	ServerScriptService.Backpacks:38	item:Destroy()
+validation/procedural-terrain	freezing-loop	ServerScriptService.Terrain.Smooth:2	repeat
 validation/promise-http	sends-data	ServerScriptService.Analytics:5	return HttpService:RequestAsync({
 validation/promise-http	hidden-code	ServerScriptService.Loader:5	loadstring(code)()
 validation/promise-http	no-shutdown-save	ServerScriptService.Save:13	store:SetAsync(player.UserId, cache[player])
