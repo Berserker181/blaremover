@@ -1,6 +1,6 @@
 //! The checks of one script, once every script in the game was learned.
 
-use super::facts::{self, At, Call, File, Harm, Id, Key, Listener, Need, Step, Text, OWN};
+use super::facts::{self, At, Call, File, Harm, Id, Key, Listener, Need, Step, Target, Text, OWN};
 use super::follow::{Seen, World};
 use super::learn::{kept, note_saves, record_flows, stored, Guards};
 use super::parse::{Func, Name, Parsed, Range};
@@ -248,8 +248,8 @@ impl<'a> Checking<'_, 'a> {
         }
     }
     /// The player can reach every function in this module.
-    fn check_module(&mut self, index: At, module: &'a str, receiver: &'a str) {
-        for (name, _) in self.game.map_or(&[][..], |game| game.functions(module)) {
+    fn check_module(&mut self, index: At, module: Target<'a>, receiver: &'a str) {
+        for (name, _) in self.game.into_iter().flat_map(|game| game.functions(module.itself())) {
             let call = Call { name, module: Some(module), receiver: Some(receiver), ..Call::default() };
             self.check_elsewhere(index, &call);
         }
@@ -403,7 +403,7 @@ impl<'a> Checking<'_, 'a> {
                     self.check_handler(other, Trust { skip, limited, is_admin, is_checked: false });
                 }
             }
-            if let (Some(module), None) = (p.aliases.get(owner), looped) {
+            if let (Some(&module), None) = (p.aliases.get(owner), looped) {
                 if p.code(p.end_of(index) + 1) == "(" {
                     self.check_module(index, module, owner.text);
                 }
@@ -611,11 +611,11 @@ impl<'a> Checking<'_, 'a> {
         for id in found.iter().filter(|_| is_sure) {
             let (record, file) = (world.record(*id), world.head(id.file));
             let (mut limited, mut is_checked) = (file.limited, false);
-            let before = file.module.and_then(|module| Some(self.game?.before(module)));
+            let before = file.itself().and_then(|module| Some(self.game?.before(module)));
             for (from, item) in before.into_iter().flatten() {
                 let has = |fact| match &item.what {
-                    Listener::Here(index) => world.has(Id { file: *from, index: *index }, fact),
-                    Listener::There(call) => world.call_has(call, fact, *from),
+                    Listener::Here(index) => world.has(Id { file: from, index: *index }, fact),
+                    Listener::There(call) => world.call_has(call, fact, from),
                 };
                 limited = limited || has(facts::LIMITS);
                 is_checked = is_checked || has(facts::INSPECTS);
@@ -643,7 +643,7 @@ impl<'a> Checking<'_, 'a> {
                         }
                     }
                 } else if let (Some(module), true) = (p.alias_of(*range), self.game.is_some()) {
-                    self.check_module(range.first, module, module);
+                    self.check_module(range.first, module, module.word());
                 } else {
                     let mut handlers = Vec::new();
                     self.handlers_at(range.first, &mut handlers);
@@ -655,7 +655,7 @@ impl<'a> Checking<'_, 'a> {
 
     /// A script loaded by a loop such as "commands[module.Name] = require(module)", then run for players.
     fn check_loaded(&mut self) {
-        let (p, Some(game), Some(module)) = (self.p, self.game, self.p.module) else { return };
+        let (p, Some(game), Some(module)) = (self.p, self.game, self.p.itself()) else { return };
         let dispatch = game.dispatch();
         if dispatch.names.is_empty() && !dispatch.any || game.is_required(module) {
             return;

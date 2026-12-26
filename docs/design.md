@@ -261,6 +261,17 @@ The checker knows two sources for this, and treats them differently. What Roblox
 - what a function gives back if nobody wrote it down, `unknown`, `...: number`, and texts such as `"easy" | "hard"`
 - types from other scripts (`Shop.Item`): they count as "anything"
 
+## Which module a name means (2026-12-26)
+
+Before, `require(script.Parent.Config)` led to every script called Config. Now the place decides.
+
+- **What a script says** (`ways.rs`): the way to an object, as in `script.Parent.Shop`, over names for a part of it, `GetService`, `WaitForChild`, `FindFirstChild` and texts that can be worked out. It begins at `game`, at the script itself, or somewhere unknown.
+- **What the game says** (`game/places.rs`): the full names of all scripts. Together with a way that gives the script that is meant, several candidates, or nothing. If only the end of a way is known, every script with that end is a candidate.
+- **It is an input, like the text.** Where the modules of a script are goes into reading it. So if another script moves, comes or goes, and that leads somewhere else, this script is read again. All later steps know the target by its name and its number (`Target`, `Which` in `game/facts.rs`).
+- **"Not found" is only said when the whole tree is known**, so not for loose files, not for what Roblox copies to another place when the game starts (`StarterGui`, `StarterPack`, `StarterPlayer`), and not behind `.Value` or a character. Nothing else is then said about it, and it isn't joined with a module that only has the same name.
+- **Several with the same name in one place** stay unclear: only what holds for all of them is used.
+- **What a module gives back** (`Module` in `game/links.rs`) can hold other modules, functions of others, and classes that inherit. `reach` in `game/whole.rs` follows that, up to eight steps.
+
 ## The panel (2026-12-25)
 
 - **Studio's colours, not ours.** Surfaces, lines and text are mixed from the theme's own background and text colours, and repainted when the theme changes. Text is moved towards black or white until it has a contrast of at least 4.5 to 1.

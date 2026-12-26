@@ -18,6 +18,7 @@ mod links;
 mod parse;
 pub(crate) use parse::is_frame_event;
 mod passed;
+mod places;
 pub mod reasons;
 pub mod rules;
 pub mod session;
@@ -45,6 +46,7 @@ use facts::{File, OWN};
 use given::{Giver, Linked, Look, Slot};
 use learn::Learned;
 use parse::Parsed;
+use places::{Aims, Places};
 use rules::{rule, Rule};
 use side::Runs;
 use timings::Part;
@@ -59,6 +61,7 @@ use crate::lint;
 use crate::parser;
 use crate::picture::Picture;
 use crate::room::Mode;
+use crate::ways::Need;
 
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Script<'a> {
@@ -244,22 +247,28 @@ fn picture(tree: &parser::Parsed, reading: Reading) -> Picture {
     if !tree.errors.is_empty() {
         return Picture::default();
     }
-    let paths = tree.flow().paths.clone();
     match reading {
-        Reading::ByMeaning => Picture::new(&tree.ast, paths),
-        Reading::ByWord => Picture { paths, ..Picture::default() },
+        Reading::ByMeaning => Picture::new(&tree.ast, tree.flow()),
+        Reading::ByWord => Picture { paths: tree.flow().paths.clone(), ..Picture::default() },
     }
 }
 
-fn parse<'a>(script: &Script<'a>, picture: &Picture) -> Read<'a> {
+/// Reads a script for the checks. `aims` says which modules it requires.
+fn parse<'a>(script: &Script<'a>, picture: &Picture, aims: Aims<'a>) -> Read<'a> {
     let _timer = timings::part(Part::Read);
-    let (parsed, file) = Parsed::new(script.source, script.name, picture);
+    let (parsed, file) = Parsed::new(script.source, script.name, picture, aims);
     (parsed, File { side: script.runs.side, ..file })
 }
 
-fn read<'a>(script: &Script<'a>, picture: &Picture) -> Read<'a> {
+fn read<'a>(script: &Script<'a>, picture: &Picture, aims: Aims<'a>) -> Read<'a> {
     work::count(|work| work.scripts += 1);
-    parse(script, picture)
+    parse(script, picture, aims)
+}
+
+/// Where the scripts of a complete check are. Their numbers are their positions.
+fn places<'a>(scripts: &[Script<'a>]) -> Places<'a> {
+    let all = scripts.iter().enumerate();
+    Places::new(all.filter_map(|(number, script)| Some((number, script.name?, script.path?))))
 }
 
 /// What was read takes about 20 times as much room as the text. The check needs it again after everything is learned,
@@ -294,11 +303,12 @@ fn learn<'a>(
     });
     let (known, pictures): (Vec<_>, Vec<_>) = known.into_iter().unzip();
     let (mut mistakes, offers): (Vec<_>, Vec<_>) = known.into_iter().unzip();
+    let places = places(scripts);
     if keeps {
         let giver = |(number, (script, offer)): (usize, (&Script<'a>, _))| Giver { number, path: script.path, offer };
         let givers: Vec<Giver> = scripts.iter().zip(&offers).enumerate().map(giver).collect();
         let mut slots: Vec<Slot> = scripts.iter().map(|_| Slot::default()).collect();
-        given::link(&givers, &mut slots, &mut Vec::new(), &budget, |looks| {
+        given::link(&givers, &places, &mut slots, &mut Vec::new(), &budget, |looks| {
             Some(look(looks, |at| (scripts[at].source, at), &budget))
         });
         for (mistakes, slot) in mistakes.iter_mut().zip(slots) {
@@ -309,10 +319,11 @@ fn learn<'a>(
     }
     let mut kept = 0;
     let stays = |script: &Script| keeps && may_stay(&mut kept, script.source);
-    let work = scripts.iter().zip(scripts.iter().map(stays)).zip(pictures).collect();
-    let all = on_all_cores(work, |((script, stays), picture)| {
+    let work = scripts.iter().enumerate().zip(scripts.iter().map(stays)).zip(pictures).collect();
+    let all = on_all_cores(work, |(((number, script), stays), picture)| {
         let _timer = timings::script(script.path);
-        let (parsed, file) = read(script, &picture);
+        let aims = places.aims(&picture.needs, number, script.path);
+        let (parsed, file) = read(script, &picture, aims);
         let learned = Arc::new(learn::learn(&parsed, file.clone()));
         (stays.then_some((parsed, file)), learned)
     });
@@ -331,7 +342,7 @@ pub fn imports<'a>(scripts: &[Script<'a>]) -> Vec<Imports> {
     let givers: Vec<Giver> = scripts.iter().zip(&offers).enumerate().map(giver).collect();
     let mut slots: Vec<Slot> = scripts.iter().map(|_| Slot::default()).collect();
     let mut given = vec![Imports::new(); scripts.len()];
-    given::link(&givers, &mut slots, &mut Vec::new(), &budget, |looks| {
+    given::link(&givers, &places(scripts), &mut slots, &mut Vec::new(), &budget, |looks| {
         for one in &looks {
             given[one.at].clone_from(&one.imports);
         }
@@ -468,10 +479,14 @@ pub fn check_by_words(scripts: &[Script], numbers: &[&str]) -> Vec<Finding> {
 
 fn check_all(scripts: &[Script], numbers: &[&str], reading: Reading) -> Vec<Finding> {
     let (reads, mistakes, game) = learn(scripts, numbers, true, reading);
+    let places = places(scripts);
     let checked = on_all_cores(reads.into_iter().enumerate().collect(), |(index, read)| {
         let script = &scripts[index];
         let _timer = timings::script(script.path);
-        let read = read.unwrap_or_else(|| self::read(script, &picture(&tree(script.source), reading)));
+        let read = read.unwrap_or_else(|| {
+            let picture = picture(&tree(script.source), reading);
+            self::read(script, &picture, places.aims(&picture.needs, index, script.path))
+        });
         check_one(scripts, index, read, &mistakes[index], Some, &game, &Asker::new(&CHECK))
     });
     checked.into_iter().flatten().collect()
@@ -495,17 +510,28 @@ fn apply(source: &str, finding: &Finding) -> Option<String> {
 /// script must still be readable. Each one is tried apart from the others.
 pub fn check_fixes(scripts: &[Script], numbers: &[&str], findings: &[&Finding]) -> Vec<bool> {
     let (_, _, game) = learn(scripts, numbers, false, Reading::ByMeaning);
+    let places = places(scripts);
     on_all_cores(findings.to_vec(), |finding| {
         let index = finding.place.script;
-        scripts.get(index).is_some_and(|script| check_fix(script, index, finding, &game))
+        scripts.get(index).is_some_and(|script| {
+            let aims = |needs: &[Need]| places.aims(needs, index, script.path);
+            check_fix(script, index, finding, &game, aims)
+        })
     })
 }
 
-fn check_fix(script: &Script, index: usize, finding: &Finding, game: &Game) -> bool {
+fn check_fix<'a>(
+    script: &Script,
+    index: usize,
+    finding: &Finding,
+    game: &Game,
+    aims: impl Fn(&[Need]) -> Aims<'a>,
+) -> bool {
     let Some(fixed) = apply(script.source, finding) else { return false };
     let count = |source: &str| {
         let tree = tree(source);
-        let (parsed, file) = parse(&Script { source, ..*script }, &picture(&tree, Reading::ByMeaning));
+        let picture = picture(&tree, Reading::ByMeaning);
+        let (parsed, file) = parse(&Script { source, ..*script }, &picture, aims(&picture.needs));
         let asker = Asker::new(&CHECK);
         let problems = checker::check(&parsed, File { script: index, ..file }, Some(game.ask(&asker)));
         let errors = lint::errors_in(source.as_bytes(), &tree);

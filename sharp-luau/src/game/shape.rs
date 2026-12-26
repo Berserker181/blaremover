@@ -11,7 +11,7 @@ use super::facts::{
     Asked, Back, Call, Checks, Dispatch, Does, End, File, Given, How, Listener, Pass, Reader, Record, Store,
 };
 use super::links::Module;
-use super::util::Set;
+use super::util::{Map, Set};
 
 /// A number for a thing. Two different things practically never have the same one.
 pub fn print(thing: &(impl Hash + ?Sized)) -> u64 {
@@ -156,6 +156,7 @@ impl Hash for Record<'_> {
 pub fn head(file: &File) -> u64 {
     let File {
         module,
+        number: _,
         script: _,
         records: _,
         siblings: _,
@@ -172,7 +173,7 @@ pub fn head(file: &File) -> u64 {
         limited,
         side: _,
     } = file;
-    print(&(module, sorted(requires), reduces, watches, limited))
+    print(&(module, requires, reduces, watches, limited))
 }
 
 /// Without the lines, and without a function that is only a position. `function` makes a number for it.
@@ -193,10 +194,15 @@ pub fn dispatch(dispatch: &Dispatch) -> u64 {
     print(&(sorted(names), any, limited, checked, field))
 }
 
+/// A map has no order, so it gets one.
+pub fn by_name<'m, 'a, V>(all: &'m Map<&'a str, V>) -> Vec<(&'m &'a str, &'m V)> {
+    let mut all: Vec<_> = all.iter().collect();
+    all.sort_unstable_by_key(|(name, _)| **name);
+    all
+}
+
 /// The functions that a module gives to others.
 pub fn module(module: &Module) -> u64 {
-    let Module { open, defs, loads: _ } = module;
-    let mut defs: Vec<_> = defs.iter().collect();
-    defs.sort_unstable_by_key(|(name, _)| **name);
-    print(&(open, defs))
+    let Module { open, defs, loads: _, is, holds, makes, extends } = module;
+    print(&(open, by_name(defs), is, by_name(holds), by_name(makes), extends))
 }

@@ -8,7 +8,7 @@ use super::facts::{At, File, OWN};
 use super::follow::{module_missing, Goal, World};
 use super::parse::Parsed;
 use super::whole::{Asker, CHECK};
-use super::{bugs, learn, on_all_cores, picture, read, tree, Reading, Script};
+use super::{bugs, learn, on_all_cores, picture, places, read, tree, Reading, Script};
 use crate::ast::{Call, ExprKind};
 use crate::budget::{self, Budget};
 use crate::loops::Kind;
@@ -87,7 +87,8 @@ impl fmt::Display for Reasons {
 /// Counts them for the scripts of a game. What the budget has no room for is counted as [`Why::Budget`].
 pub fn reasons(scripts: &[Script], budget: &Arc<Budget>) -> Reasons {
     let (_, _, game) = learn(scripts, &[], false, Reading::ByMeaning);
-    let each = on_all_cores(scripts.iter().collect(), |script| {
+    let places = places(scripts);
+    let each = on_all_cores(scripts.iter().enumerate().collect(), |(number, script)| {
         let tree = tree(script.source);
         if !tree.errors.is_empty() {
             return Reasons { left_out: 1, ..Reasons::default() };
@@ -100,7 +101,7 @@ pub fn reasons(scripts: &[Script], budget: &Arc<Budget>) -> Reasons {
         });
         let count = || {
             let picture = picture(&tree, Reading::ByMeaning);
-            let (parsed, file) = read(script, &picture);
+            let (parsed, file) = read(script, &picture, places.aims(&picture.needs, number, script.path));
             if parsed.too_deep {
                 return given_up(&tree, &calls);
             }
@@ -118,8 +119,10 @@ pub fn reasons(scripts: &[Script], budget: &Arc<Budget>) -> Reasons {
 /// Each "while" and "repeat" of the scripts: the number of the script, the line and the kind.
 pub fn loops(scripts: &[Script]) -> Vec<(usize, u32, Kind)> {
     let (_, _, game) = learn(scripts, &[], false, Reading::ByMeaning);
+    let places = places(scripts);
     let each = on_all_cores(scripts.iter().enumerate().collect(), |(number, script)| {
-        let (parsed, file) = read(script, &picture(&tree(script.source), Reading::ByMeaning));
+        let picture = picture(&tree(script.source), Reading::ByMeaning);
+        let (parsed, file) = read(script, &picture, places.aims(&picture.needs, number, script.path));
         if parsed.too_deep {
             return Vec::new();
         }
@@ -181,15 +184,15 @@ fn goal(world: World, p: &Parsed, index: At) -> Root {
 
 /// What the "require" at `index` loads.
 fn module(world: World, p: &Parsed, index: At) -> Root {
-    let (name, last) = p.required_at(index);
-    let missing = name.map(|name| world.game.and_then(|game| module_missing(game, name)));
+    let (target, last) = p.required_at(index);
+    let missing = target.map(|target| world.game.and_then(|game| module_missing(game, target)));
     match missing {
         Some(None) => Root::Module,
         Some(Some(Why::Several)) => Root::Unclear(Why::Several),
         // No script has the name, or it isn't the name of one: "require(module)".
         _ => match p.root_at(index + 2) {
             unclear @ Root::Unclear(why) if why != Why::Global => unclear,
-            _ if name.is_none() && p.code(last) == "]" => Root::Unclear(Why::Running),
+            _ if target.is_none() && p.code(last) == "]" => Root::Unclear(Why::Running),
             _ => Root::Unclear(Why::NoModule),
         },
     }

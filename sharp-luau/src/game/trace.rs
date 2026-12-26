@@ -833,7 +833,7 @@ impl<'a> Tracer<'_, 'a> {
             got.1 |= outer.amount;
             let is_named = call.receiver.is_some() || found.len() == 1;
             let method = if is_named { Some(call.name) } else { None };
-            got.2.push(getter_key(call.module.or(self.file.module), method));
+            got.2.push(getter_key(call.module.map(|module| module.word()).or(self.file.module), method));
         }
     }
 

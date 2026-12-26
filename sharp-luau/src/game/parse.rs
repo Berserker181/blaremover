@@ -3,7 +3,8 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use super::facts::{self, Asked, At, Call, File, Key, Listener, Need, Own, Proven, Record};
+use super::facts::{self, Asked, At, Call, File, Key, Listener, Need, Own, Proven, Record, Target, Which};
+use super::places::Aims;
 use super::token::{tokenize, Kind, Token};
 use super::util::{self, has_any, is_money, is_player_name, starts_can, starts_has, Map, Set, Words};
 use crate::budget::{self, Steps};
@@ -138,6 +139,7 @@ pub struct Handed {
 pub struct Parsed<'a> {
     pub source: &'a str,
     pub module: Option<&'a str>,
+    aims: Aims<'a>,
     /// Its code was left out, because nobody writes code like that and it would take for ever.
     pub too_deep: bool,
     steps: Steps,
@@ -177,8 +179,10 @@ pub struct Parsed<'a> {
     /// What "local x = a.b.C" is really called.
     pub paths: Names<'a, &'a str>,
     /// Which module each "local X = require(...)" name stands for, and which one made each object.
-    pub aliases: Names<'a, &'a str>,
-    made_by: Names<'a, &'a str>,
+    pub aliases: Names<'a, Target<'a>>,
+    made_by: Names<'a, Target<'a>>,
+    /// The names of what is taken out of a module: "local Shop = All.Shop".
+    taken: Names<'a, Target<'a>>,
     pub loop_names: Names<'a, ()>,
     /// "for name, handler in handlers do": both names stand for everything in that table.
     pub loop_table: Names<'a, Name<'a>>,
@@ -190,7 +194,7 @@ pub struct Parsed<'a> {
     pub picked_from: Names<'a, Name<'a>>,
     pub refs: Names<'a, Vec<At>>,
     /// The modules that are loaded right away, and where.
-    pub loads: Vec<(&'a str, u32)>,
+    pub loads: Vec<(Target<'a>, u32)>,
     /// Names for a part of a module or for what one of its functions gives, as in: require(Data).client
     pub parts: Names<'a, ()>,
     pub loads_in_loop: bool,
@@ -624,12 +628,17 @@ impl<'a> Parsed<'a> {
     }
 
     /// The module that a range stands for, if it is just a name for one.
-    pub fn alias_of(&self, range: Range) -> Option<&'a str> {
+    pub fn alias_of(&self, range: Range) -> Option<Target<'a>> {
         self.aliases.get(self.name(range.first)).filter(|_| range.first == range.last).copied()
     }
 
+    /// The script itself, as a module.
+    pub fn itself(&self) -> Option<Target<'a>> {
+        self.module.map(|name| Target::of(name, Which::Is(self.aims.own)))
+    }
+
     /// Without a picture, the word decides what a name stands for.
-    pub fn new(source: &'a str, module: Option<&'a str>, picture: &Picture) -> (Self, File<'a>) {
+    pub fn new(source: &'a str, module: Option<&'a str>, picture: &Picture, aims: Aims<'a>) -> (Self, File<'a>) {
         let tokens = tokenize(source);
         let tokens = match &picture.types {
             Some(types) => without(tokens, types),
@@ -650,7 +659,7 @@ impl<'a> Parsed<'a> {
         let blocks = match_blocks(&tokens);
         budget::between();
         if blocks.depth > DEEPEST {
-            let (nothing, file) = Self::new("", module, &Picture::default());
+            let (nothing, file) = Self::new("", module, &Picture::default(), aims);
             return (Self { too_deep: true, ..nothing }, file);
         }
         let size = tokens.len() + 1;
@@ -658,6 +667,7 @@ impl<'a> Parsed<'a> {
             steps: Steps::default(),
             source,
             module,
+            aims,
             too_deep: false,
             tokens,
             words,
@@ -684,6 +694,7 @@ impl<'a> Parsed<'a> {
             paths: Names::default(),
             aliases: Names::default(),
             made_by: Names::default(),
+            taken: Names::default(),
             loop_names: Names::default(),
             loop_table: Names::default(),
             top_locals: Names::default(),
@@ -701,7 +712,7 @@ impl<'a> Parsed<'a> {
         budget::between();
         parsed.roots = parsed.roots_of(picture);
         budget::between();
-        let mut file = File { module, ..File::default() };
+        let mut file = File { module, number: parsed.aims.own, ..File::default() };
         parsed.find_functions(&picture.sorts);
         parsed.find_names(&mut file);
         parsed.find_bases(&mut file);
@@ -1065,8 +1076,8 @@ impl<'a> Parsed<'a> {
                             start -= 2;
                         }
                         if self.code(start - 1) == "=" && self.is_name(start - 2) {
-                            self.aliases.insert(self.name(start - 2), service);
-                            file.requires.insert(service);
+                            self.aliases.insert(self.name(start - 2), Target::by_name(service));
+                            file.requires.add(Target::by_name(service));
                         }
                     }
                 }
@@ -1074,11 +1085,71 @@ impl<'a> Parsed<'a> {
                 _ => {}
             }
         }
-        // local pet = Pet.new(...)
-        self.made_by = self.assigned.filter_map(|range| {
-            let is_call = matches!(self.code(range.first + 1), "." | ":") && self.code(range.first + 3) == "(";
-            self.aliases.get(self.name(range.first)).filter(|_| is_call).copied()
+        self.find_taken();
+    }
+
+    /// Names for what comes out of a module.
+    fn find_taken(&mut self) {
+        // local Shop = All.Shop
+        self.taken = self.assigned.filter_map(|range| {
+            let is_field = range.last == range.first + 2 && self.code(range.first + 1) == ".";
+            let module = self.aliases.get(self.name(range.first)).filter(|_| is_field)?;
+            module.field(self.code(range.last)).filter(|_| self.is_name(range.last))
         });
+        // local pet = Pet.new(...)
+        self.made_by = self.assigned.filter_map(|range| self.made_at(*range));
+    }
+
+    /// What a function of a module makes in "Pet.new(...)" or "All.Pet.new(...)".
+    fn made_at(&self, range: Range) -> Option<Target<'a>> {
+        let name = self.name(range.first);
+        let is_part = |index: At| matches!(self.code(index), "." | ":") && self.is_name(index + 1);
+        let module = self.aliases.get(name).or(self.taken.get(name)).copied()?;
+        if is_part(range.first + 1) && self.code(range.first + 3) == "(" {
+            return Some(module.made_by(self.code(range.first + 2)).unwrap_or(module));
+        }
+        let is_deeper = is_part(range.first + 1) && is_part(range.first + 3) && self.code(range.first + 5) == "(";
+        is_deeper.then(|| module.field(self.code(range.first + 2))?.made_by(self.code(range.first + 4))).flatten()
+    }
+
+    /// The module that a value stands for, or what it takes out of one: "require(Shop)", "Shop" and "Shop.buy".
+    pub fn taken_at(&self, range: Range) -> Option<Target<'a>> {
+        let name = self.name(range.first);
+        if range.first == range.last {
+            return self.aliases.get(name).or(self.taken.get(name)).filter(|target| !target.is_made()).copied();
+        }
+        let is_field = self.code(range.last - 1) == "." && self.is_name(range.last);
+        let last = if is_field { range.last - 2 } else { range.last };
+        let module = if last == range.first {
+            self.aliases.get(name).or(self.taken.get(name)).copied()
+        } else if self.code(range.first) == "require" && self.end_of(range.first + 1) == last {
+            self.required_at(range.first).0
+        } else {
+            None
+        };
+        if is_field { module?.field(self.code(range.last)) } else { module }.filter(|target| !target.is_made())
+    }
+
+    /// What each function gives, if all ways out of it give the same thing of a module.
+    pub fn find_made(&self, makes: &mut Map<&'a str, Target<'a>>) {
+        let mut unclear: Set<&str> = Set::default();
+        for (index, number) in &self.returns_from {
+            let func = &self.functions[*number];
+            let (Some(name), Some(value)) = (func.name, self.first_value(index + 1, func.last)) else { continue };
+            if value.first == value.last && self.code(value.first) == "nil" {
+                continue;
+            }
+            let made = if value.first == value.last { self.made_by.get(self.name(value.first)).copied() } else { None };
+            let is_call = self.code(value.last) == ")" && !matches!(self.code(value.first), "require" | "(");
+            let new =
+                || self.made_at(value).filter(|_| self.open_of(value.last).is_some_and(|at| at <= value.first + 5));
+            let made = made.or_else(|| if is_call { new() } else { self.taken_at(value) });
+            match made {
+                Some(target) if *makes.entry(name).or_insert(target) == target => {}
+                _ => _ = unclear.insert(name),
+            }
+        }
+        makes.retain(|name, _| !unclear.contains(name));
     }
 
     fn find_loop(&mut self, index: At) {
@@ -1133,38 +1204,55 @@ impl<'a> Parsed<'a> {
         }
     }
 
-    /// The name of the module that "require(...)" at `index` loads, and where its argument ends.
-    pub fn required_at(&self, index: At) -> (Option<&'a str>, At) {
+    /// The module that "require(...)" at `index` loads, and where its argument ends.
+    pub fn required_at(&self, index: At) -> (Option<Target<'a>>, At) {
         let last = self.end_of(index + 1) - 1;
+        if last == index + 2 && self.code(last) == "script" {
+            return (self.itself(), last);
+        }
         let name = match self.text(last) {
             Some(path) => after_slash(path),
             None => self.name_ending(last),
         };
-        let is_itself = last == index + 2 && self.code(last) == "script";
-        (if is_itself { self.module } else { name }, last)
+        let start = self.token(index).map_or(0, Token::start);
+        let target = match self.aims.at(start) {
+            Some(aim) if aim.which == Which::Nowhere => name.map(|name| Target::of(name, Which::Nowhere)),
+            Some(aim) => Some(aim),
+            None => name.map(Target::by_name),
+        };
+        (target, last)
     }
 
     fn find_require(&mut self, index: At, file: &mut File<'a>) {
-        let (name, last) = self.required_at(index);
+        let (target, last) = self.required_at(index);
         if last == index + 2 && self.loop_names.contains(self.name(last)) {
             self.loads_in_loop = true;
             return;
         }
-        let Some(name) = name else { return };
-        let is_itself = last == index + 2 && self.code(last) == "script";
-        file.requires.insert(name);
+        let Some(target) = target else { return };
+        file.requires.add(target);
         // A module that loads another one with its own name, as the links of packages do, isn't a circle.
-        if !self.in_function(index) && (is_itself || Some(name) != self.module) {
+        let is_itself = self.itself() == Some(target);
+        if !self.in_function(index) && (is_itself || target.which != Which::ByName || Some(target.name) != self.module)
+        {
             let line = self.line(index);
-            match self.loads.iter_mut().find(|(other, _)| *other == name) {
+            match self.loads.iter_mut().find(|(other, _)| *other == target) {
                 Some(load) => load.1 = line,
-                None => self.loads.push((name, line)),
+                None => self.loads.push((target, line)),
             }
         }
         if self.code(index - 1) == "=" && self.is_name(index - 2) {
             let alias = self.name(index - 2);
-            self.aliases.insert(alias, name);
-            if matches!(self.code(last + 2), "." | ":" | "[" | "(") {
+            // require(Lib).Shop, and require(Lib).open()
+            let (after, next) = (self.code(last + 2), self.code(last + 4));
+            let is_field = after == "." && self.is_name(last + 3) && !matches!(next, "." | ":" | "[");
+            let part = match next {
+                "(" if is_field => target.made_by(self.code(last + 3)),
+                _ if is_field => target.field(self.code(last + 3)),
+                _ => None,
+            };
+            self.aliases.insert(alias, part.unwrap_or(target));
+            if matches!(after, "." | ":" | "[" | "(") {
                 self.parts.insert(alias, ());
             }
         }
@@ -1190,7 +1278,7 @@ impl<'a> Parsed<'a> {
                     && self.open_of(index + 1).is_some_and(|open| self.code(open - 1) == "setmetatable")
             };
             if extends {
-                util::add(&mut file.extends, base);
+                util::add(&mut file.extends, *base);
             }
         }
     }
@@ -1211,6 +1299,15 @@ impl<'a> Parsed<'a> {
         self.aliases.contains(name) || self.made_by.contains(name)
     }
 
+    /// What stands in front of the function at `index`: the "All.Shop" of All.Shop.buy, or just the "Shop".
+    pub fn stands_for(&self, index: At) -> Option<Target<'a>> {
+        let (at, owner) = (index - 2, self.receiver_of(index)?);
+        if self.is_part(at) && !self.is_part(at - 2) && self.name(at) == owner {
+            return self.aliases.get(self.name(at - 2)).and_then(|module| module.field(owner.text));
+        }
+        self.aliases.get(owner).or(self.made_by.get(owner)).or(self.taken.get(owner)).copied()
+    }
+
     // Calls -------------------------------------------------------------------------------------
 
     /// A call to one function out of a table: "Moves[name](...)" or "local move = Moves[name] move.run(...)".
@@ -1224,9 +1321,9 @@ impl<'a> Parsed<'a> {
         for at in refs.into_iter().flatten().filter(|_| name == "*") {
             let root = self.code(at - 2);
             let module = if root == "self" {
-                self.module
+                self.itself()
             } else {
-                Some(self.aliases.get(self.name(at - 2)).copied().unwrap_or(root))
+                Some(self.aliases.get(self.name(at - 2)).copied().unwrap_or(Target::by_name(root)))
             };
             options.push(Call { name: self.code(*at), module, receiver: Some(root), line, ..Call::default() });
         }
@@ -1313,8 +1410,8 @@ impl<'a> Parsed<'a> {
             receiver = Some(owner.text);
         }
         let module = match receiver {
-            Some("self") => self.module,
-            Some(receiver) => Some(self.aliases.get(owner).or(self.made_by.get(owner)).copied().unwrap_or(receiver)),
+            Some("self") => self.itself(),
+            Some(receiver) => Some(self.stands_for(index).unwrap_or(Target::by_name(receiver))),
             None => self.aliases.get(self.name(index)).copied(),
         };
         let colon = self.code(index - 1) == ":";
@@ -1328,7 +1425,8 @@ impl<'a> Parsed<'a> {
             line,
             ..Call::default()
         };
-        call.money = self.has(index, util::MONEY) || is_money(name) || module.is_some_and(is_money);
+        call.money =
+            self.has(index, util::MONEY) || is_money(name) || module.is_some_and(|module| is_money(module.word()));
         if self.code(index + 1) == "(" {
             let close = self.end_of(index + 1);
             for inner in index + 2..=close.min(index + 12) {
@@ -1338,7 +1436,7 @@ impl<'a> Parsed<'a> {
                 if colon && matches!(name, "Fire" | "FireDeferred") {
                     call.key = Some(format!("@{}", self.name_ending(index - 2).unwrap_or(receiver)).into());
                 } else if let Some(topic) = self.text(index + 2) {
-                    let holder = self.aliases.get(owner).copied().unwrap_or(receiver);
+                    let holder = self.aliases.get(owner).map_or(receiver, Target::word);
                     call.key = Some(format!("@{holder}:{topic}").into());
                     call.shift = 1;
                 }

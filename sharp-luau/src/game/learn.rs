@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use super::facts::{
-    self, At, Bits, Checks, Dispatch, Does, End, File, Given, Harm, Id, Key, Listener, Need, Pass, Reader, Store, Text,
-    HAS_OWNER, OWN,
+    self, At, Bits, Checks, Dispatch, Does, End, File, Given, Harm, Id, Key, Listener, Need, Pass, Reader, Store,
+    Target, Text, HAS_OWNER, OWN,
 };
 use super::follow::World;
 use super::parse::{is_store_call, Parsed};
@@ -306,7 +306,7 @@ pub struct Learned<'a> {
     pub file: File<'a>,
     pub protected: Set<&'a str>,
     pub handed: Vec<Given<'a>>,
-    pub before: Vec<(&'a str, Given<'a>)>,
+    pub before: Vec<(Target<'a>, Given<'a>)>,
     pub dispatch: Dispatch<'a>,
     pub closes: bool,
     pub links: super::links::Learned<'a>,
@@ -368,7 +368,7 @@ pub fn learn<'a>(p: &Parsed<'a>, mut file: File<'a>) -> Learned<'a> {
         let is_before =
             given.count == 1 || lower.starts_with("use") || lower.contains("middleware") || lower.starts_with("before");
         if let (Some(module), Some(_), true) = (call.module, call.receiver, is_before) {
-            all.before.push((module, Given { to: None, what }));
+            all.before.push((module.itself(), Given { to: None, what }));
         }
     }
     if p.loads_in_loop {

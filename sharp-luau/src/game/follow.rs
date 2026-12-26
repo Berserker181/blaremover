@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::facts::{
     self, Asked, At, Back, Call, Cleaned, Does, Facts, File, FileId, Harm, How, Id, Key, Listener, Need, Own, Proven,
-    Reader, Record, Step, Store, Text, OWN,
+    Reader, Record, Step, Store, Target, Text, Which, OWN,
 };
 use super::known::{call_does, seems_to};
 use super::parse::last_word;
@@ -66,12 +66,17 @@ pub enum Goal {
 }
 
 /// Why a module with this name can't be used: there is none, or there are several.
-pub fn module_missing(game: Ask, name: &str) -> Option<Why> {
-    match game.modules(name) {
+pub fn module_missing(game: Ask, module: Target) -> Option<Why> {
+    match game.modules(module) {
         0 => Some(Why::NoModule),
         1 => None,
         _ => Some(Why::Several),
     }
+}
+
+/// Whether both are the same module, as far as anybody knows.
+fn is_same(one: Target, other: Target) -> bool {
+    one.is_whole() && other.is_whole() && one.name == other.name && one.which.meets(other.which)
 }
 
 /// What a search has seen so far.
@@ -97,7 +102,7 @@ impl<'a> Seen<'a> {
 /// The best guess for a function that we can't read.
 pub fn sounds_like_filter(call: &Call) -> bool {
     let words = ["filter", "censor", "sanitize"];
-    has_any(call.name, &words) || call.module.is_some_and(|module| has_any(module, &words))
+    has_any(call.name, &words) || call.module.is_some_and(|module| has_any(module.word(), &words))
 }
 
 /// How many functions are asked, one inside the other, whether they only say yes to names of the game.
@@ -165,19 +170,21 @@ pub fn says_little(key: &str) -> bool {
 /// Two scripts can only share a stored value if one uses the other, or both use the same third script.
 pub fn related(from: Head, to: Head, key: &str, closely: bool) -> bool {
     if is_for_all(key) || from.reduces && to.watches {
-        return true;
+        // What a module hands back goes to those who use it, and not to those who use another one with its name.
+        let others = from.module.filter(|_| key.starts_with("()")).map_or(&[][..], |module| to.requires.of(module));
+        return others.is_empty() || others.iter().any(|target| target.which.meets(Which::Is(from.number)));
     } else if let Some(holder) = key.strip_suffix(".Value") {
         return !is_common(holder);
     }
-    if to.module.is_some_and(|module| from.requires.contains(module))
-        || from.module.is_some_and(|module| to.requires.contains(module))
-    {
+    let uses =
+        |one: Head, other: Head| other.module.is_some_and(|module| one.requires.has(module, Which::Is(other.number)));
+    if uses(from, to) || uses(to, from) {
         return true;
     }
     if closely || says_little(key) {
         return false;
     }
-    from.requires.iter().any(|name| to.requires.contains(name))
+    from.requires.shares_one(to.requires)
 }
 
 /// "a:b(x)" and "a.b(x)" count arguments differently from how the function was written.
@@ -219,18 +226,17 @@ impl<'w, 'a> World<'w, 'a> {
         game.module_in_any_case(receiver).or_else(|| game.module_in_any_case(last_word(receiver)?))
     }
 
-    fn with_overrides(&self, call: &Call, records: &'w [Id], base: Option<&str>) -> Found<'w> {
+    fn with_overrides(&self, call: &Call, records: &'w [Id], base: Option<Target<'a>>) -> Found<'w> {
         self.overridden(call, Records::Many(records), base)
     }
-    fn overridden(&self, call: &Call, records: Records<'w>, base: Option<&str>) -> Found<'w> {
+    fn overridden(&self, call: &Call, records: Records<'w>, base: Option<Target<'a>>) -> Found<'w> {
         let mut found = Found { records, exact: true, each: false };
-        if let (Some(game), Some(name), true) = (self.game, base, call.receiver.is_some()) {
+        if let (Some(game), Some(base), true) = (self.game, base, call.receiver.is_some()) {
             let mut all = Vec::new();
-            for child in game.children(name) {
-                if let Some(index) =
-                    game.sibling(*child, call.name, Own::Last).filter(|_| game.head(*child).module != base)
-                {
-                    all.push(Id { file: *child, index });
+            for child in game.children(base) {
+                let is_other = || game.head(child).itself().is_none_or(|child| !is_same(child, base));
+                if let Some(index) = game.sibling(child, call.name, Own::Last).filter(|_| is_other()) {
+                    all.push(Id { file: child, index });
                 }
             }
             if !all.is_empty() {
@@ -254,45 +260,81 @@ impl<'w, 'a> World<'w, 'a> {
                     all.extend_from_slice(&found);
                 }
             }
-            let known = call.module.and_then(|module| Some(self.game?.functions(module)));
+            let known = call.module.and_then(|module| Some(self.game?.functions(module.itself())));
             for (name, records) in known.into_iter().flatten() {
-                if *name == call.name || call.name == "*" {
+                if name == call.name || call.name == "*" {
                     all.extend(records.iter().filter(|id| self.record(**id).owner.is_some()));
                 }
             }
             return Found { records: Records::All(all), exact: true, each: true };
         }
         let own = self.sibling(file_id, call.name, call.own).map(|index| Records::One(Id { file: file_id, index }));
-        let module = self.head(file_id).module;
-        let is_self = call.receiver == Some("self") || call.module.is_some() && call.module == module;
+        let itself = self.head(file_id).itself();
+        let is_self = call.receiver == Some("self")
+            || call
+                .module
+                .is_some_and(|module| itself.is_none_or(|itself| is_same(module, itself)) && itself.is_some());
         let mut own = own;
         if is_self || call.receiver.is_none() {
             if let Some(own) = own.take() {
-                return self.overridden(call, own, if call.receiver == Some("self") { module } else { None });
+                return self.overridden(call, own, if call.receiver == Some("self") { itself } else { None });
             }
         }
+        let mut is_clear = false;
         if let Some(game) = self.game {
             if let Some(module) = call.module {
-                if call.receiver.is_none() {
-                    if let Some(whole) = game.whole(module) {
-                        return Found { records: Records::One(whole), exact: true, each: false };
-                    }
+                let found = self.in_module(game, call, module);
+                if found.as_ref().is_some_and(|found| !found.is_empty()) || module.which == Which::Nowhere {
+                    let nothing = Found { records: Records::Many(&[]), exact: false, each: false };
+                    return found.unwrap_or(nothing);
                 }
-                if let Some(records) = game.function(module, call.name) {
-                    return self.with_overrides(call, records, if call.colon { Some(module) } else { None });
-                }
+                // Another module with this name isn't the one that is meant.
+                is_clear = module.is_whole() && module.which != Which::ByName;
             }
-            let like = call.receiver.and_then(|receiver| Self::module_like(game, receiver));
-            if let Some(records) = like.and_then(|like| game.function(like, call.name)) {
-                return self.with_overrides(call, records, like.filter(|_| call.colon));
+            let like = call.receiver.filter(|_| !is_clear).and_then(|receiver| Self::module_like(game, receiver));
+            if let Some(like) = like.map(Target::by_name) {
+                let records = game.given(like, call.name);
+                if !records.is_empty() {
+                    return self.with_overrides(call, records, call.colon.then_some(like));
+                }
             }
         }
-        if let Some(own) = own {
+        // "Config.start" of another module isn't the "start" of this script.
+        if let Some(own) = own.filter(|_| !is_clear) {
             return Found { records: own, exact: true, each: false };
         }
         // A parameter called "give" is whatever somebody hands over, not the function that happens to have its name.
         let named = self.game.filter(|_| call.own != Own::Other).and_then(|game| game.named(call.name));
         Found { records: Records::Many(named.unwrap_or_default()), exact: false, each: false }
+    }
+
+    /// The functions that a call could mean in the module that it goes to.
+    fn in_module(&self, game: Ask<'w, 'a>, call: &Call<'a>, module: Target<'a>) -> Option<Found<'w>> {
+        let base = |module: Target<'a>| call.colon.then_some(module);
+        let one = |id: Id| Found { records: Records::One(id), exact: true, each: false };
+        if module.is_whole() {
+            if let Some(whole) = game.whole(module).filter(|_| call.receiver.is_none()) {
+                return Some(one(whole));
+            }
+            // Most calls end here, and nobody has to look at what the module takes from others.
+            let records = game.function(module, call.name);
+            if !records.is_empty() {
+                return Some(self.with_overrides(call, records, base(module)));
+            }
+        }
+        let reached = game.reach(module);
+        let (module, part) = (reached.module, reached.part);
+        if call.receiver.is_none() {
+            return match part {
+                // "local add = Bank.add"
+                Some(part) => Some(self.with_overrides(call, game.given(module, part), None)),
+                None => game.whole(module).map(one),
+            };
+        }
+        // Nobody knows what the "Shop" of "All.Shop.buy()" is, but there can be a module with this name.
+        let guess = part.map(|part| game.function(Target::by_name(part), call.name)).filter(|ids| !ids.is_empty());
+        let records = guess.unwrap_or_else(|| game.given(module, call.name));
+        Some(self.with_overrides(call, records, base(if guess.is_some() { Target::by_name(part?) } else { module })))
     }
 
     /// Where a call goes, or why nobody can say for sure.
@@ -306,7 +348,7 @@ impl<'w, 'a> World<'w, 'a> {
         // "local Pets = require(...)" makes Pets.add a function of the module, whatever its name here.
         let game = self.game.filter(|_| call.root == Root::Module);
         if let (Some(game), Some(module)) = (game, call.module) {
-            return Err(module_missing(game, module).unwrap_or(Why::Running));
+            return Err(module_missing(game, module.itself()).unwrap_or(Why::Running));
         }
         match call.root {
             Root::BuiltIn => Ok(Goal::BuiltIn),

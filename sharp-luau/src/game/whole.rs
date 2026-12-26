@@ -17,7 +17,9 @@ use std::hash::Hash;
 use std::hash::Hasher;
 use std::sync::{Arc, OnceLock};
 
-use super::facts::{Dispatch, Facts, File, FileId, Given, How, Id, Key, Listener, Own, Reader, Record};
+use super::facts::{
+    Dispatch, Facts, File, FileId, Given, How, Id, Key, Listener, Own, Reader, Record, Requires, Target, Which,
+};
 use super::follow::{is_for_all, related, says_little};
 use super::known::Known;
 use super::learn::Learned;
@@ -107,7 +109,7 @@ impl Step {
 }
 
 /// What the functions that a call could mean depend on.
-const CALLS: Kinds = NAMED | FUNCTION | FUNCTIONS | WHOLE | ANY_CASE | CHILDREN | HEAD | SIBLING;
+const CALLS: Kinds = NAMED | FUNCTION | FUNCTIONS | WHOLE | ANY_CASE | CHILDREN | HEAD | SIBLING | GIVES;
 
 /// Puts together what the scripts told about themselves.
 #[cfg_attr(not(test), expect(dead_code))]
@@ -209,7 +211,7 @@ pub struct Methods<'a> {
 }
 
 weigh!(Methods<'_> { owners, lower_owners } has_other, most);
-weigh!(Derived<'_> { known, safe, knots });
+weigh!(Derived { known, safe, knots });
 weigh!(Game<'_> { scripts, numbers, starts, by_name, methods, by_module, modules, lower_names, listeners, readers,
     protected, before, asset_numbers, registrars, required, needed_by, dispatch, children, reducers, cleaned, patched,
     heard, derived } size, closes, hears_any);
@@ -232,21 +234,22 @@ impl<'a> Methods<'a> {
 
 /// What follows from all scripts together, and doesn't change when only lines moved.
 #[derive(Default)]
-pub struct Derived<'a> {
+pub struct Derived {
     known: Known,
     /// For each function, whether it runs inside pcall.
     safe: Vec<bool>,
-    /// For each module that is needed, over some way, by itself: which group it is in, and a number for the group.
-    knots: Map<&'a str, (u32, u64)>,
+    /// For the number of each module that is needed, over some way, by itself: which group it is in, and a number for the
+    /// group.
+    knots: Map<u32, (u32, u64)>,
 }
 
 /// What can stay of the game before.
-pub enum Old<'a> {
+pub enum Old {
     Nothing,
     /// The scripts at these places have other calls, but every script has the same functions as before.
-    Functions(Derived<'a>, Vec<usize>),
+    Functions(Derived, Vec<usize>),
     /// Only lines are different.
-    All(Derived<'a>),
+    All(Derived),
 }
 
 #[derive(Default)]
@@ -266,22 +269,22 @@ pub struct Game<'a> {
     /// The scripts that read each stored value.
     readers: Map<Key, Vec<FileId>>,
     protected: Set<&'a str>,
-    before: Map<&'a str, Vec<(FileId, Given<'a>)>>,
+    before: Map<&'a str, Vec<(Which, FileId, Given<'a>)>>,
     asset_numbers: Arc<Set<String>>,
     registrars: Set<&'a str>,
-    required: Set<&'a str>,
+    required: Set<(&'a str, Which)>,
     /// The scripts that need each module, once somebody asks.
     needed_by: OnceLock<Map<String, Vec<FileId>>>,
     dispatch: Dispatch<'a>,
-    children: Map<&'a str, Vec<FileId>>,
+    children: Map<&'a str, Vec<(Target<'a>, FileId)>>,
     reducers: Vec<Id>,
     cleaned: Ordered<&'a str, (FileId, How<'a>)>,
     closes: bool,
-    patched: Set<(&'a str, &'a str)>,
+    patched: Map<(&'a str, &'a str), Vec<Which>>,
     /// The script, and the position in its list.
     heard: Map<&'a str, (FileId, usize)>,
     hears_any: bool,
-    derived: Derived<'a>,
+    derived: Derived,
 }
 
 fn is_reducer(record: &Record) -> bool {
@@ -294,12 +297,7 @@ fn is_shared(record: &Record) -> bool {
 
 impl<'a> Game<'a> {
     /// Puts together what was learned about every script. They must be in order, and `numbers` are theirs.
-    pub fn new(
-        scripts: Vec<Arc<Learned<'a>>>,
-        numbers: Vec<usize>,
-        asset_numbers: Arc<Set<String>>,
-        old: Old<'a>,
-    ) -> Self {
+    pub fn new(scripts: Vec<Arc<Learned<'a>>>, numbers: Vec<usize>, asset_numbers: Arc<Set<String>>, old: Old) -> Self {
         let _timer = timings::part(Part::Join);
         let mut game = Self { numbers, asset_numbers, ..Self::default() };
         for (script, id) in scripts.iter().zip(0..) {
@@ -359,16 +357,16 @@ impl<'a> Game<'a> {
                 None => _ = self.readers.insert(key.clone(), vec![id]),
             }
         }
-        self.required.extend(&file.requires);
+        self.required.extend(file.requires.0.iter().map(|target| (target.name, target.which)));
         for (part, how) in &file.cleans {
             self.cleaned.insert(part, (id, how.clone()));
         }
         for base in &file.extends {
-            self.children.entry(base).or_default().push(id);
+            self.children.entry(base.word()).or_default().push((*base, id));
         }
         self.protected.extend(&script.protected);
         for (module, given) in &script.before {
-            self.before.entry(module).or_default().push((id, given.clone()));
+            self.before.entry(module.name).or_default().push((module.which, id, given.clone()));
         }
         let (all, new) = (&mut self.dispatch, &script.dispatch);
         all.names.extend(&new.names);
@@ -377,7 +375,9 @@ impl<'a> Game<'a> {
         all.checked |= new.checked;
         all.field = new.field.or(all.field);
         self.closes |= script.closes;
-        self.patched.extend(&script.links.patched);
+        for (module, function) in &script.links.patched {
+            self.patched.entry((module.name, function)).or_default().push(module.which);
+        }
         self.heard.extend(script.links.heard.iter().enumerate().map(|(index, (name, _))| (*name, (id, index))));
         self.hears_any |= script.links.hears_any;
     }
@@ -403,7 +403,7 @@ impl<'a> Game<'a> {
     }
 
     /// What can be used again if only lines change.
-    pub fn into_derived(self) -> Derived<'a> {
+    pub fn into_derived(self) -> Derived {
         self.derived
     }
 
@@ -413,7 +413,7 @@ impl<'a> Game<'a> {
     }
 
     /// For each function, which of the facts in `solved` it has. The highest bit is for running inside pcall.
-    pub fn marks(&self, solved: u32) -> Marks<'a> {
+    pub fn marks(&self, solved: u32) -> Marks {
         let mut bits = self.derived.known.marks(self, solved);
         for (bits, safe) in bits.iter_mut().zip(&self.derived.safe) {
             *bits |= u32::from(*safe) << 31;
@@ -424,13 +424,13 @@ impl<'a> Game<'a> {
 
 /// What followed from the whole game about each function and module, to compare it with later.
 #[derive(Default)]
-pub struct Marks<'a> {
+pub struct Marks {
     starts: Vec<u32>,
     bits: Vec<u32>,
-    knots: Map<&'a str, (u32, u64)>,
+    knots: Map<u32, (u32, u64)>,
 }
 
-impl<'a> Marks<'a> {
+impl Marks {
     /// The ones of the script at this position.
     pub fn of(&self, file: usize) -> &[u32] {
         let end = self.starts.get(file + 1).map_or(self.bits.len(), |start| *start as usize);
@@ -440,9 +440,10 @@ impl<'a> Marks<'a> {
     /// The modules that are tied to others in another way than before.
     pub fn retied(&self, before: &Self, cells: &mut Set<Cell>) {
         for (one, other) in [(self, before), (before, self)] {
-            let is_new =
-                |(name, (_, print)): &(&&str, &(u32, u64))| other.knots.get(**name).is_none_or(|(_, old)| old != print);
-            cells.extend(one.knots.iter().filter(is_new).map(|(name, _)| cell(KNOT, name)));
+            let is_new = |(number, (_, print)): &(&u32, &(u32, u64))| {
+                other.knots.get(*number).is_none_or(|(_, old)| old != print)
+            };
+            cells.extend(one.knots.iter().filter(is_new).map(|(number, _)| cell(KNOT, number)));
         }
     }
 }
@@ -461,18 +462,38 @@ pub struct Ask<'w, 'a> {
 #[derive(Clone, Copy)]
 pub struct Head<'w, 'a> {
     pub module: Option<&'a str>,
+    pub number: u32,
     pub limited: bool,
     pub reduces: bool,
     pub watches: bool,
-    pub requires: &'w Set<&'a str>,
+    pub requires: &'w Requires<'a>,
 }
 
 impl<'w, 'a> Head<'w, 'a> {
     pub fn new(file: &'w File<'a>) -> Self {
-        let File { module, limited, reduces, watches, ref requires, .. } = *file;
-        Self { module, limited, reduces, watches, requires }
+        let File { module, number, limited, reduces, watches, ref requires, .. } = *file;
+        Self { module, number, limited, reduces, watches, requires }
     }
 }
+
+impl<'a> Head<'_, 'a> {
+    /// The script as a module.
+    pub fn itself(&self) -> Option<Target<'a>> {
+        self.module.map(|name| Target::of(name, Which::Is(self.number)))
+    }
+}
+
+/// Where a [`Target`] ends.
+#[derive(Clone, Copy, Debug)]
+pub struct Reached<'a> {
+    /// The last module on the way that is known.
+    pub module: Target<'a>,
+    /// A part of it that isn't a module itself, or of which nobody knows what it is.
+    pub part: Option<&'a str>,
+}
+
+/// So many modules are looked at, one after the other, for one name.
+const FARTHEST: usize = 8;
 
 impl<'w, 'a> Ask<'w, 'a> {
     fn file(self, id: FileId) -> &'w File<'a> {
@@ -497,17 +518,107 @@ impl<'w, 'a> Ask<'w, 'a> {
         self.asker.note(METHODS, name);
         self.game.methods.get(name).filter(|methods| !methods.has_other)
     }
-    pub fn function(self, module: &str, name: &str) -> Option<&'w [Id]> {
-        self.asker.note(FUNCTION, (module, name));
-        self.game.by_module.get(module)?.get(name).map(Vec::as_slice)
+    /// The functions with a name in the script of a module, or in `_G`.
+    pub fn function(self, module: Target, name: &str) -> &'w [Id] {
+        self.asker.note(FUNCTION, (module.name, name));
+        let all = self.game.by_module.get(module.name).and_then(|all| all.get(name));
+        all.map_or(&[], |ids| self.meant(module, ids))
     }
-    pub fn functions(self, module: &str) -> &'w [(&'a str, Vec<Id>)] {
-        self.asker.note(FUNCTIONS, module);
-        self.game.by_module.get(module).map_or(&[], |all| &all.items)
+    /// All functions in the script of a module, by their names.
+    pub fn functions(self, module: Target<'a>) -> impl Iterator<Item = (&'a str, &'w [Id])> + use<'w, 'a> {
+        self.asker.note(FUNCTIONS, module.name);
+        let all = self.game.by_module.get(module.name).map_or(&[][..], |all| &all.items);
+        all.iter().map(move |(name, ids)| (*name, self.meant(module, ids))).filter(|(_, ids)| !ids.is_empty())
     }
-    pub fn whole(self, module: &str) -> Option<Id> {
-        self.asker.note(WHOLE, module);
-        let file = *self.game.modules.get(module)?.first()?;
+    /// Only those that are in the module that is meant. They are in the order of the scripts.
+    fn meant(self, module: Target, ids: &'w [Id]) -> &'w [Id] {
+        let number = match module.which {
+            Which::ByName => return ids,
+            Which::Is(number) => number,
+            Which::Nowhere => return &[],
+        };
+        if let [only] = ids {
+            return if self.number(only.file) == number as usize { ids } else { &[] };
+        }
+        let Some(file) = self.position(number) else { return &[] };
+        let first = ids.partition_point(|id| id.file < file);
+        let count = ids[first..].partition_point(|id| id.file == file);
+        &ids[first..first + count]
+    }
+    fn position(self, number: u32) -> Option<FileId> {
+        self.game.numbers.binary_search(&(number as usize)).ok().map(|at| at as FileId)
+    }
+
+    /// The function with a name that a module gives, also if it comes from another one: from one that it extends, or
+    /// because it gives a function of that one a name.
+    pub fn given(self, module: Target<'a>, name: &str) -> &'w [Id] {
+        self.given_after(module, name, FARTHEST)
+    }
+    fn given_after(self, module: Target<'a>, name: &str, left: usize) -> &'w [Id] {
+        let own = self.function(module, name);
+        if !own.is_empty() || left == 0 || module.which == Which::Nowhere {
+            return own;
+        }
+        let Some(info) = self.only_module(module) else { return own };
+        if let Some(target) = info.holds.get(name) {
+            let reached = self.reach_after(*target, left - 1);
+            return match reached.part {
+                Some(part) => self.given_after(reached.module, part, left - 1),
+                None => own,
+            };
+        }
+        let bases = info.is.iter().chain(&info.extends);
+        let found = bases.map(|base| {
+            let reached = self.reach_after(*base, left - 1);
+            if reached.part.is_some() {
+                &[][..]
+            } else {
+                self.given_after(reached.module, name, left - 1)
+            }
+        });
+        found.into_iter().find(|ids| !ids.is_empty()).unwrap_or(own)
+    }
+
+    /// Follows what is taken out of a module: `All.Shop` is the Shop that All requires.
+    pub fn reach(self, target: Target<'a>) -> Reached<'a> {
+        self.reach_after(target, FARTHEST)
+    }
+    fn reach_after(self, target: Target<'a>, left: usize) -> Reached<'a> {
+        let mut now = Reached { module: Target::of(target.name, target.which), part: None };
+        if left == 0 {
+            return now;
+        }
+        for (way, makes) in target.steps() {
+            let info = if now.part.is_none() { self.info(now.module, left) } else { None };
+            let held = info.and_then(|(_, info)| if makes { info.makes.get(way) } else { info.holds.get(way) });
+            now = match held {
+                Some(held) => self.reach_after(*held, left - 1),
+                // "Pet.new()" makes a Pet, unless it says something else.
+                None if makes => now,
+                None => Reached { module: info.map_or(now.module, |(module, _)| module), part: Some(way) },
+            };
+        }
+        now
+    }
+    /// What a module says about itself, or the one that it stands for: "return require(script.Real)".
+    fn info(self, module: Target<'a>, left: usize) -> Option<(Target<'a>, &'w Module<'a>)> {
+        let info = self.only_module(module)?;
+        let Some(other) = info.is.filter(|_| left > 0) else { return Some((module, info)) };
+        let reached = self.reach_after(other, left - 1);
+        if reached.part.is_some() {
+            None
+        } else {
+            self.info(reached.module, left - 1)
+        }
+    }
+
+    pub fn whole(self, module: Target) -> Option<Id> {
+        self.asker.note(WHOLE, module.name);
+        let file = match module.which {
+            Which::ByName => *self.game.modules.get(module.name)?.first()?,
+            Which::Is(number) => self.position(number)?,
+            Which::Nowhere => return None,
+        };
         Some(Id { file, index: self.file(file).whole? })
     }
     pub fn module_in_any_case(self, name: &str) -> Option<&'a str> {
@@ -515,9 +626,14 @@ impl<'w, 'a> Ask<'w, 'a> {
         self.asker.note(ANY_CASE, &name);
         self.game.lower_names.get(&name).copied()
     }
-    pub fn children(self, base: &str) -> &'w [FileId] {
-        self.asker.note(CHILDREN, base);
-        self.game.children.get(base).map_or(&[], Vec::as_slice)
+    pub fn children(self, base: Target<'a>) -> impl Iterator<Item = FileId> + use<'w, 'a> {
+        self.asker.note(CHILDREN, base.name);
+        let all = self.game.children.get(base.name).map_or(&[][..], Vec::as_slice);
+        let is_it = move |target: Target<'a>| {
+            let which = if target.is_whole() { target.which } else { self.reach(target).module.which };
+            which.meets(base.which)
+        };
+        all.iter().filter(move |(target, _)| is_it(*target)).map(|(_, id)| *id)
     }
     pub fn is_registrar(self, name: &str) -> bool {
         self.asker.note(REGISTRAR, name);
@@ -570,7 +686,7 @@ impl<'w, 'a> Ask<'w, 'a> {
         let Some(all) = self.game.readers.get(key) else { return Vec::new() };
         let is_shared = |id: FileId| {
             let to = Head::new(self.file(id));
-            (from.module.is_none() || to.module != from.module) && related(from, to, key, closely)
+            (from.module.is_none() || to.number != from.number) && related(from, to, key, closely)
         };
         let near = self.may_share(from, key, closely, all.len());
         let files = near.as_ref().unwrap_or(all).iter().copied().filter(|file| is_shared(*file));
@@ -589,15 +705,20 @@ impl<'w, 'a> Ask<'w, 'a> {
         let needed_by = self.game.needed_by.get_or_init(|| {
             let mut all: Map<String, Vec<FileId>> = Map::default();
             for (script, id) in self.game.scripts.iter().zip(0..) {
-                script.file.requires.iter().for_each(|module| all.entry((*module).to_owned()).or_default().push(id));
+                let mut last = "";
+                for target in &script.file.requires.0 {
+                    if target.name != std::mem::replace(&mut last, target.name) {
+                        all.entry(target.name.to_owned()).or_default().push(id);
+                    }
+                }
             }
             all
         });
         let mut files: Vec<FileId> = Vec::new();
-        let with_these = from.requires.iter().filter_map(|module| self.game.modules.get(module));
+        let requires = || from.requires.0.iter().map(|target| target.name);
+        let with_these = requires().filter_map(|module| self.game.modules.get(module));
         let with_this = from.module.and_then(|module| needed_by.get(module));
-        let with_same =
-            from.requires.iter().filter(|_| !closely && !says_little(key)).filter_map(|module| needed_by.get(*module));
+        let with_same = requires().filter(|_| !closely && !says_little(key)).filter_map(|module| needed_by.get(module));
         for some in with_these.chain(with_this).chain(with_same) {
             if files.len() + some.len() > most {
                 return None;
@@ -612,9 +733,10 @@ impl<'w, 'a> Ask<'w, 'a> {
         self.asker.note(LISTENERS, key);
         self.game.listeners.get(key).into_iter().flatten().map(|(id, listener)| (*id, listener))
     }
-    pub fn before(self, module: &str) -> &'w [(FileId, Given<'a>)] {
-        self.asker.note(BEFORE, module);
-        self.game.before.get(module).map_or(&[], Vec::as_slice)
+    pub fn before(self, module: Target) -> impl Iterator<Item = (FileId, &'w Given<'a>)> {
+        self.asker.note(BEFORE, module.name);
+        let all = self.game.before.get(module.name).map_or(&[][..], Vec::as_slice);
+        all.iter().filter(move |(which, ..)| which.meets(module.which)).map(|(_, id, given)| (*id, given))
     }
     pub fn dispatch(self) -> &'w Dispatch<'a> {
         self.asker.note(DISPATCH, ());
@@ -628,9 +750,9 @@ impl<'w, 'a> Ask<'w, 'a> {
 
     // The game as a whole ----------------------------------------------------------------------
 
-    pub fn is_required(self, module: &str) -> bool {
-        self.asker.note(REQUIRED, module);
-        self.game.required.contains(module)
+    pub fn is_required(self, module: Target) -> bool {
+        self.asker.note(REQUIRED, module.name);
+        [Which::ByName, module.which].iter().any(|which| self.game.required.contains(&(module.name, *which)))
     }
     pub fn is_asset_number(self, name: &str) -> bool {
         self.asker.note(NUMBER, name);
@@ -670,25 +792,34 @@ impl<'w, 'a> Ask<'w, 'a> {
 
     // Connections ------------------------------------------------------------------------------
 
-    /// What a module gives to others, if no other module has its name.
-    pub fn only_module(self, name: &str) -> Option<&'w Module<'a>> {
-        self.asker.note(GIVES, name);
-        self.unique(name).map(|file| &self.game.scripts[file as usize].links.module)
+    /// What a module gives to others, if it is clear which one is meant.
+    pub fn only_module(self, module: Target) -> Option<&'w Module<'a>> {
+        self.asker.note(GIVES, module.name);
+        self.unique(module).map(|file| &self.game.scripts[file as usize].links.module)
     }
-    /// How many modules have this name.
-    pub fn modules(self, name: &str) -> usize {
-        self.asker.note(GIVES, name);
-        self.game.modules.get(name).map_or(0, Vec::len)
-    }
-    fn unique(self, name: &str) -> Option<FileId> {
-        match self.game.modules.get(name)?[..] {
-            [file] => Some(file),
-            _ => None,
+    /// How many modules this can be.
+    pub fn modules(self, module: Target) -> usize {
+        self.asker.note(GIVES, module.name);
+        match module.which {
+            Which::ByName => self.game.modules.get(module.name).map_or(0, Vec::len),
+            Which::Is(_) => 1,
+            Which::Nowhere => 0,
         }
     }
-    pub fn is_patched(self, module: &str, function: &str) -> bool {
-        self.asker.note(PATCHED, (module, function));
-        self.game.patched.contains(&(module, function))
+    fn unique(self, module: Target) -> Option<FileId> {
+        match module.which {
+            Which::ByName => match self.game.modules.get(module.name)?[..] {
+                [file] => Some(file),
+                _ => None,
+            },
+            Which::Is(number) => self.position(number),
+            Which::Nowhere => None,
+        }
+    }
+    pub fn is_patched(self, module: Target, function: &str) -> bool {
+        self.asker.note(PATCHED, (module.name, function));
+        let all = self.game.patched.get(&(module.name, function));
+        all.is_some_and(|all| all.iter().any(|which| which.meets(module.which)))
     }
     pub fn heard(self, remote: &str) -> Option<(FileId, &'w Heard<'a>)> {
         self.asker.note(HEARD, remote);
@@ -705,18 +836,24 @@ impl<'w, 'a> Ask<'w, 'a> {
         self.game.scripts.iter().any(|script| script.links.mentioned.contains(name))
     }
     /// The group of modules that can't be loaded without this one, and the other way round.
-    pub fn knot(self, module: &str) -> Option<u32> {
-        self.asker.note(KNOT, module);
-        self.game.derived.knots.get(module).map(|(group, _)| *group)
+    pub fn knot(self, file: FileId) -> Option<u32> {
+        let number = self.numbers(file);
+        self.asker.note(KNOT, number);
+        self.game.derived.knots.get(&number).map(|(group, _)| *group)
     }
-    /// What a module in a knot loads. The number of its knot has these in it, so this needs no note.
-    pub fn loads(self, module: &str) -> &'w [(&'a str, u32)] {
-        self.asker.may(LOADS);
-        self.unique(module).map_or(&[], |file| &self.game.scripts[file as usize].links.module.loads)
+    fn numbers(self, file: FileId) -> u32 {
+        self.number(file) as u32
     }
-    pub fn file_of(self, module: &str) -> FileId {
+    /// What a module in a knot loads, with its name. The number of its knot has these in it, so this needs no note.
+    pub fn loads(self, file: FileId) -> impl Iterator<Item = (FileId, u32)> + use<'w, 'a> {
         self.asker.may(LOADS);
-        self.unique(module).expect("only modules with a name of their own are in knots")
+        let loads = self.game.scripts[file as usize].links.module.loads.iter();
+        loads.filter_map(move |(target, line)| Some((self.unique(*target)?, *line)))
+    }
+    /// The name of a module in a knot, and a number that no other one has.
+    pub fn name_in_knot(self, file: FileId) -> (&'a str, u32) {
+        self.asker.may(LOADS);
+        (self.file(file).module.unwrap_or_default(), self.numbers(file))
     }
 
     /// A line of another script is about to be shown.
@@ -727,12 +864,11 @@ impl<'w, 'a> Ask<'w, 'a> {
 
 /// The modules that need themselves, over some way: groups in which each one needs all others.
 /// This is Tarjan's way to find them, without calling itself, because a chain of modules can be long.
-fn knots<'a>(game: Ask<'_, 'a>) -> Map<&'a str, (u32, u64)> {
+fn knots(game: Ask) -> Map<u32, (u32, u64)> {
     game.asker.may(GIVES);
-    let modules = &game.game.modules;
     let next = |file: FileId| {
         let loads = game.game.scripts[file as usize].links.module.loads.iter();
-        loads.filter_map(|(name, _)| modules.get(name).filter(|files| files.len() == 1).map(|files| files[0]))
+        loads.filter_map(|(target, _)| game.unique(*target))
     };
     let size = game.game.scripts.len();
     let (mut order, mut low) = (vec![0u32; size], vec![0u32; size]);
@@ -741,8 +877,7 @@ fn knots<'a>(game: Ask<'_, 'a>) -> Map<&'a str, (u32, u64)> {
     let mut found = Map::default();
     // In the order of the scripts, so that the same game gives the same numbers.
     for start in 0..size as FileId {
-        let name = game.file(start).module;
-        if order[start as usize] != 0 || name.and_then(|name| game.unique(name)).is_none() {
+        if order[start as usize] != 0 || game.file(start).module.is_none() {
             continue;
         }
         let mut path = vec![(start, None)];
@@ -774,12 +909,9 @@ fn knots<'a>(game: Ask<'_, 'a>) -> Map<&'a str, (u32, u64)> {
                     is_open[*file as usize] = false;
                 }
                 if group.len() > 1 || next(group[0]).any(|other| other == group[0]) {
-                    let module = |file: &FileId| game.file(*file).module.expect("only modules get here");
-                    let loads = |file: &FileId| -> Vec<&str> {
-                        game.game.scripts[*file as usize].links.module.loads.iter().map(|(name, _)| *name).collect()
-                    };
-                    let print = print(&group.iter().map(|file| (module(file), loads(file))).collect::<Vec<_>>());
-                    found.extend(group.iter().map(|file| (module(file), (at as u32, print))));
+                    let loads = |file: &FileId| -> Vec<u32> { next(*file).map(|other| game.numbers(other)).collect() };
+                    let print = print(&group.iter().map(|file| (game.numbers(*file), loads(file))).collect::<Vec<_>>());
+                    found.extend(group.iter().map(|file| (game.numbers(*file), (at as u32, print))));
                 }
             }
         }
@@ -824,7 +956,7 @@ fn parts(script: &Learned, number: usize, marks: &[u32]) -> Vec<(Cell, u64)> {
         put!(WHOLE, module, file.whole.map_or(0, function));
         put!(GIVES, module, shape::module(&links.module));
         // The lines aren't in it.
-        let loads: Vec<&str> = links.module.loads.iter().map(|(name, _)| *name).collect();
+        let loads: Vec<Target> = links.module.loads.iter().map(|(target, _)| *target).collect();
         put!(LOADS, module, print(&loads));
     }
     for (name, index) in &file.siblings {
@@ -853,20 +985,20 @@ fn parts(script: &Learned, number: usize, marks: &[u32]) -> Vec<(Cell, u64)> {
             put!(INSIDE, (0u8, number, key), print);
         }
     }
-    for name in &file.requires {
-        put!(REQUIRED, name, 0);
+    for target in &file.requires.0 {
+        put!(REQUIRED, target.name, print(&target.which));
     }
     for clean in &file.cleans {
         put!(REDUCERS, (), print(clean));
     }
     for base in &file.extends {
-        put!(CHILDREN, base, 0);
+        put!(CHILDREN, base.word(), print(base));
     }
     for name in protected {
         put!(PROTECTED, name, 0);
     }
     for (module, given) in before {
-        put!(BEFORE, module, shape::given(given, function));
+        put!(BEFORE, module.name, print(&(module.which, shape::given(given, function))));
     }
     for given in handed {
         put!(HANDED, (), shape::given(given, function));
@@ -877,8 +1009,8 @@ fn parts(script: &Learned, number: usize, marks: &[u32]) -> Vec<(Cell, u64)> {
     if *closes {
         put!(CLOSES, (), 0);
     }
-    for name in &links.patched {
-        put!(PATCHED, name, 0);
+    for (module, function) in &links.patched {
+        put!(PATCHED, (module.name, function), print(&module.which));
     }
     for (remote, heard) in &links.heard {
         put!(HEARD, remote, print(heard));
@@ -914,6 +1046,13 @@ pub fn changed(old: Option<(&Learned, &[u32])>, new: Option<(&Learned, &[u32])>,
 /// Would every call, in any script, still mean the same functions? This is everything that
 /// [`candidates`](super::follow::World::candidates) looks at, except the call.
 pub fn has_same_names(old: &Learned, new: &Learned) -> bool {
+    let gives = |script: &Learned| {
+        let Module { is, holds, makes, extends, open: _, defs: _, loads: _ } = &script.links.module;
+        print(&(is, shape::by_name(holds), shape::by_name(makes), extends))
+    };
+    if gives(old) != gives(new) {
+        return false;
+    }
     let (old, new) = (&old.file, &new.file);
     let is_same = |(old, new): (&Record, &Record)| (old.name, old.owner) == (new.name, new.owner);
     (old.module, old.whole, &old.extends) == (new.module, new.whole, &new.extends)

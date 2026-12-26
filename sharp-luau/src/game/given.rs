@@ -11,11 +11,12 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use super::util::{Map, Set};
+use super::places::{Meaning, Places};
+use super::util::Set;
 use super::weigh::{weigh, weighs_nothing, Seen, Weigh};
 use super::Mistake;
 use crate::budget::Budget;
-use crate::gives::{Act, Base, Field, Gift, Gifts, Imports, Name, Need, Offer, Place, Snippet};
+use crate::gives::{Act, Field, Gift, Gifts, Imports, Name, Need, Offer, Place, Snippet};
 use crate::possible::{ANY, FUNCTION};
 use crate::room::Mode;
 
@@ -86,6 +87,7 @@ fn reach(mode: Mode) -> usize {
 /// nothing back, everything stops there.
 pub fn link(
     givers: &[Giver],
+    places: &Places,
     slots: &mut [Slot],
     changed: &mut Vec<usize>,
     budget: &Budget,
@@ -102,7 +104,7 @@ pub fn link(
         }
         return Some(());
     }
-    let all = All::new(givers, slots);
+    let all = All::new(givers, places, slots);
     let (rounds, last) = all.rounds(reach);
     let mut gifts: Vec<Option<Gift>> = vec![None; givers.len()];
     for (at, round) in rounds.iter().chain([&last]).enumerate() {
@@ -189,18 +191,13 @@ struct All<'g> {
 }
 
 impl<'g> All<'g> {
-    fn new(givers: &'g [Giver<'g>], slots: &mut [Slot]) -> Self {
-        let (mut by_path, mut by_name) = (Map::<&str, Vec<usize>>::default(), Map::<&str, Vec<usize>>::default());
-        if slots.iter().any(|slot| slot.meant.is_none()) {
-            for (at, giver) in givers.iter().enumerate() {
-                if let Some(path) = giver.path {
-                    by_path.entry(path).or_default().push(at);
-                    by_name.entry(path.rsplit('.').next().unwrap_or(path)).or_default().push(at);
-                }
-            }
-        }
+    fn new(givers: &'g [Giver<'g>], places: &Places, slots: &mut [Slot]) -> Self {
+        let position = |number: u32| givers.binary_search_by_key(&(number as usize), |giver| giver.number).ok();
         let meant = |(giver, slot): (&Giver, &mut Slot)| -> Arc<[Meant]> {
-            let mean = |need| mean(need, giver, givers, &by_path, &by_name);
+            let mean = |need| {
+                let Meaning { maybe, is_certain, is_missing: _ } = places.mean(need, giver.path);
+                Meant { maybe: maybe.into_iter().filter_map(position).collect(), is_certain }
+            };
             slot.meant.get_or_insert_with(|| giver.offer.needs.iter().map(mean).collect()).clone()
         };
         let meant = givers.iter().zip(slots).map(meant).collect();
@@ -501,58 +498,6 @@ fn hand_on<'g>(
     }
 }
 
-/// Which modules a script can mean.
-fn mean(
-    need: &Need,
-    giver: &Giver,
-    givers: &[Giver],
-    by_path: &Map<&str, Vec<usize>>,
-    by_name: &Map<&str, Vec<usize>>,
-) -> Meant {
-    let Some(last) = need.steps.last() else { return Meant::default() };
-    let name = last.rsplit('.').next().unwrap_or(last);
-    let same = by_name.get(name).map_or(&[][..], Vec::as_slice);
-    let exact = match need.base {
-        Base::Unknown => None,
-        Base::Game => Some(need.steps.join(".")),
-        Base::Script => giver.path.and_then(|path| from_script(path, &need.steps)),
-    };
-    if let Some(found) = exact.as_ref().and_then(|path| by_path.get(&**path)) {
-        return Meant { maybe: found.clone(), is_certain: need.is_certain && found.len() == 1 };
-    }
-    if need.base != Base::Unknown {
-        return Meant { maybe: same.to_vec(), is_certain: false };
-    }
-    let end = need.steps.join(".");
-    let is_it = |at: &&usize| {
-        let rest = givers[**at].path.and_then(|path| path.strip_suffix(&*end));
-        rest.is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
-    };
-    match same.iter().filter(is_it).collect::<Vec<_>>()[..] {
-        // The others can't be meant, because their names on the way are different ones.
-        [only] => Meant { maybe: vec![*only], is_certain: need.is_certain },
-        _ => Meant { maybe: same.to_vec(), is_certain: false },
-    }
-}
-
-/// The full name of what a script finds from its own place.
-fn from_script(own: &str, steps: &[Arc<str>]) -> Option<String> {
-    let mut path = own;
-    let mut steps = steps.iter().peekable();
-    while steps.next_if(|step| &***step == "Parent").is_some() {
-        path = path.rsplit_once('.')?.0;
-    }
-    let mut path = path.to_owned();
-    for step in steps {
-        if &**step == "Parent" {
-            path.truncate(path.rfind('.')?);
-        } else {
-            path = path + "." + step;
-        }
-    }
-    Some(path)
-}
-
 weigh!(Slot { linked, meant } given);
 weigh!(Meant { maybe } is_certain);
 weigh!(Linked { result } print);
@@ -604,12 +549,13 @@ mod tests {
         let paths = ["Workspace.M", "Workspace.Main"];
         let givers: Vec<Giver> =
             (0..2).map(|at| Giver { number: at, path: Some(paths[at]), offer: &offers[at] }).collect();
+        let places = Places::new((0..2).map(|at| (at, ["M", "Main"][at], paths[at])));
         let mut slots: Vec<Slot> = (0..2).map(|_| Slot::default()).collect();
         let budget = Budget::default();
         let mut looked = Vec::new();
         for is_stopped in [true, false, false] {
             let mut changed = Vec::new();
-            let done = link(&givers, &mut slots, &mut changed, &budget, |looks| {
+            let done = link(&givers, &places, &mut slots, &mut changed, &budget, |looks| {
                 looked.extend(looks.iter().map(|look| look.at));
                 let made = looks.iter().map(|look| Linked { print: look.print, result: None }).collect();
                 (!is_stopped).then_some(made)

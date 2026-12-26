@@ -46,3 +46,4 @@ pub mod told;
 pub mod types;
 pub mod value;
 pub mod vm;
+pub mod ways;

@@ -108,6 +108,79 @@ impl Text {
     }
 }
 
+/// Which of the modules with one name is meant.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Which {
+    /// Only the name is known.
+    #[default]
+    ByName,
+    /// The script with this number.
+    Is(u32),
+    /// The way to it leads to a place where no script is.
+    Nowhere,
+}
+
+impl Which {
+    /// Whether both can mean the same module, if they have the same name.
+    pub fn meets(self, other: Self) -> bool {
+        self == other || matches!((self, other), (Self::ByName, Self::Is(_)) | (Self::Is(_), Self::ByName))
+    }
+}
+
+/// A module as a script means it, or something that is taken out of one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Target<'a> {
+    pub name: &'a str,
+    pub which: Which,
+    /// The way on from there: the "Shop" of `All.Shop`, and the "new" of `Shop.new()`. Unused ones are empty.
+    ways: [&'a str; 2],
+    /// Whether these are functions that make it.
+    makes: [bool; 2],
+}
+
+impl<'a> Target<'a> {
+    pub fn by_name(name: &'a str) -> Self {
+        Self { name, which: Which::ByName, ways: [""; 2], makes: [false; 2] }
+    }
+    pub fn of(name: &'a str, which: Which) -> Self {
+        Self { which, ..Self::by_name(name) }
+    }
+    /// One step further, if that isn't too far.
+    fn then(self, way: &'a str, makes: bool) -> Option<Self> {
+        let at = self.ways.iter().position(|way| way.is_empty())?;
+        let mut next = self;
+        (next.ways[at], next.makes[at]) = (way, makes);
+        Some(next)
+    }
+    /// What is in this field.
+    pub fn field(self, name: &'a str) -> Option<Self> {
+        self.then(name, false)
+    }
+    /// What this function gives.
+    pub fn made_by(self, function: &'a str) -> Option<Self> {
+        self.then(function, true)
+    }
+    /// The steps to it from the module, each with whether it is a function that makes it.
+    pub fn steps(&self) -> impl Iterator<Item = (&'a str, bool)> {
+        self.ways.into_iter().zip(self.makes).filter(|(way, _)| !way.is_empty())
+    }
+    /// Only the module.
+    pub fn itself(self) -> Self {
+        Self::of(self.name, self.which)
+    }
+    /// Something that a function made, and not a part of the module.
+    pub fn is_made(&self) -> bool {
+        self.makes[0] || self.makes[1]
+    }
+    pub fn is_whole(&self) -> bool {
+        self.ways[0].is_empty()
+    }
+    /// The word that says the most about it.
+    pub fn word(&self) -> &'a str {
+        self.steps().filter(|(_, makes)| !makes).last().map_or(self.name, |(way, _)| way)
+    }
+}
+
 /// Which function of the same script a name stands for, when nothing stands in front of it.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Hash)]
 pub enum Own {
@@ -125,7 +198,7 @@ pub enum Own {
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Call<'a> {
     pub name: &'a str,
-    pub module: Option<&'a str>,
+    pub module: Option<Target<'a>>,
     pub receiver: Option<&'a str>,
     pub colon: bool,
     pub own: Own,
@@ -325,10 +398,37 @@ pub enum Listener<'a> {
     There(Arc<Call<'a>>),
 }
 
+/// The modules that a script requires, sorted by their names.
+#[derive(Clone, Default, Debug, PartialEq, Hash)]
+pub struct Requires<'a>(pub Vec<Target<'a>>);
+
+impl<'a> Requires<'a> {
+    pub fn add(&mut self, target: Target<'a>) {
+        if let Err(place) = self.0.binary_search(&target) {
+            self.0.insert(place, target);
+        }
+    }
+    /// Those with this name.
+    pub fn of(&self, name: &str) -> &[Target<'a>] {
+        let first = self.0.partition_point(|target| target.name < name);
+        let count = self.0[first..].iter().take_while(|target| target.name == name).count();
+        &self.0[first..first + count]
+    }
+    pub fn has(&self, name: &str, which: Which) -> bool {
+        self.of(name).iter().any(|target| target.which.meets(which))
+    }
+    pub fn shares_one(&self, other: &Self) -> bool {
+        let (few, many) = if self.0.len() < other.0.len() { (self, other) } else { (other, self) };
+        few.0.iter().any(|target| many.has(target.name, target.which))
+    }
+}
+
 /// What one script does. The last record is the code outside every function.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct File<'a> {
     pub module: Option<&'a str>,
+    /// Its own one, which it keeps while others come and go.
+    pub number: u32,
     /// Where it is in the list of the game's scripts. Only set while the script itself is checked.
     pub script: usize,
     pub records: Vec<Record<'a>>,
@@ -336,8 +436,8 @@ pub struct File<'a> {
     pub siblings: Map<&'a str, usize>,
     /// The functions that share their name with others, in order: the name with which of them it is, and the function.
     pub twins: Vec<((&'a str, u32), usize)>,
-    pub requires: Set<&'a str>,
-    pub extends: Vec<&'a str>,
+    pub requires: Requires<'a>,
+    pub extends: Vec<Target<'a>>,
     /// Parts of an action that this script filters, and whether it changes or watches a store.
     pub cleans: Vec<(&'a str, How<'a>)>,
     pub reduces: bool,

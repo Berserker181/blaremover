@@ -19,6 +19,8 @@ use crate::flow::Flow;
 use crate::parser::Parsed;
 use crate::possible::{Kinds, Value, What, ANY, FALSE, FUNCTION, NIL, NILS, TABLE, TRUE};
 use crate::room::{is_known, Functions};
+use crate::ways;
+pub use crate::ways::{Base, Need};
 
 /// A table with more fields than this isn't looked at.
 const MANY: usize = 250;
@@ -212,28 +214,6 @@ impl Snippet {
         let between = self.source.as_bytes().get(*start as usize..at as usize)?;
         Some(line + between.iter().filter(|byte| **byte == b'\n').count() as u32)
     }
-}
-
-/// Where the way to a module begins.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Base {
-    Game,
-    /// The script that requires it.
-    Script,
-    /// Somewhere. Then only the last names are known.
-    Unknown,
-}
-
-/// A module that a script requires.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Need {
-    pub base: Base,
-    /// The names on the way, or "Parent". Empty if nobody knows which module it is.
-    pub steps: Vec<Arc<str>>,
-    /// It is Luau's own "require", and not a function of the script with that name.
-    pub is_certain: bool,
-    /// The places of the calls that require it.
-    pub at: Vec<u32>,
 }
 
 /// What a script does with something of a module.
@@ -757,124 +737,27 @@ impl<'t> Look<'t> {
     fn need(&mut self, module: &'t Expr, func: &Expr) -> usize {
         let (at, is_certain) = (func.span, matches!(func.kind, ExprKind::Global(_)));
         let mut steps = Vec::new();
-        let base = self.way(module, &mut steps, 0);
-        let is_nobody = steps.last().is_none_or(|last| &**last == "Parent");
-        if is_nobody {
+        let base = self.way(module, &mut steps);
+        if ways::is_nobody(&steps) {
             steps.clear();
         }
-        let same = self
-            .needs
-            .iter()
-            .position(|need| need.base == base && need.steps == steps && need.is_certain == is_certain);
-        let need = same.unwrap_or_else(|| {
-            self.needs.push(Need { base, steps, is_certain, at: Vec::new() });
-            self.needs.len() - 1
-        });
-        if !self.needs[need].at.contains(&at.start) {
-            self.needs[need].at.push(at.start);
-        }
-        need
+        ways::add_need(&mut self.needs, Need { base, steps, is_certain, at: vec![at.start] })
     }
 
     /// The one name that this can be.
     fn name(&self, expr: &'t Expr) -> Option<Arc<str>> {
-        if let Some(name) = Name::of(expr) {
-            return if let Name::Text(name) = name { Some(name) } else { None };
-        }
-        if let ExprKind::Local(_) | ExprKind::Binary(BinOp::Concat, ..) | ExprKind::Interp(..) = expr.ungrouped().kind {
-            let Some(flow) = self.flow else {
+        let Some(flow) = self.flow else {
+            if ways::is_made(expr) {
                 self.names.borrow_mut().push(expr);
-                return None;
-            };
-            return std::str::from_utf8(flow.gives(expr)?.single_text()?).ok().map(Into::into);
-        }
-        None
+            }
+            return ways::written(expr);
+        };
+        ways::name(expr, flow)
     }
 
     /// The names on the way to an object of the game.
-    fn way(&self, expr: &'t Expr, steps: &mut Vec<Arc<str>>, depth: usize) -> Base {
-        let of_text =
-            |text: &[u8]| std::str::from_utf8(text).ok().filter(|text| !text.is_empty()).map(Arc::<str>::from);
-        match &expr.kind {
-            ExprKind::Group(inner) => self.way(inner, steps, depth),
-            ExprKind::Global(name) => match &**name {
-                "game" => Base::Game,
-                "script" => Base::Script,
-                "workspace" => {
-                    steps.push("Workspace".into());
-                    Base::Game
-                }
-                _ => Base::Unknown,
-            },
-            ExprKind::Field(object, name, _) => {
-                let base = self.way(object, steps, depth);
-                steps.push((&**name).into());
-                base
-            }
-            ExprKind::Index(object, key) => {
-                let base = self.way(object, steps, depth);
-                if let Some(name) = self.name(key) {
-                    steps.push(name);
-                    return base;
-                }
-                steps.clear();
-                Base::Unknown
-            }
-            ExprKind::Call(call) => {
-                let name = call.args.first().and_then(|arg| self.name(arg)).filter(|name| !name.is_empty());
-                let base = self.way(&call.func, steps, depth);
-                match (call.method.as_ref().map(|(name, _)| &**name), name) {
-                    (Some("WaitForChild" | "GetService"), Some(name)) => {
-                        steps.push(name);
-                        return base;
-                    }
-                    (Some("FindFirstChild"), Some(name)) if call.args.len() == 1 => {
-                        steps.push(name);
-                        return base;
-                    }
-                    _ => {}
-                }
-                steps.clear();
-                Base::Unknown
-            }
-            ExprKind::Local(id) => match self.values[*id] {
-                Some(value) if depth < DEEP => self.way(value, steps, depth + 1),
-                _ => Base::Unknown,
-            },
-            // require("./Shop"), as Luau reads it.
-            ExprKind::Str(text) => {
-                let Some(text) = of_text(text) else { return Base::Unknown };
-                let mut parts = text.split('/').peekable();
-                let base = match parts.peek().copied() {
-                    Some("." | "..") => {
-                        steps.push("Parent".into());
-                        Base::Script
-                    }
-                    Some("@self") => Base::Script,
-                    Some("@game") => Base::Game,
-                    _ => Base::Unknown,
-                };
-                if base != Base::Unknown && text.split('/').next() != Some("..") {
-                    parts.next();
-                }
-                for part in parts {
-                    match part {
-                        "" | "." => {}
-                        ".." => steps.push("Parent".into()),
-                        name => steps.push(name.into()),
-                    }
-                }
-                if base == Base::Unknown {
-                    // "@alias/Shop" or just "Shop".
-                    steps.drain(..steps.len().saturating_sub(1));
-                }
-                base
-            }
-            _ => {
-                steps.clear();
-                Base::Unknown
-            }
-        }
+    fn way(&self, expr: &'t Expr, steps: &mut Vec<Arc<str>>) -> Base {
+        ways::Ways { value: &|id| self.values[id], name: &|expr| self.name(expr) }.to(expr, steps, 0)
     }
 
     fn value(&mut self, expr: &'t Expr, how: How) {

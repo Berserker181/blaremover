@@ -10,10 +10,12 @@ use std::sync::Arc;
 use crate::ast::{Ast, BinOp, Call, Expr, ExprKind, Function, LocalId, Stat, StatKind};
 use crate::budget;
 use crate::diag::Span;
+use crate::flow::Flow;
 use crate::lint::roblox;
 use crate::paths::Paths;
 use crate::proofs::Proofs;
 use crate::types::{Meant, Thing, Types};
+use crate::ways::{self, Need, Ways};
 
 /// Why a call, a module or a value can't be followed any further. There are no other reasons: what isn't followed has
 /// one of these, so nobody has to guess what "unknown" means.
@@ -101,6 +103,8 @@ pub struct Picture {
     pub types: Option<Arc<[Span]>>,
     /// For each variable, what its type says.
     pub sorts: Vec<Sort>,
+    /// The modules that the script requires, as far as it says which ones.
+    pub needs: Vec<Need>,
 }
 
 /// What the type of a variable says, as far as the checks of a game want to know. Nobody checks it while the game runs.
@@ -145,7 +149,8 @@ impl Sort {
 }
 
 impl Picture {
-    pub fn new(ast: &Ast, paths: Arc<Paths>) -> Self {
+    pub fn new(ast: &Ast, flow: &Flow) -> Self {
+        let paths = flow.paths.clone();
         let mut mentions = Vec::with_capacity(ast.locals.iter().map(|local| 1 + local.reads.len()).sum());
         for (id, local) in ast.locals.iter().enumerate() {
             let mut add = |at: u32| mentions.push(Mention { at, variable: number(id) });
@@ -169,6 +174,7 @@ impl Picture {
         }
         budget::between();
         let Origins { of, calls } = origins;
+        let needs = needs(&calls, &of, flow);
         let mut roots = Roots { of: &of, known: vec![None; of.len()], steps: 0 };
         let mut calls: Vec<Called> =
             calls.into_iter().map(|call| Called { at: call.name_at(), root: roots.of_function(call) }).collect();
@@ -177,8 +183,25 @@ impl Picture {
         let proofs = Arc::new(Proofs::new(ast, &paths));
         budget::between();
         let types = Some(ast.types.as_slice().into());
-        Self { mentions, roots: all, calls, paths, proofs, types, sorts: Sort::all(ast) }
+        Self { mentions, roots: all, calls, paths, proofs, types, sorts: Sort::all(ast), needs }
     }
+}
+
+/// The modules that these calls require.
+fn needs<'t>(calls: &[&'t Call], of: &[Origin<'t>], flow: &Flow) -> Vec<Need> {
+    let value = |id: LocalId| if let Origin::Value(value) = of[id] { Some(value) } else { None };
+    let ways = Ways { value: &value, name: &|expr| ways::name(expr, flow) };
+    let mut all = Vec::new();
+    for call in calls {
+        let is_require = matches!(&call.func.kind, ExprKind::Global(name) if &**name == "require");
+        let (true, Some(module)) = (is_require && call.method.is_none(), call.args.first()) else { continue };
+        let mut steps = Vec::new();
+        let base = ways.to(module, &mut steps, 0);
+        if !ways::is_nobody(&steps) {
+            ways::add_need(&mut all, Need { base, steps, is_certain: true, at: vec![call.func.span.start] });
+        }
+    }
+    all
 }
 
 /// No script has 4,000,000,000 variables, because it can't have that many letters.

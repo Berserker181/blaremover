@@ -4,6 +4,8 @@ The version is in the plugin under **Help > Copy details for help**. Everything 
 
 ## 2.2.0-dev (not released yet)
 
+- **A name leads to the right module.** With two modules called `Config`, the checker goes by the way that the script writes: `script.Parent.Config`, `game.ReplicatedStorage.Shared.Config`, `WaitForChild`, `FindFirstChild`, a name for a folder, or `require("./Config")`. If a script of that name is only somewhere else, it isn't taken for this one. If two are in the same place, nothing certain is said.
+- **Modules inside of modules are followed:** `All.Shop.buy()` after `return { Shop = require(script.Shop) }`, functions that one module takes from another, what a `new` function makes, and simple classes that inherit from a class of another script.
 - **A check has to be on every path.** A check that only runs in one branch, or before the value changes, no longer counts for the dangerous line below.
 - **Frozen loops are judged by what can really happen.** A loop is only called a freeze if it never waits and never ends. If it calls something the checker can't see, nothing is claimed.
 - **More certain mistakes:** a value that is nil on every path, and code behind a condition that never changes.

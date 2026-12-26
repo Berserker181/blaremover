@@ -6,7 +6,8 @@ use std::mem::size_of;
 use std::sync::{Arc, OnceLock};
 
 use super::facts::{
-    Asked, Back, Call, Checks, Dispatch, Does, End, File, Given, How, Id, Key, Listener, Pass, Reader, Record, Store,
+    Asked, Back, Call, Checks, Dispatch, Does, End, File, Given, How, Id, Key, Listener, Pass, Reader, Record,
+    Requires, Store, Target, Which,
 };
 use super::learn::Learned;
 use super::links::{self, Def, Heard, Module};
@@ -24,7 +25,7 @@ pub trait Weigh {
 macro_rules! weighs_nothing {
     ($($kind:ty),*) => { $(impl Weigh for $kind { fn inside(&self, _: &mut Seen) -> usize { 0 } })* };
 }
-weighs_nothing!(&str, usize, isize, u8, u32, u64, bool, Id);
+weighs_nothing!(&str, usize, isize, u8, u32, u64, bool, Id, Target<'_>, Which);
 
 impl Weigh for String {
     fn inside(&self, _: &mut Seen) -> usize {
@@ -143,10 +144,11 @@ weigh!(Back<'_> { stored, parts } text, amount, done);
 weigh!(Record<'_> { params, calls, ends, passes, stores, registers, weak_close, weak_paid, back, accepts }
     name, owner, line, method, rest, own, leak_line, stack_line, raw_line, save_line, slice, gives, returns);
 weigh!(File<'_> { records, siblings, twins, requires, extends, cleans, listeners, readers }
-    module, script, reduces, watches, whole, hears_players, limited, side);
+    module, number, script, reduces, watches, whole, hears_players, limited, side);
 weigh!(Given<'_> { to, what });
 weigh!(Dispatch<'_> { names } any, limited, checked, field);
-weigh!(Module<'_> { defs, loads } open);
+weigh!(Module<'_> { defs, loads, holds, makes, extends } open, is);
+
 weigh!(Def<'_> { params } method);
 weigh!(Heard<'_> { params, call });
 weigh!(links::Learned<'_> { module, patched, heard, mentioned } hears_any);
@@ -157,6 +159,11 @@ weigh!(Finding { why, todo, place, note, path, edits } rule);
 weigh!(Mistake { message, because } line, rule);
 weigh!(Cause { says } script, line);
 
+impl Weigh for Requires<'_> {
+    fn inside(&self, seen: &mut Seen) -> usize {
+        self.0.inside(seen)
+    }
+}
 impl Weigh for How<'_> {
     fn inside(&self, seen: &mut Seen) -> usize {
         match self {

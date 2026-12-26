@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use super::facts::{Call, End, Pass, Record, Store};
 use super::given::{self, Giver, Slot};
 use super::learn::{learn, Learned};
+use super::places::{Aims, Places};
 use super::side::Runs;
 use super::timings::{self, Part};
 use super::util::Set;
@@ -37,6 +38,7 @@ use crate::budget::{self, within, Budget, Over};
 use crate::gives::Offer;
 use crate::picture::Picture;
 use crate::room::Mode;
+use crate::ways::Need;
 
 #[cfg(test)]
 mod each_kind;
@@ -184,6 +186,9 @@ struct Entry<'a> {
     mistakes: Option<Vec<Mistake>>,
     /// What it says about modules, its own and others.
     offer: Offer,
+    /// The ways to the modules that it requires, and where they lead.
+    needs: Vec<Need>,
+    aims: Aims<'a>,
     /// What came out when it was looked at with what its modules give. Its mistakes take the place of those above.
     slot: Slot,
     findings: Vec<Finding>,
@@ -223,6 +228,8 @@ struct Index<'a> {
     texts: &'a Texts,
     entries: Vec<Entry<'a>>,
     game: Option<Game<'a>>,
+    /// Where the scripts are. Has to be made again when any of them comes, goes or moves.
+    places: Places<'a>,
     /// How much the interpreter helped so far. Another one says other things about every script.
     mode: Option<Mode>,
     asset_numbers: Arc<Set<String>>,
@@ -247,7 +254,14 @@ enum Plan<'a> {
 }
 
 /// What was read, if it can stay, the mistakes, if they weren't known, and what was learned.
-type Lesson<'a> = (Option<Read<'a>>, Option<Vec<Mistake>>, Offer, Learned<'a>);
+struct Lesson<'a> {
+    read: Option<Read<'a>>,
+    mistakes: Option<Vec<Mistake>>,
+    offer: Offer,
+    needs: Vec<Need>,
+    aims: Aims<'a>,
+    learned: Learned<'a>,
+}
 
 impl<'a> Index<'a> {
     fn new(texts: &'a Texts) -> Self {
@@ -255,6 +269,7 @@ impl<'a> Index<'a> {
             texts,
             entries: Vec::new(),
             game: None,
+            places: Places::default(),
             mode: None,
             asset_numbers: Arc::default(),
             is_unlinked: true,
@@ -341,7 +356,13 @@ impl<'a> Index<'a> {
         budget: &Arc<Budget>,
         counts: &mut Counts,
     ) -> Result<Vec<Option<Read<'a>>>, Stopped> {
-        let plans: Vec<Plan> = items
+        // Another place for one script can be another meaning for a name in all others.
+        let has_moved = items.len() != self.entries.len()
+            || items.iter().zip(&self.entries).any(|(new, entry)| {
+                let old = &entry.item;
+                (new.number, &new.name, &new.path) != (old.number, &old.name, &old.path)
+            });
+        let mut plans: Vec<Plan> = items
             .into_iter()
             .map(|item| match self.position(item.number).map(|at| &self.entries[at]) {
                 Some(entry) if entry.is_same(&item, budget.steps) => Plan::Keep(item),
@@ -359,6 +380,11 @@ impl<'a> Index<'a> {
                 }
             })
             .collect();
+        let new_places = has_moved.then(|| self.places_of(&plans));
+        if let Some(places) = &new_places {
+            plans = plans.into_iter().map(|plan| self.with_new_aims(plan, places)).collect();
+        }
+        let places = new_places.as_ref().unwrap_or(&self.places);
         let scripts = plans.iter().filter_map(|plan| {
             if let Plan::Learn(item, script, is_new) = plan {
                 Some((item, *script, *is_new))
@@ -383,16 +409,20 @@ impl<'a> Index<'a> {
         let mut kept = 0;
         let work = scripts
             .zip(known)
-            .map(|((item, script, _), known)| (&*item.path, script, known, may_stay(&mut kept, script.source)))
+            .map(|((item, script, _), known)| {
+                (item.number, &*item.path, script, known, may_stay(&mut kept, script.source))
+            })
             .collect();
-        type Work<'w, 'a> = (&'w str, Script<'a>, Result<(Option<Vec<Mistake>>, Offer, Picture), Over>, bool);
-        let learned = on_all_cores(work, |(path, script, known, stays): Work<'_, 'a>| {
+        type Work<'w, 'a> = (usize, &'w str, Script<'a>, Result<(Option<Vec<Mistake>>, Offer, Picture), Over>, bool);
+        let learned = on_all_cores(work, |(number, path, script, known, stays): Work<'_, 'a>| {
             let _timer = timings::script(Some(path));
             let (mistakes, offer, picture) = known?;
             within(budget, || {
-                let (parsed, file) = read(&script, &picture);
+                let aims = places.aims(&picture.needs, number, Some(path));
+                let (parsed, file) = read(&script, &picture, aims.clone());
                 let learned = learn(&parsed, file.clone());
-                (stays.then_some((parsed, file)), mistakes, offer, learned)
+                let read = stays.then_some((parsed, file));
+                Lesson { read, mistakes, offer, needs: picture.needs, aims, learned }
             })
         });
         if budget.is_cancelled() {
@@ -401,9 +431,33 @@ impl<'a> Index<'a> {
             return Err(Stopped::Cancelled);
         }
         counts.parsed += learned.len();
+        if let Some(places) = new_places {
+            self.places = places;
+        }
         let (news, reads) = self.take_over(plans, budget.steps, learned.into_iter(), counts);
         self.join(news, asset_numbers, counts);
         Ok(reads)
+    }
+
+    fn places_of(&self, plans: &[Plan<'a>]) -> Places<'a> {
+        Places::new(plans.iter().map(|plan| match plan {
+            Plan::Learn(item, script, _) => (item.number, script.name.unwrap_or_default(), &*item.path),
+            Plan::Keep(item) => {
+                let at = self.position(item.number).expect("what is kept was there");
+                (item.number, self.entries[at].name, &*item.path)
+            }
+        }))
+    }
+
+    /// A script that means other modules than before has to be read again.
+    fn with_new_aims(&self, plan: Plan<'a>, places: &Places<'a>) -> Plan<'a> {
+        let Plan::Keep(item) = plan else { return plan };
+        let entry = &self.entries[self.position(item.number).expect("what is kept was there")];
+        if places.aims(&entry.needs, item.number, Some(&item.path)) == entry.aims {
+            return Plan::Keep(item);
+        }
+        let script = Script { runs: item.runs, ..entry.text() };
+        Plan::Learn(item, script, entry.mistakes.is_none())
     }
 
     /// Puts the new scripts next to the ones that stay. Says what is different, and gives what was read.
@@ -444,18 +498,25 @@ impl<'a> Index<'a> {
                 reads.push(None);
                 continue;
             };
-            counts.changed += 1;
+            // Another script moved, and now this one means another module.
+            let is_same = before.as_ref().is_some_and(|old| old.is_same(&item, steps) && old.item.runs == item.runs);
+            let is_changed = is_moved || !is_same;
+            counts.changed += usize::from(is_changed);
+            counts.invalidated += usize::from(!is_changed);
             let (mut is_unread, mut gave_up) = (false, None);
-            let (read, new_mistakes, offer, new) = match learned.next().expect("one for each") {
+            let lesson = match learned.next().expect("one for each") {
                 Ok(done) => done,
                 // The others see an empty script for now.
                 Err(over) => {
                     (is_unread, gave_up) = (true, (over == Over::Steps).then_some(steps));
                     let nothing = Script { source: "", ..script };
-                    let (parsed, file) = parse(&nothing, &Picture::default());
-                    (None, None, Offer::default(), learn(&parsed, file))
+                    let aims = Aims::nothing(item.number);
+                    let (parsed, file) = parse(&nothing, &Picture::default(), aims.clone());
+                    let learned = learn(&parsed, file);
+                    Lesson { read: None, mistakes: None, offer: Offer::default(), needs: Vec::new(), aims, learned }
                 }
             };
+            let Lesson { read, mistakes: new_mistakes, offer, needs, aims, learned: new } = lesson;
             self.is_unlinked |= before.as_ref().is_none_or(|before| before.offer != offer);
             let (told, mistakes, slot) = before.map_or((None, None, Slot::default()), |before| {
                 // The mistakes only depend on the text, and on what modules give.
@@ -487,6 +548,8 @@ impl<'a> Index<'a> {
                 is_unread,
                 mistakes,
                 offer,
+                needs,
+                aims,
                 slot,
                 findings: Vec::new(),
                 asked: Box::default(),
@@ -612,7 +675,7 @@ impl<'a> Index<'a> {
             .map(|entry| Giver { number: entry.item.number, path: Some(&entry.item.path), offer: &entry.offer })
             .collect();
         let mut changed = Vec::new();
-        let done = given::link(&givers, &mut slots, &mut changed, budget, |looks| {
+        let done = given::link(&givers, &self.places, &mut slots, &mut changed, budget, |looks| {
             let made = look(looks, |at| (entries[at].source, entries[at].item.number), budget);
             (!budget.is_cancelled()).then_some(made)
         });
@@ -664,7 +727,10 @@ impl<'a> Index<'a> {
                 let is_needed = given.is_none() || entry.known().is_none();
                 let tree = if is_needed { Some(tree(entry.source)) } else { None };
                 let made = tree.as_ref().filter(|_| entry.known().is_none()).map(|tree| mistakes(entry.source, tree));
-                let again = || read(&entry.text(), &picture(tree.as_ref().expect("it is needed"), Reading::ByMeaning));
+                let again = || {
+                    let picture = picture(tree.as_ref().expect("it is needed"), Reading::ByMeaning);
+                    read(&entry.text(), &picture, entry.aims.clone())
+                };
                 let read = given.unwrap_or_else(again);
                 let known = entry.known().or(made.as_deref()).unwrap_or_default();
                 let position = |number| entries.binary_search_by_key(&number, |entry| entry.item.number).ok();
@@ -701,7 +767,9 @@ impl<'a> Index<'a> {
     fn check_fixes(&self, findings: &[Finding], budget: &Arc<Budget>) -> Result<Vec<bool>, Stopped> {
         let good = on_all_cores(findings.iter().collect(), |finding: &Finding| {
             let (Some(at), Some(game)) = (self.position(finding.place.script), &self.game) else { return false };
-            within(budget, || check_fix(&self.entries[at].text(), at, finding, game)).unwrap_or(false)
+            let entry = &self.entries[at];
+            let aims = |needs: &[Need]| self.places.aims(needs, entry.item.number, Some(&entry.item.path));
+            within(budget, || check_fix(&entry.text(), at, finding, game, aims)).unwrap_or(false)
         });
         if budget.is_cancelled() {
             Err(Stopped::Cancelled)
@@ -724,7 +792,8 @@ impl<'a> Index<'a> {
             let paths = entry.item.path.inside(seen);
             size_of::<Entry>() + paths + entry.findings.inside(seen) + entry.mistakes.inside(seen)
         });
-        let given = of(seen, &|entry, seen| entry.offer.inside(seen) + entry.slot.inside(seen));
+        let given =
+            of(seen, &|entry, seen| entry.offer.inside(seen) + entry.needs.inside(seen) + entry.slot.inside(seen));
         let asked = of(seen, &|entry, seen| entry.asked.inside(seen));
         vec![
             ("texts", texts),
@@ -790,7 +859,7 @@ fn size(learned: &Learned) -> usize {
             + record.stores.len() * size_of::<Store>()
             + record.params.len() * size_of::<&str>()
     };
-    let names = learned.links.mentioned.len() + file.siblings.len() + file.requires.len();
+    let names = learned.links.mentioned.len() + file.siblings.len() + file.requires.0.len();
     // A set keeps some room free.
     size_of::<Learned>() + file.records.iter().map(of).sum::<usize>() + names * 2 * size_of::<&str>()
 }
