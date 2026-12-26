@@ -3,13 +3,13 @@
 use super::facts::{self, At, Call, File, Harm, Id, Key, Listener, Need, Step, Text, OWN};
 use super::follow::{Seen, World};
 use super::learn::{kept, note_saves, record_flows, stored, Guards};
-use super::parse::{Func, Name, Parsed};
+use super::parse::{Func, Name, Parsed, Range};
 use super::rules;
 use super::side::Side;
 use super::timings::{self, Part};
 use super::token::Kind;
 use super::trace::{own, trace, Harmed};
-use super::util::{self, add, has_any, is_player_name, Set};
+use super::util::{self, add, has_any, is_player_name, Map, Set};
 use super::whole::Ask;
 use crate::picture::Sort;
 use std::cell::LazyCell;
@@ -383,6 +383,7 @@ impl<'a> Checking<'_, 'a> {
     /// "actions[name](player, ...)": the player can reach every function in that table.
     fn check_table(&mut self, number: usize, trust: Trust) {
         let (p, func) = (self.p, &self.p.functions[number]);
+        let mut ours = Map::default();
         for index in func.first..=func.last {
             let is_looped = p.is_name(index) && p.code(index + 1) == "(" && !p.is_part(index);
             let looped = if is_looped { p.loop_table.get(p.name(index)).copied() } else { None };
@@ -390,9 +391,11 @@ impl<'a> Checking<'_, 'a> {
             let Some(owner) = looped.or(is_lookup.then(|| p.name(index - 1))) else { continue };
             for &other in p.owned_by(owner.text) {
                 if other != number {
+                    let mut gets_ours =
+                        |this: &Self| *ours.entry(owner).or_insert_with(|| this.gets_ours(func, trust.skip, owner));
                     let skip = match p.functions[other].param(1) {
                         "self" => 2,
-                        first => At::from(is_player_name(first)),
+                        first => At::from(is_player_name(first) || gets_ours(self)),
                     };
                     let world = self.world();
                     let limited = trust.limited || world.has(own(number), facts::LIMITS);
@@ -406,6 +409,44 @@ impl<'a> Checking<'_, 'a> {
                 }
             }
         }
+    }
+
+    /// Whether each "actions[name](state, ...)" in there gives something first that didn't come from the player's device.
+    fn gets_ours(&self, func: &Func<'a>, skip: At, owner: Name<'a>) -> bool {
+        let p = self.p;
+        let mut given = (func.first..=func.last).filter_map(|index| {
+            if p.code(index) != "[" || p.name(index - 1) != owner || p.is_part(index - 1) {
+                return None;
+            }
+            let after = p.end_of(index) + 1;
+            match p.code(after) {
+                "(" => Some(p.arguments(after).first().copied()),
+                // pcall(actions[name], state, ...)
+                "," if p.code(index - 2) == "(" && p.code(index - 3) == "pcall" => {
+                    Some(p.arguments(index - 2).get(1).copied())
+                }
+                _ => None,
+            }
+        });
+        let is_ours = |first: Option<Range>| first.is_some_and(|first| self.is_ours(func, skip, first));
+        given.next().is_some_and(is_ours) && given.all(is_ours)
+    }
+
+    /// Whether this is the player, or a variable that only holds what "states[player]" or "getState(player)" gives.
+    fn is_ours(&self, func: &Func<'a>, skip: At, value: Range) -> bool {
+        let p = self.p;
+        let is_player = |name: Name| name.variable > 0 && (1..=skip).any(|number| func.param_name(number) == name);
+        let name = p.single_name(value);
+        if is_player(name) {
+            return true;
+        }
+        let Some(made) = p.assigned.get(name).filter(|made| name.variable > 0 && func.holds(made.first)) else {
+            return false;
+        };
+        let writes = (func.first..=func.last).filter(|index| p.name(*index) == name && p.code(index + 1) == "=");
+        let Some(open) = p.open_of(made.last).filter(|open| matches!(p.code(*open), "[" | "(")) else { return false };
+        let is_path = (made.first..open).all(|index| p.is_name(index) || matches!(p.code(index), "." | ":"));
+        writes.count() == 1 && is_path && open + 2 == made.last && is_player(p.name(open + 1))
     }
 
     /// The text is filtered, but players may only change it once a minute.
@@ -751,6 +792,8 @@ impl<'a> Checking<'_, 'a> {
         let named: LazyCell<Set<Name>, _> = LazyCell::new(|| {
             (1..=p.size()).filter(|at| p.code(at + 1) == "." && p.code(at + 2) == "Name").map(|at| p.name(at)).collect()
         });
+        let new_joints: LazyCell<Vec<At>, _> =
+            LazyCell::new(|| (1..=p.size()).filter(|at| p.text(*at) == Some("AnimationConstraint")).collect());
         let later = |name: &str, line: u32| Problem {
             todo: Some(rules::later_todo(name).into()),
             ..Problem::new("may-2027", line)
@@ -762,8 +805,12 @@ impl<'a> Checking<'_, 'a> {
             match (p.text(index), previous) {
                 (Some("Motor6D"), "(") => {
                     let finder = p.code(index - 2);
-                    // "IsA("Motor6D") or IsA("AnimationConstraint")" is ready for the new joints.
-                    let knows_new = (index - 12..=index + 12).any(|near| p.text(near) == Some("AnimationConstraint"));
+                    // "IsA("Motor6D") or IsA("AnimationConstraint")" is ready for the new joints, also if one of them
+                    // is asked elsewhere in the function.
+                    let around = p.enclosing(index);
+                    let knows_new = new_joints.iter().any(|new| {
+                        (index - 12..=index + 12).contains(new) || around.is_some_and(|func| func.holds(*new))
+                    });
                     if matches!(finder, "IsA" | "FindFirstChildOfClass" | "FindFirstChildWhichIsA")
                         && !knows_new
                         && !(finder == "IsA" && self.is_own_joint(index - 4))
