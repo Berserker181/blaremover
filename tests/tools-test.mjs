@@ -10,6 +10,7 @@ import { certainty, interval, judge, percent, readLabels, shares } from "./accur
 import { conformanceTotals, countTests, scriptsHash, slower, studioTotals } from "./count.mjs";
 import { makeCase, operations, simpler, text } from "./agreement/cases.mjs";
 import { Comparison, explanation, group, kindOfDifference, random } from "./agreement/compare.mjs";
+import { ENOUGH, list, verified } from "./agreement/allowed.mjs";
 import { exeProblem, sha256, sourceHash } from "./exe.mjs";
 import { changes, releaseProblem, version } from "./release.mjs";
 
@@ -263,6 +264,18 @@ test("comparing a version with itself shows no difference, and an unknown one is
 	assert.notEqual(run(["tests/compare.mjs"]).status, 0);
 });
 
+test("an operation that differs from official Luau, or was rarely compared, is not on the list for live checks", () => {
+	const random = (operations, groups = [], problems = []) => ({ random: { operations, groups: groups.map((name) => ({ name })), problems } });
+	const names = (...reports) => verified(reports).map(([name]) => name);
+	assert.deepEqual(names(random({ "*": ENOUGH, "+": ENOUGH - 1 })), ["*"]);
+	assert.deepEqual(names(random({ "+": ENOUGH - 1 }), random({ "+": 1 })), ["+"]);
+	assert.deepEqual(names(random({ "*": ENOUGH, "+": ENOUGH }, ["another number: +"])), ["*"]);
+	assert.deepEqual(names(random({ "*": ENOUGH, "+": ENOUGH }, ["another number"])), []);
+	assert.throws(() => names({ random: { notRun: "no Luau" } }));
+	assert.throws(() => names(random({ "*": ENOUGH }, [], ["it stopped"])));
+	const saved = readFileSync(list, "utf8").split("\n").filter((line) => line && !line.startsWith("--"));
+	assert.ok(saved.length > 50 && saved.every((line) => Number(line.split(" ").at(-1)) >= ENOUGH));
+});
 test("nobody changed the unseen games or their labels", () => {
 	const holdout = join(root, "tests/accuracy/holdout");
 	const sums = readFileSync(join(holdout, "SHA256SUMS"), "utf8").trim().split(/\r?\n/).map((line) => line.split(/ +/).reverse());

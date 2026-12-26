@@ -236,14 +236,16 @@ fn a_circle_of_functions_ends() {
 /// Whatever is worked out comes from the interpreter. With another one behind the door, every result is another one.
 #[test]
 fn only_the_interpreter_calculates() {
-    let source = "local a = 1 + 1\nprint(a)\nlocal b = 'n' .. 7\nprint(b)\nlocal c = a * a - 5\nprint(c)\nlocal d = -a\nprint(d)";
+    let source = "local a = 1 + 1\nprint(a)\nlocal b = 'n' .. 7\nprint(b)\nlocal c = a * a - 5\nprint(c)\nlocal d = -a\nprint(d)\n\
+                  local e = math.max(3, 4)\nprint(e)\nlocal function f(x: number) for i = 1, 2 do x += i end return x end\nlocal g = f(1)\nprint(g)";
     let parsed = parse(source.as_bytes());
     let flow = sharp_luau::flow::Flow::with(&parsed.ast, sharp_luau::calc::Calc::wrong());
     let mut found = Vec::new();
     parsed.ast.main.body.each_expr(&mut |expr| {
-        if let ExprKind::Call(call) = &expr.kind {
+        let ExprKind::Call(call) = &expr.kind else { return };
+        if matches!(&call.func.kind, ExprKind::Global(name) if &**name == "print") {
             found.push(flow.describe(&call.args[0]));
         }
     });
-    assert_eq!(found, ["42", "\"n42\"", "42", "42"]);
+    assert_eq!(found, ["42", "\"n42\"", "42", "42", "42", "42"]);
 }
