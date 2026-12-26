@@ -145,11 +145,12 @@ impl Hash for Record<'_> {
             accepts,
             returns,
             makes,
+            typed,
         } = self;
         (name, owner, params, method, rest, own).hash(state);
         (calls, ends, passes, stores, registers).hash(state);
         [leak_line, stack_line, raw_line, save_line].map(|line| line.is_some()).hash(state);
-        (weak_close, weak_paid, slice, back, gives, accepts, returns, makes).hash(state);
+        (weak_close, weak_paid, slice, back, gives, accepts, returns, makes, typed).hash(state);
     }
 }
 
@@ -204,6 +205,6 @@ pub fn by_name<'m, 'a, V>(all: &'m Map<&'a str, V>) -> Vec<(&'m &'a str, &'m V)>
 
 /// The functions that a module gives to others.
 pub fn module(module: &Module) -> u64 {
-    let Module { open, defs, loads: _, is, holds, makes, extends } = module;
-    print(&(open, by_name(defs), is, by_name(holds), by_name(makes), extends))
+    let Module { open, defs, loads: _, is, holds, makes, extends, types } = module;
+    print(&(open, by_name(defs), is, by_name(holds), by_name(makes), extends, types))
 }

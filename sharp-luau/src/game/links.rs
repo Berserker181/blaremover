@@ -11,6 +11,7 @@ use super::token::Kind;
 use super::util::{has_any, Map, Set};
 use super::whole::Ask;
 use crate::budget;
+use crate::picture::Sort;
 use crate::remotes::Reach;
 
 /// A function that a module gives to other scripts. We can't always see its parameters.
@@ -18,6 +19,14 @@ use crate::remotes::Reach;
 pub struct Def<'a> {
     pub method: bool,
     pub params: Option<Vec<&'a str>>,
+}
+
+/// What a type says, as far as the script that has it knows.
+#[derive(Clone, PartialEq, Hash, Debug)]
+pub enum Typed<'a> {
+    Is(Sort),
+    /// The type with this name that a module exports.
+    Of(Target<'a>, Arc<str>),
 }
 
 /// What a module gives to the scripts that require it.
@@ -36,6 +45,8 @@ pub struct Module<'a> {
     pub makes: Map<&'a str, Target<'a>>,
     /// The classes that it is built on.
     pub extends: Vec<Target<'a>>,
+    /// The types that it exports.
+    pub types: Vec<(Arc<str>, Typed<'a>)>,
 }
 
 /// Who listens to a remote.
@@ -90,6 +101,7 @@ fn describe<'a>(p: &Parsed<'a>, file: &File<'a>) -> Module<'a> {
     let size = p.size();
     let mut info = Module { open: true, loads: p.loads.clone(), extends: file.extends.clone(), ..Module::default() };
     p.find_made(&mut info.makes);
+    info.types = p.exports.iter().map(|(name, sort)| (name.clone(), p.typed(*sort))).collect();
     let Some(at) = p.return_at else { return info };
     let at = if (p.code(at + 1), p.code(at + 2), p.code(at + 3)) == ("table", ".", "freeze") { at + 4 } else { at };
     info.is = p.first_value(at + 1, size).and_then(|value| p.taken_at(value)).filter(|target| target.is_whole());

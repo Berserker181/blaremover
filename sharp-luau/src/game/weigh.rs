@@ -10,7 +10,7 @@ use super::facts::{
     Requires, Store, Target, Which,
 };
 use super::learn::Learned;
-use super::links::{self, Def, Heard, Module};
+use super::links::{self, Def, Heard, Module, Typed};
 use super::util::{Map, Ordered, Set};
 use super::{Cause, Edit, Finding, Mistake, Place};
 use crate::remotes::Reach;
@@ -142,13 +142,22 @@ weigh!(Pass<'_> { call, checks, through, fields, cleaned, proven } argument, par
 weigh!(Store<'_> { key, checks, through, fields, proven } key_param, param, harm, line, unsure);
 weigh!(Reader<'_> { through, does, proven } line);
 weigh!(Back<'_> { stored, parts } text, amount, done);
-weigh!(Record<'_> { params, calls, ends, passes, stores, registers, weak_close, weak_paid, back, accepts }
+weigh!(Record<'_> { params, calls, ends, passes, stores, registers, weak_close, weak_paid, back, accepts, typed }
     name, owner, line, method, rest, own, leak_line, stack_line, raw_line, save_line, slice, gives, returns, makes);
 weigh!(File<'_> { records, siblings, twins, requires, extends, cleans, listeners, readers }
     module, number, script, reduces, watches, whole, hears_players, limited, side);
 weigh!(Given<'_> { to, what });
 weigh!(Dispatch<'_> { names } any, limited, checked, field);
-weigh!(Module<'_> { defs, loads, holds, makes, extends } open, is);
+impl Weigh for Typed<'_> {
+    fn inside(&self, seen: &mut Seen) -> usize {
+        if let Self::Of(_, name) = self {
+            name.inside(seen)
+        } else {
+            0
+        }
+    }
+}
+weigh!(Module<'_> { defs, loads, holds, makes, extends, types } open, is);
 
 weigh!(Def<'_> { params } method);
 weigh!(Heard<'_> { params, call });

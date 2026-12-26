@@ -12,6 +12,7 @@ use crate::budget;
 use crate::diag::Span;
 use crate::flow::Flow;
 use crate::lint::roblox;
+use crate::notes::TypeNote;
 use crate::paths::Paths;
 use crate::proofs::Proofs;
 use crate::remotes::Remotes;
@@ -104,6 +105,10 @@ pub struct Picture {
     pub types: Option<Arc<[Span]>>,
     /// For each variable, what its type says.
     pub sorts: Vec<Sort>,
+    /// The types of other scripts that [`Sort::Elsewhere`] means.
+    pub elsewhere: Arc<[Elsewhere]>,
+    /// The types that the script exports, by their names. Without the ones that say nothing here.
+    pub exports: Vec<(Arc<str>, Sort)>,
     /// The modules that the script requires, as far as it says which ones.
     pub needs: Vec<Need>,
     /// Which remotes it listens to without their names, and which ones it sends something through.
@@ -113,7 +118,7 @@ pub struct Picture {
 }
 
 /// What the type of a variable says, as far as the checks of a game want to know. Nobody checks it while the game runs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Sort {
     #[default]
     Unknown,
@@ -123,6 +128,16 @@ pub enum Sort {
     Message,
     /// True or false, or anything else that Roblox makes, such as a Player or a Vector3. It's neither text nor an amount.
     Other,
+    /// What a type of another script says. It is in [`Picture::elsewhere`], at this place.
+    Elsewhere(u32),
+}
+
+/// A type that another script exports: `Shop.Item`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Elsewhere {
+    /// The one that holds the module.
+    pub variable: u32,
+    pub name: Arc<str>,
 }
 
 impl Sort {
@@ -137,20 +152,51 @@ impl Sort {
         }
     }
 
-    fn all(ast: &Ast) -> Vec<Self> {
+    /// Those of the variables, and of the types that the script exports.
+    fn all(ast: &Ast) -> Sorts {
+        let mut all = Sorts::default();
         if ast.types.is_empty() {
-            return Vec::new();
+            return all;
         }
         let types = Types::new(ast);
-        let sort = |note: &'_ _| match types.one(&Meant::from(note)) {
+        let mut elsewhere: Vec<Elsewhere> = Vec::new();
+        let mut sort = |note: &TypeNote| match types.one(&Meant::from(note)) {
             Some(Thing::Number) => Self::Number,
             Some(Thing::Text) => Self::Text,
             Some(Thing::Object("TextChatMessage")) => Self::Message,
             Some(Thing::Bool | Thing::Object(_)) => Self::Other,
+            Some(Thing::Elsewhere(module, name)) => {
+                let mut same = (0..).zip(&ast.locals).filter(|(_, local)| &*local.name == module);
+                // Of two variables with this name, nobody says here which one it is.
+                let (Some((variable, _)), None) = (same.next(), same.next()) else { return Self::Unknown };
+                let one = Elsewhere { variable, name: name.into() };
+                let at = elsewhere.iter().position(|other| *other == one).unwrap_or_else(|| {
+                    elsewhere.push(one);
+                    elsewhere.len() - 1
+                });
+                Self::Elsewhere(at as u32)
+            }
             _ => Self::Unknown,
         };
-        ast.locals.iter().map(|local| local.note.as_deref().map_or(Self::Unknown, sort)).collect()
+        all.variables = ast.locals.iter().map(|local| local.note.as_deref().map_or(Self::Unknown, &mut sort)).collect();
+        ast.main.body.each_stat(&mut |stat| {
+            let StatKind::Type(alias) = &stat.kind else { return };
+            let value = alias.value.as_ref().filter(|_| alias.is_exported && alias.generics.is_empty());
+            let sort = value.map_or(Self::Unknown, &mut sort);
+            if sort != Self::Unknown {
+                all.exports.push((alias.name.as_ref().into(), sort));
+            }
+        });
+        all.elsewhere = elsewhere.into();
+        all
     }
+}
+
+#[derive(Default)]
+struct Sorts {
+    variables: Vec<Sort>,
+    exports: Vec<(Arc<str>, Sort)>,
+    elsewhere: Arc<[Elsewhere]>,
 }
 
 impl Picture {
@@ -194,7 +240,8 @@ impl Picture {
         let proofs = Arc::new(Proofs::new(ast, &paths));
         budget::between();
         let types = Some(ast.types.as_slice().into());
-        Self { mentions, roots: all, calls, paths, proofs, types, sorts: Sort::all(ast), needs, remotes, makers }
+        let Sorts { variables: sorts, exports, elsewhere } = Sort::all(ast);
+        Self { mentions, roots: all, calls, paths, proofs, types, sorts, elsewhere, exports, needs, remotes, makers }
     }
 }
 

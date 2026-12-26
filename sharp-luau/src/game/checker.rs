@@ -8,7 +8,7 @@ use super::rules;
 use super::side::Side;
 use super::timings::{self, Part};
 use super::token::Kind;
-use super::trace::{own, trace, Harmed};
+use super::trace::{own, sort_of, trace, Harmed};
 use super::util::{self, add, has_any, is_player_name, Map, Set};
 use super::whole::Ask;
 use crate::picture::Sort;
@@ -892,7 +892,8 @@ impl<'a> Checking<'_, 'a> {
             }
         }
         for (number, func) in p.real_functions().iter().enumerate() {
-            let typed = func.params.iter().zip(&func.sorts).filter(|(_, sort)| **sort == Sort::Message);
+            let typed =
+                func.params.iter().zip(&func.sorts).filter(|(_, sort)| sort_of(p, self.game, **sort) == Sort::Message);
             typed.for_each(|(name, _)| add(&mut reads, (number, name)));
         }
         for (func, name) in reads.into_iter().filter(|(_, name)| !name.is_empty()) {

@@ -267,7 +267,7 @@ impl<'a> Linter<'a> {
     /// Whether a value of a type can be such a thing.
     fn is_one(&self, given: Type, thing: &Thing) -> bool {
         match (given, thing) {
-            (_, Thing::Any | Thing::Both(_)) => true,
+            (_, Thing::Any | Thing::Both(_) | Thing::Elsewhere(..)) => true,
             (Type::Bool, Thing::Bool)
             | (Type::Number, Thing::Number)
             | (Type::Str, Thing::Text)

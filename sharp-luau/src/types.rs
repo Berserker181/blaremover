@@ -1,8 +1,9 @@
 //! What a written type means: which type a name stands for, what is in a table, and what a function takes and gives back.
 //!
 //! This is no type checker. It only follows what somebody wrote, one step at a time and only when asked, and everything
-//! that it doesn't know is [`Thing::Any`]. It never works out the type of code by itself, doesn't compare two types with
-//! each other, and doesn't look into other scripts. Luau's own `luau-analyze` does all of that.
+//! that it doesn't know is [`Thing::Any`]. It never works out the type of code by itself, and doesn't compare two types
+//! with each other. Luau's own `luau-analyze` does all of that. A type of another script is [`Thing::Elsewhere`]: whoever
+//! knows the other scripts can go on from there.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -39,6 +40,8 @@ pub enum Thing<'a> {
     Function(Meant<'a>),
     /// `A & B`: all of these at once.
     Both(Meant<'a>),
+    /// `Shop.Item`: the module as this script calls it, and the name of the type.
+    Elsewhere(&'a str, &'a str),
 }
 
 /// What a type says about one of its fields.
@@ -128,10 +131,12 @@ impl<'a> Types<'a> {
                 Thing::Nil
             }
             TypeKind::Union(all) => return all.iter().for_each(|one| self.add_things(meant.inner(one), left, things)),
-            TypeKind::Name { module: Some(module), name, .. } => {
+            TypeKind::Name { module: Some(module), name, args } => {
                 let is_enum = &**module == "Enum" && self.api.enums.contains_key(&**name);
                 if is_enum {
                     Thing::Object("EnumItem")
+                } else if args.is_empty() {
+                    Thing::Elsewhere(module, name)
                 } else {
                     Thing::Any
                 }

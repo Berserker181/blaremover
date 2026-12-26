@@ -23,11 +23,12 @@ use super::facts::{
 use super::follow::{is_for_all, related, says_little};
 use super::known::Known;
 use super::learn::Learned;
-use super::links::{Heard, Module};
+use super::links::{Heard, Module, Typed};
 use super::shape::{self, print};
 use super::timings::{self, Part};
 use super::util::{Map, Ordered, Quick, Set};
 use super::weigh::{weigh, Seen, Weigh};
+use crate::picture::Sort;
 
 /// The kinds of facts, one bit for each.
 pub type Kinds = u32;
@@ -795,6 +796,20 @@ impl<'w, 'a> Ask<'w, 'a> {
         self.asker.note(GIVES, module.name);
         self.unique(module).map(|file| &self.game.scripts[file as usize].links.module)
     }
+    /// What a type says, also if it's one of another script, or that one took it from a third.
+    pub fn sort(self, typed: Typed<'a>) -> Sort {
+        let mut typed = typed;
+        for _ in 0..FARTHEST {
+            let (module, name) = match typed {
+                Typed::Is(sort) => return sort,
+                Typed::Of(module, name) => (module, name),
+            };
+            let types = self.only_module(module).map_or(&[][..], |module| &module.types);
+            let Some((_, next)) = types.iter().find(|(other, _)| *other == name) else { break };
+            typed = next.clone();
+        }
+        Sort::Unknown
+    }
     /// How many modules this can be.
     pub fn modules(self, module: Target) -> usize {
         self.asker.note(GIVES, module.name);
@@ -1047,7 +1062,7 @@ pub fn changed(old: Option<(&Learned, &[u32])>, new: Option<(&Learned, &[u32])>,
 /// [`candidates`](super::follow::World::candidates) looks at, except the call.
 pub fn has_same_names(old: &Learned, new: &Learned) -> bool {
     let gives = |script: &Learned| {
-        let Module { is, holds, makes, extends, open: _, defs: _, loads: _ } = &script.links.module;
+        let Module { is, holds, makes, extends, open: _, defs: _, loads: _, types: _ } = &script.links.module;
         print(&(is, shape::by_name(holds), shape::by_name(makes), extends))
     };
     if gives(old) != gives(new) {

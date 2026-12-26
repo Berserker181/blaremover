@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use super::facts::{self, Asked, At, Call, File, Key, Listener, Need, Own, Proven, Record, Target, Which};
+use super::links::Typed;
 use super::places::Aims;
 use super::token::{tokenize, Kind, Token};
 use super::util::{self, has_any, is_money, is_player_name, starts_can, starts_has, Map, Set, Words};
@@ -11,7 +12,7 @@ use crate::budget::{self, Steps};
 use crate::diag::Span;
 use crate::effects;
 use crate::paths::Paths;
-use crate::picture::{Picture, Root, Sort, Why};
+use crate::picture::{Elsewhere, Picture, Root, Sort, Why};
 use crate::proofs::{Atom, Proof, Proofs};
 use crate::remotes::Remotes;
 
@@ -170,6 +171,10 @@ pub struct Parsed<'a> {
     pub remotes: Arc<Remotes>,
     /// The places of types, which aren't among the tokens.
     types: Arc<[Span]>,
+    /// The types of other scripts, for [`Sort::Elsewhere`].
+    elsewhere: Arc<[Elsewhere]>,
+    /// The types that it exports.
+    pub exports: Vec<(Arc<str>, Sort)>,
     /// For each token that is called or a variable, where it comes from.
     roots: Vec<Root>,
     function_named: Names<'a, usize>,
@@ -634,6 +639,15 @@ impl<'a> Parsed<'a> {
         self.aliases.get(self.name(range.first)).filter(|_| range.first == range.last).copied()
     }
 
+    /// What a type says, and if it's one of another script, which one that is.
+    pub fn typed(&self, sort: Sort) -> Typed<'a> {
+        let Sort::Elsewhere(at) = sort else { return Typed::Is(sort) };
+        let Elsewhere { variable, name } = &self.elsewhere[at as usize];
+        // Only what "require" gives has types, and not something that is taken out of it.
+        let module = self.aliases.get(Name { text: "", variable: variable + 1 }).filter(|module| module.is_whole());
+        module.map_or(Typed::Is(Sort::Unknown), |module| Typed::Of(*module, name.clone()))
+    }
+
     /// The script itself, as a module.
     pub fn itself(&self) -> Option<Target<'a>> {
         self.module.map(|name| Target::of(name, Which::Is(self.aims.own)))
@@ -689,6 +703,8 @@ impl<'a> Parsed<'a> {
             proofs: picture.proofs.clone(),
             remotes: picture.remotes.clone(),
             types: picture.types.clone().unwrap_or_default(),
+            elsewhere: picture.elsewhere.clone(),
+            exports: picture.exports.clone(),
             roots: Vec::new(),
             function_named: Names::default(),
             which: Map::default(),
@@ -741,6 +757,10 @@ impl<'a> Parsed<'a> {
             if let Some(number) = parsed.index_of(*start).and_then(|at| parsed.function_at(at)) {
                 file.records[number].makes = true;
             }
+        }
+        for (func, record) in parsed.functions.iter().zip(&mut file.records) {
+            let typed = (1..).zip(&func.sorts).map(|(param, sort)| (param, parsed.typed(*sort)));
+            record.typed.extend(typed.filter(|(_, typed)| matches!(typed, Typed::Of(..))));
         }
         (parsed, file)
     }

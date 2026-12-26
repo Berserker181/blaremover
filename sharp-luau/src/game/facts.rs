@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use super::links::Typed;
 use super::side::Side;
 use super::util::{Map, Ordered, Set};
 use crate::picture::Root;
@@ -371,6 +372,8 @@ pub struct Record<'a> {
     pub returns: u64,
     /// It always gives back nothing or something that it has just made.
     pub makes: bool,
+    /// Parameters with a type of another script. The rest is known when the record is made.
+    pub typed: Vec<(At, Typed<'a>)>,
 }
 
 impl<'a> File<'a> {

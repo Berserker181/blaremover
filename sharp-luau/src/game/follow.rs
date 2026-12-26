@@ -15,6 +15,7 @@ use super::util::{has_any, Set};
 use super::whole::{Ask, Head};
 use super::work;
 use crate::budget;
+use crate::picture::Sort;
 use crate::picture::{Root, Why};
 
 /// The script that is being read, and the game around it if that is known already.
@@ -684,6 +685,17 @@ impl<'w, 'a> World<'w, 'a> {
         way
     }
 
+    /// Whether a type of another script says that a parameter can't do this harm: a number is no text.
+    fn is_no_such_type(&self, record: &Record<'a>, param: At, harm: Harm) -> bool {
+        let Some((_, typed)) = record.typed.iter().find(|(at, _)| *at == param) else { return false };
+        let sort = self.game.map_or(Sort::Unknown, |game| game.sort(typed.clone()));
+        match harm {
+            Harm::Text => matches!(sort, Sort::Number | Sort::Other),
+            Harm::Amount => matches!(sort, Sort::Text | Sort::Other),
+            _ => false,
+        }
+    }
+
     pub fn param_reaches(
         &self,
         id: Id,
@@ -699,7 +711,7 @@ impl<'w, 'a> World<'w, 'a> {
         if let Some(rest) = record.rest {
             param = param.min(rest);
         }
-        if self.proves(id, harm) {
+        if self.proves(id, harm) || self.is_no_such_type(record, param, harm) {
             return None;
         }
         let safe = if harm == Harm::Text { seen.cleaned.clone() } else { None };

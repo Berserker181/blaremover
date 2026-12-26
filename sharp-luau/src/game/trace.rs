@@ -315,6 +315,15 @@ pub struct Tracer<'t, 'a> {
     found: Trace<'a>,
 }
 
+/// What the type of a variable says. A type of another script needs the whole game.
+pub fn sort_of<'a>(p: &Parsed<'a>, game: Option<Ask<'_, 'a>>, sort: Sort) -> Sort {
+    match (sort, game) {
+        (Sort::Elsewhere(_), Some(game)) => game.sort(p.typed(sort)),
+        (Sort::Elsewhere(_), None) => Sort::Unknown,
+        _ => sort,
+    }
+}
+
 /// Traces the function with this number. `skip` is how many parameters to trust: the player that Roblox
 /// itself passes to a handler.
 pub fn trace<'a>(
@@ -344,6 +353,7 @@ pub fn trace<'a>(
         found: Trace::default(),
     };
     for (position, (name, sort)) in (1..).zip(func.names.iter().copied().zip(func.sorts.iter().copied())) {
+        let sort = sort_of(p, game, sort);
         tracer.declared.insert(name);
         if position <= skip && name.text != "..." || name.text == "self" {
             continue;

@@ -259,7 +259,7 @@ The checker knows two sources for this, and treats them differently. What Roblox
 - a value that may be nil by its type, and is used without a question
 - fields and types that don't exist, if no name is nearly like it, and fields that a new table lacks
 - what a function gives back if nobody wrote it down, `unknown`, `...: number`, and texts such as `"easy" | "hard"`
-- types from other scripts (`Shop.Item`): they count as "anything"
+- types from other scripts (`Shop.Item`) in `sharp-luau check`, which reads one file at a time: they count as "anything". The check of a game follows them, see below
 
 ## Which module a name means (2026-12-26)
 
@@ -272,6 +272,7 @@ Before, `require(script.Parent.Config)` led to every script called Config. Now t
 - **Several with the same name in one place** stay unclear: only what holds for all of them is used.
 - **What a module gives back** (`Module` in `game/links.rs`) can hold other modules, functions of others, and classes that inherit. `reach` in `game/whole.rs` follows that, up to eight steps.
 - **What a function has just made** (`makers` in `picture.rs`) belongs to the game. Deleting it does no harm. For a free item it still counts who picked it.
+- **A type of another script** (`Shop.Item`) is what that script exports, also if it took it from a third one (`Typed` in `game/links.rs`, `Ask::sort`). The game check only wants to know whether that is a number, a text, a chat message or an object. What it can't find, a type with `<...>`, and a module that is taken out of another one, still mean "anything".
 - **A listener without a name** (`remotes.rs`): what can be in the variable of `remote.OnServerEvent` is followed to a name or a folder. Only if that fails can it be any remote of the game.
 
 ## The panel (2026-12-25)
