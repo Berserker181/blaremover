@@ -5,7 +5,8 @@
 //! With `--loops` it says on standard error how many loops of each kind there are, and prints them instead of the findings.
 //! With `--all` it also uses the rules that are still being tried out.
 //! With `--interpreter off|fast|balanced|deep` the interpreter helps that much.
-//! Reads lines of "project TAB full name of the script TAB file", and prints each finding as a line of JSON.
+//! Reads lines of "project TAB full name of the script TAB file", and prints each finding as a line of JSON. After another TAB
+//! there can be the place of the script in the game, if that isn't its name.
 
 use std::collections::BTreeMap;
 use std::io::{BufWriter, Read, Write};
@@ -32,21 +33,22 @@ fn main() {
     let mut counted = BTreeMap::new();
     let mut list = String::new();
     std::io::stdin().read_to_string(&mut list).expect("a list");
-    let mut projects: BTreeMap<&str, Vec<(&str, String)>> = BTreeMap::new();
+    let mut projects: BTreeMap<&str, Vec<(&str, String, &str)>> = BTreeMap::new();
     for line in list.lines() {
         let parts: Vec<&str> = line.split('\t').collect();
-        let [project, name, file] = parts[..] else { panic!("not a line of the list: {line:?}") };
+        let [project, name, file, ref place @ ..] = parts[..] else { panic!("not a line of the list: {line:?}") };
+        let place = place.first().filter(|place| !place.is_empty()).unwrap_or(&name);
         let source = std::fs::read(file).unwrap_or_else(|error| panic!("{file}: {error}"));
-        projects.entry(project).or_default().push((name, String::from_utf8_lossy(&source).into_owned()));
+        projects.entry(project).or_default().push((name, String::from_utf8_lossy(&source).into_owned(), *place));
     }
     let mut out = BufWriter::new(std::io::stdout().lock());
     let mut all_reasons = Reasons::default();
     for (project, files) in &projects {
         let scripts: Vec<Script> = files
             .iter()
-            .map(|(name, source)| Script {
+            .map(|(name, source, place)| Script {
                 name: name.rsplit('.').next(),
-                path: Some(name),
+                path: Some(place),
                 source,
                 ..Script::default()
             })

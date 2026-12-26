@@ -524,7 +524,8 @@ fn random_changes_in_public_projects() {
     let list = std::fs::read_to_string(std::env::var("PROJECTS").expect("a list")).expect("the list");
     let mut projects: Vec<Named> = Vec::new();
     for line in list.lines() {
-        let [project, name, file] = line.split('\t').collect::<Vec<_>>()[..] else { panic!("{line:?}") };
+        // Without the place that a script has in the game: here each one goes by its full name.
+        let [project, name, file, ..] = line.split('\t').collect::<Vec<_>>()[..] else { panic!("{line:?}") };
         let source = String::from_utf8_lossy(&std::fs::read(file).expect(file)).into_owned();
         if projects.last().is_none_or(|(last, _)| last != project) {
             projects.push((project.to_owned(), Vec::new()));

@@ -47,6 +47,9 @@ A finding on a line without a label is a false alarm. So good code needs no labe
 
 ## Labels for public projects
 
+Each script of a project gets the place in the game that the project's `*.project.json` files say. Without them, or for a
+script outside of them, it has only its folder on the disk, and then nothing is said about modules that can't be found.
+
 `labels.tsv` explains its columns. Nothing of these projects is stored here except names and line numbers. Most labels are
 for a pattern, such as "every `setfenv(1` in the project", after looking at samples of it. `judged.tsv` lists the
 findings that existed then. A new one fails the run until somebody looked at it:

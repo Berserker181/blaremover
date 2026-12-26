@@ -42,6 +42,49 @@ export function nameOf(path) {
 }
 
 /**
+ * The place that each script has in the game, as Rojo builds it from the project's own file: "src/shared/Shop.luau" is
+ * ReplicatedStorage.Shared.Shop. Nothing for a script that the file doesn't bring into a game.
+ */
+export function placesOf(folder, scripts) {
+	const inside = readdirSync(folder).filter((name) => name.endsWith(".project.json"));
+	const isGame = (name) => readProject(join(folder, name))?.tree?.$className === "DataModel";
+	const usual = "default.project.json";
+	// A library has no place of its own. Its other files build test games, and those say little about it.
+	const project = inside.includes(usual) ? usual : inside.sort().find(isGame);
+	const all = new Map();
+	if (!project || !isGame(project)) return all;
+	const known = scripts.map((script) => ({ script, path: script.split("/") }));
+	const put = (path, place) => {
+		const parts = path.split("/").filter((part) => part !== "" && part !== ".");
+		for (const { script, path } of known) {
+			if (!parts.every((part, at) => path[at] === part)) continue;
+			// "$path" can name one file, or a folder with everything in it.
+			const rest = path.slice(parts.length).join("/");
+			const name = rest === "" ? "" : nameOf(`x/${rest}`).slice(2);
+			all.set(script, [...place, ...(name === "" ? [] : [name])].join("."));
+		}
+	};
+	const look = (node, place) => {
+		const path = node.$path?.optional ?? node.$path;
+		if (typeof path === "string" && place.length) put(path.replaceAll("\\", "/"), place);
+		for (const [name, child] of Object.entries(node)) {
+			if (!name.startsWith("$") && child && typeof child === "object") look(child, [...place, name]);
+		}
+	};
+	look(readProject(join(folder, project)).tree, []);
+	return all;
+}
+
+function readProject(path) {
+	try {
+		// Some have notes and commas that JSON doesn't allow.
+		return JSON.parse(readFileSync(path, "utf8").replace(/^\s*\/\/.*$/gm, "").replace(/,(\s*[}\]])/g, "$1"));
+	} catch {
+		return undefined;
+	}
+}
+
+/**
  * Downloads a project once, into a folder that Git ignores. Gives { folder, scripts }, or { problem } if it isn't
  * there or isn't what projects.json says.
  */
@@ -60,7 +103,7 @@ export function fetchProject({ name, repo, commit, sha256, scripts: count }, tar
 			["config", "remote.origin.promisor", "true"],
 			["config", "remote.origin.partialclonefilter", "blob:none"],
 			["config", "core.sparseCheckout", "true"],
-			["sparse-checkout", "set", "--no-cone", "*.lua", "*.luau", "LICENSE*", "LICENCE*"],
+			["sparse-checkout", "set", "--no-cone", "*.lua", "*.luau", "*.project.json", "LICENSE*", "LICENCE*"],
 			["fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", commit],
 			["checkout", "-q", "FETCH_HEAD"],
 		];
@@ -79,8 +122,14 @@ export function fetchProject({ name, repo, commit, sha256, scripts: count }, tar
 	return { folder, scripts };
 }
 
-/** Lines of "project TAB full name of the script TAB file", for the Rust programs that read them. */
-export const listOf = (projects) => projects.flatMap(({ name, folder, scripts }) => scripts.map((script) => `${name}\t${nameOf(script)}\t${join(folder, script)}\n`)).join("");
+/** Lines of "project TAB name of the script TAB file TAB place in the game", for the Rust programs that read them. */
+export const listOf = (projects) =>
+	projects
+		.flatMap(({ name, folder, scripts }) => {
+			const places = placesOf(folder, scripts);
+			return scripts.map((script) => `${name}\t${nameOf(script)}\t${join(folder, script)}\t${places.get(script) ?? ""}\n`);
+		})
+		.join("");
 
 /** What the checks say about these projects: one object for each finding. `program` is the Rust folder of another version. */
 export function findingsOf(projects, program = rust) {
