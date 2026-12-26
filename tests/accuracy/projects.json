@@ -554,7 +554,7 @@
 		"repo": "ButterDog215/amman-brt-simulator",
 		"commit": "2d0e579cb4eed8a87cc0451b28a6f537aa8a65e9",
 		"licence": "MIT",
-		"set": "reserved",
+		"set": "open",
 		"about": "game: driving a bus",
 		"scripts": 24,
 		"sha256": "fe382e92a301f0ad6a1b392a8135f5b72e1287074cf2934639afa0e686d23c31"
@@ -564,7 +564,7 @@
 		"repo": "imarturm/block-party",
 		"commit": "9bfbdb73803d0d88114662f2ff6620325b8d09a4",
 		"licence": "MIT",
-		"set": "reserved",
+		"set": "open",
 		"about": "game: a block puzzle with several players",
 		"scripts": 86,
 		"sha256": "5833ce6229652d6527bc36c98fb9b7872d719f4903877c350eb922630b0e0037"
@@ -574,7 +574,7 @@
 		"repo": "FasceTobias/egg-simulator",
 		"commit": "f660bd1fd22a3fc7447c8e05544b6df20bc03d78",
 		"licence": "MIT",
-		"set": "reserved",
+		"set": "open",
 		"about": "game: hatching pets",
 		"scripts": 31,
 		"sha256": "5a4c9d8609820df6b72fb7fe08956eabe4283e8a81fe67d85249654aa66b3fda"
@@ -584,7 +584,7 @@
 		"repo": "lukaririnki26/lantai-runtuh",
 		"commit": "dd8827373758ca8820eb04806ae59811e4f1fd78",
 		"licence": "MIT",
-		"set": "reserved",
+		"set": "open",
 		"about": "game: rounds on a falling floor",
 		"scripts": 35,
 		"sha256": "765f29629cf6c7afdd19b50ead5c66c20cfba6c9c43cdc9cbdb2ddd501554fa7"
@@ -594,9 +594,59 @@
 		"repo": "r1nwastaken/Day-1-Lucky-Gifts",
 		"commit": "ca7437fa2b176f5e8972d53e7ed7b75a4f9f8575",
 		"licence": "MIT",
-		"set": "reserved",
+		"set": "open",
 		"about": "game: opening gifts",
 		"scripts": 120,
 		"sha256": "829c94868b081ebc2ab1c1b9aac6f2cd112395b183be5096216abd5720900951"
+	},
+	{
+		"name": "bo-kata",
+		"repo": "wolwisher/bo-kata",
+		"commit": "cd64ff66743d8f2d0dd741c93d1d7abc77aaa1bf",
+		"licence": "MIT",
+		"set": "reserved",
+		"about": "game: fighting with kites",
+		"scripts": 46,
+		"sha256": "4f91545696190f6d6eccc8e88d84bc3d8c281b9fec30fb86147beb498fd31aba"
+	},
+	{
+		"name": "grow-a-brainrot",
+		"repo": "Holmes-99/GrowABrainrot",
+		"commit": "416b960c712c927419670a1ff1fa4d39f6d1ebf4",
+		"licence": "MIT",
+		"set": "reserved",
+		"about": "game: collecting creatures",
+		"scripts": 27,
+		"sha256": "e260c1d2f38bdc8ee527884adabf59dc5e745caea32c382b51275134a1f623d2"
+	},
+	{
+		"name": "zombie-horde",
+		"repo": "FasceTobias/zombie-horde-fps",
+		"commit": "628c9fd8979ac4163e10c8edddcbb21feaa1079f",
+		"licence": "MIT",
+		"set": "reserved",
+		"about": "game: shooting waves of zombies",
+		"scripts": 40,
+		"sha256": "025336eec049bda652cd16c860ac49dbd407fa18e4796e561bc1300b832ca6f2"
+	},
+	{
+		"name": "inflate-every-second",
+		"repo": "lukedunwoody/inflate-every-second",
+		"commit": "a1933861a22597d8415500c819b6ba2c371317c2",
+		"licence": "MIT",
+		"set": "reserved",
+		"about": "game: growing bigger every second",
+		"scripts": 14,
+		"sha256": "3fc57b5a00c240e20d14c17bd4e9b06c217c164c150b8c6e22c9fe683ff1c06e"
+	},
+	{
+		"name": "raise-your-pets",
+		"repo": "akasiper/raise-your-pets",
+		"commit": "ff80b31eb2ec69b89c29afee7999fdd9fe775a0b",
+		"licence": "MIT",
+		"set": "reserved",
+		"about": "game: raising pets",
+		"scripts": 60,
+		"sha256": "319739478d52549905dc77cc89686f9f93e0cec8dae7f2a0a66ac2805e9f2704"
 	}
 ]

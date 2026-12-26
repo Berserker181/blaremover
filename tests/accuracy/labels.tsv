@@ -102,6 +102,9 @@ vesteria	scrambled-code	*	wrong	other	puts commas into a number
 adonis	scrambled-code	*	right		a text written backwards
 cmdr	no-shutdown-save	*	wrong	other	a command of an admin, not progress
 nevermore	feb-2027	src.r15utils.src.Shared.R15Utils:58	wrong	check not seen	knows the new joints too
+amman-brt	feb-2027	src.client.BusInputRouter:*	right		the shoulders and elbows of a player with the new joints
+amman-brt	feb-2027	src.client.ChassisDriveController:*	wrong	check not seen	the joints of the own bus: the script looks inside of it by its names
+block-party	feb-2027	src.client.NPCHeads:40	wrong	check not seen	a neck in a "Torso", which only R6 characters have
 *	feb-2027	*	right		the name of an old joint
 nevermore	may-2027	~(names :: any).Chatted	wrong	name guess	a list of names in a test
 *	may-2027	*	right		an old chat event
