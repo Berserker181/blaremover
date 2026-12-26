@@ -1,0 +1,24 @@
+[package]
+name = "browser-checker"
+version = "0.0.0"
+edition = "2021"
+description = "An experiment: the checks of sharp-luau as WebAssembly, for a browser. Not a part of the plugin or its program"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+sharp-luau = { path = "../sharp-luau" }
+# The same version as the tool that finishes the file: see build.mjs.
+wasm-bindgen = "=0.2.131"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+strip = true
+
+# On its own, so that nothing here gets into the program.
+[workspace]

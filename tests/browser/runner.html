@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>The checker in this browser, against the program</title>
+<p id="now">Starting</p>
+<script type="module">
+	// Gets one task after the other from tests/browser/compare.mjs, and sends back what the checker says.
+	const get = async (path) => (await fetch(path)).json();
+	const send = (path, what) => fetch(path, { method: "POST", body: JSON.stringify(what) });
+	const wasm = await (await fetch("wasm")).arrayBuffer();
+	let worker;
+	const ask = (message) => new Promise((resolve) => {
+		worker.onmessage = ({ data }) => resolve(data);
+		worker.onerror = (event) => resolve({ problem: "broken", says: event.message });
+		worker.postMessage(message);
+	});
+	const { tasks, rounds, fresh } = await get("tasks");
+	for (let at = 0; at < tasks; at++) {
+		const task = await get(`task/${at}`);
+		document.querySelector("#now").textContent = `${at + 1} of ${tasks}: ${task.name}`;
+		// Its memory never shrinks, so each task that is measured gets a worker of its own.
+		if (!worker || fresh) {
+			worker?.terminate();
+			worker = new Worker("worker.js");
+			var { ready } = await ask({ wasm });
+		}
+		const answers = [];
+		if (task.texts) for (const text of task.texts) answers.push(await ask({ text }));
+		else for (let round = 0; round < rounds; round++) answers.push(await ask({ scripts: task.scripts }));
+		await send(`answer/${at}`, { ready, answers });
+	}
+	await send("end", { agent: navigator.userAgent });
+	document.querySelector("#now").textContent = "Done";
+</script>

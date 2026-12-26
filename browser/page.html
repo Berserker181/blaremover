@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<!-- Nothing may be loaded or sent, so the scripts that somebody checks here can't leave the computer. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; worker-src blob:; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width">
+<title>Chat Rule Checker in a browser</title>
+<style>
+	:root { color-scheme: light dark; --back: light-dark(#f7f3e8, #1f1d1a); --card: light-dark(#fffdf7, #2a2724); --ink: light-dark(#23201b, #f2eee4); --soft: light-dark(#625c50, #b8b0a1); --line: light-dark(#d9d1bd, #48433b); --blue: light-dark(#0f5fb8, #7db8f5); --on-blue: light-dark(#fff, #10202f); }
+	* { box-sizing: border-box; min-width: 0; }
+	body { margin: 0 auto; max-width: 920px; padding: 24px 16px 64px; background: var(--back); color: var(--ink); font: 16px/1.5 "Source Sans 3", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+	h1 { font-size: 28px; line-height: 1.2; margin: 0 0 4px; }
+	h2 { font-size: 20px; margin: 32px 0 8px; }
+	p { margin: 0 0 12px; }
+	.soft { color: var(--soft); }
+	textarea, pre, code { font: 14px/1.5 Inconsolata, Consolas, Menlo, monospace; }
+	textarea { width: 100%; height: 220px; padding: 12px; border: 1px solid var(--line); border-radius: 4px; background: var(--card); color: inherit; resize: vertical; tab-size: 4; }
+	.row { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+	button, .button { min-height: 36px; padding: 6px 16px; border: 1px solid var(--line); border-radius: 4px; background: var(--card); color: inherit; font: inherit; cursor: pointer; }
+	button.main { background: var(--blue); border-color: var(--blue); color: var(--on-blue); }
+	button:disabled { opacity: .5; cursor: default; }
+	:focus-visible, input:focus-visible + .button { outline: 2px solid var(--blue); outline-offset: 2px; }
+	input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+	article { margin: 0 0 8px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); overflow-wrap: anywhere; }
+	article h3 { font-size: 16px; margin: 0; }
+	article p { margin: 4px 0 0; }
+	pre { margin: 8px 0 0; overflow-x: auto; }
+</style>
+<h1>Chat Rule Checker in a browser</h1>
+<p class="soft">An experiment. The same checks as the Studio plugin, on this computer: nothing you put in here is sent anywhere.</p>
+<label for="text">Paste a script</label>
+<textarea id="text" spellcheck="false">game.Players.PlayerAdded:Connect(function(player)
+	player.Chatted:Connect(function(message)
+		workspace.Sign.SurfaceGui.TextLabel.Text = message
+	end)
+end)</textarea>
+<div class="row">
+	<button id="check" class="main">Check this script</button>
+	<div><input type="file" id="folder" webkitdirectory multiple><label for="folder" class="button" style="display:inline-block">Check a folder of scripts</label></div>
+	<button id="stop" disabled>Stop</button>
+</div>
+<p id="says" role="status">Ready.</p>
+<div id="found"></div>
+<script type="module">
+	"%PLACES%"
+	const [workerText, wasmText] = ["%WORKER%", "%WASM%"];
+	const wasm = Uint8Array.from(atob(wasmText), (letter) => letter.charCodeAt(0));
+	const address = URL.createObjectURL(new Blob([workerText], { type: "text/javascript" }));
+	const by = (id) => document.getElementById(id);
+	/** Some findings are enough for one page. More would only make it slow. */
+	const MOST = 300;
+	let worker;
+	let current;
+
+	function start() {
+		worker = new Worker(address);
+		worker.onmessage = ({ data }) => current && data.id === current.id && show(current, data);
+		worker.onerror = (event) => current && show(current, { problem: "broken", says: event.message });
+		worker.postMessage({ wasm });
+	}
+
+	/** Stands still until the answer is there or somebody presses Stop. */
+	function busy(is) {
+		by("stop").disabled = !is;
+		by("check").disabled = by("folder").disabled = is;
+	}
+
+	function check(scripts) {
+		by("found").replaceChildren();
+		if (!scripts.length) return void (by("says").textContent = "There are no .luau or .lua files in this folder.");
+		current = { id: (current?.id ?? 0) + 1, scripts };
+		by("says").textContent = `Checking ${count(scripts.length, "script")}...`;
+		busy(true);
+		worker.postMessage(current);
+	}
+
+	const count = (n, what) => `${n.toLocaleString("en")} ${what}${n === 1 ? "" : "s"}`;
+	const PROBLEMS = {
+		"too deep": "This browser can't check code that is nested so deeply. Another browser may manage it, and the program for Studio does.",
+		"too large": "This is too large for a browser. The program for Studio can check it.",
+		broken: "The checker has a mistake and stopped. Nothing was checked.",
+	};
+
+	function show({ scripts }, { json, ms, problem, says }) {
+		busy(false);
+		if (problem) return void (by("says").textContent = `${PROBLEMS[problem]} (${says})`);
+		const findings = JSON.parse(json);
+		const time = `${count(scripts.length, "script")} in ${ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`}`;
+		by("says").textContent = findings.length
+			? `${count(findings.length, "finding")}, ${time}.${findings.length > MOST ? ` The first ${MOST} are shown.` : ""}`
+			: `Nothing found by these checks, ${time}. That doesn't mean Roblox will agree.`;
+		const place = ({ script, line }) => `${scripts[script].place}:${line}`;
+		let label;
+		for (const finding of findings.slice(0, MOST)) {
+			if (finding.label !== label) by("found").append(make("h2", (label = finding.label)));
+			const card = make("article", "");
+			card.append(make("h3", finding.title), make("p", place(finding.place), "soft"), make("pre", finding.place.code));
+			for (const text of [finding.note, finding.why, finding.todo]) if (text) card.append(make("p", text));
+			if (finding.path.length) card.append(make("pre", finding.path.map((step) => `${place(step)}  ${step.code}${step.says ? `  (${step.says})` : ""}`).join("\n")));
+			by("found").append(card);
+		}
+	}
+
+	/** Always as text: what is in a script is never a part of this page. */
+	function make(kind, text, look = "") {
+		const element = document.createElement(kind);
+		element.textContent = text;
+		element.className = look;
+		return element;
+	}
+
+	by("check").onclick = () => check([{ name: "Script", place: "Script", text: by("text").value }]);
+	by("stop").onclick = () => {
+		// A check can't be asked to stop, but its worker can be ended.
+		worker.terminate();
+		current = { id: current.id + 1 };
+		start();
+		busy(false);
+		by("says").textContent = "Stopped. Nothing was checked.";
+	};
+	by("folder").onchange = async ({ target }) => {
+		busy(true);
+		by("stop").disabled = true;
+		by("says").textContent = "Reading the files...";
+		try {
+			// The first part of each path is the chosen folder itself.
+			const files = [...target.files].map((file) => ({ file, path: file.webkitRelativePath.split("/").slice(1).join("/") }));
+			const reader = new TextDecoder("utf-8", { ignoreBOM: true });
+			const read = async (file) => reader.decode(await file.arrayBuffer());
+			const isScript = ({ path }) => /\.luau?$/.test(path) && !/(^|\/)\.git\//.test(path);
+			const chosen = files.filter(isScript).sort((a, b) => (a.path < b.path ? -1 : 1));
+			const projects = new Map();
+			for (const { file, path } of files) if (/^[^/]+\.project\.json$/.test(path)) projects.set(path, await read(file));
+			const places = placesFrom(projects, chosen.map(({ path }) => path));
+			const scripts = [];
+			for (const { file, path } of chosen) scripts.push({ name: nameOf(path).split(".").at(-1), place: places.get(path) ?? nameOf(path), text: await read(file) });
+			busy(false);
+			check(scripts);
+		} catch (error) {
+			busy(false);
+			by("says").textContent = `The files can't be read: ${error.message}`;
+		}
+		target.value = "";
+	};
+	start();
+</script>
+</html>

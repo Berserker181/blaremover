@@ -1,5 +1,5 @@
 // Runs one kind of test and says exactly what was tested and what was not.
-// Usage: node tests/run.mjs <quick|full|studio|conformance|agreement|programs|ulua|sequences|random|accuracy|bench|overnight|ci> [options]
+// Usage: node tests/run.mjs <quick|full|studio|conformance|agreement|programs|ulua|browser|sequences|random|accuracy|bench|overnight|ci> [options]
 // docs/testing.md explains each one. Reports and the output of every step go to test-results/.
 //
 // The status is 0 only if everything that was asked for ran and passed, 1 if something failed, and 3 if nothing failed
@@ -10,7 +10,7 @@ import { cpus, platform, release, tmpdir, totalmem } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { CAUSES, certainty, judge, percent, readJudged, readLabels, shares } from "./accuracy/measure.mjs";
-import { fetchProject, findingsOf, readProjects } from "./accuracy/projects.mjs";
+import { fetchProject, findingsOf, listOf, readProjects } from "./accuracy/projects.mjs";
 import { conformanceTotals, countTests, scriptsHash, slower, studioTotals } from "./count.mjs";
 import { exeProblem } from "./exe.mjs";
 
@@ -33,6 +33,7 @@ const { positionals, values: options } = parseArgs({
 		large: { type: "boolean", default: false }, // bench: also 10,000 and 20,000 scripts
 		compare: { type: "string" }, // bench: an earlier bench.json
 		"save-judged": { type: "boolean", default: false }, // accuracy: somebody has looked at every finding
+		browser: { type: "string", multiple: true, default: [] }, // browser: how to start one, if it isn't found by itself
 		program: { type: "string" }, // studio: the sharp-luau program
 		without: { type: "string", multiple: true, default: [] }, // full: leave this step out on purpose
 	},
@@ -276,6 +277,45 @@ async function readers(rounds, seed) {
 			result.said = output.trim();
 		},
 	});
+}
+
+const BROWSERS = {
+	Chrome: [["google-chrome", "chromium", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"], "--headless=new --user-data-dir=PROFILE --no-first-run"],
+	Firefox: [["firefox", "/Applications/Firefox.app/Contents/MacOS/firefox"], "--headless --no-remote --profile PROFILE"],
+};
+
+/** The experiment in browser/: the checker says the same in a browser as in the program. tests/browser/compare.mjs. */
+async function browser() {
+	const can = (command, ...args) => spawnSync(command, args, { encoding: "utf8" });
+	const missing = [
+		!can("rustup", "target", "list", "--installed").stdout?.includes("wasm32-unknown-unknown") && "rustup target add wasm32-unknown-unknown",
+		can("wasm-bindgen", "--version").status !== 0 && "cargo install wasm-bindgen-cli --locked --version 0.2.131",
+	].filter(Boolean);
+	if (missing.length) return note("the checker in a browser", "NOT RUN", `first: ${missing.join(", and ")}`);
+	const { projects, problems } = openProjects();
+	if (problems.length) note("get the public projects", "NOT RUN", problems.join("\n"));
+	const list = join(results, "logs", "browser-scripts.txt");
+	writeFileSync(list, listOf(projects));
+	const found = Object.entries(BROWSERS).flatMap(([name, [programs, args]]) => {
+		const program = programs.find((program) => can(program, "--version").status === 0);
+		return program ? [[name, [program, ...args.split(" "), ...(name === "Chrome" && process.getuid?.() === 0 ? ["--no-sandbox"] : [])]]] : [];
+	});
+	// Chrome doesn't start for root, as in a container, without the option above.
+	const chosen = options.browser.length ? options.browser.map((command) => [command.match(/[^\s/]+(?=\s|$)/)[0], command.split(" ")]) : found;
+	if (!chosen.length) return note("the checker in a browser", "NOT RUN", "no Chrome or Firefox was found. --browser says how to start one");
+	const seed = Number(options.seed ?? Math.floor(Date.now() / 1000));
+	for (const [name, command] of chosen) {
+		const report = join(results, "logs", `browser-${name}.json`);
+		rmSync(report, { force: true });
+		await node(`the same in ${name}`, "tests/browser/compare.mjs", ["--browser", JSON.stringify(command), "--list", list, "--report", report, "--damaged", "--hints", "--seed", `${seed}`], {
+			look(output, result) {
+				const { agent, wasm, rows } = JSON.parse(readFileSync(report, "utf8"));
+				Object.assign(result, { agent, wasm, rounds: { from: seed } });
+				result.rows = rows.map(({ differs, ...row }) => ({ ...row, different: differs.length }));
+				result.said = output.trim();
+			},
+		});
+	}
 }
 
 const accuracy = () =>
@@ -597,6 +637,10 @@ async function leavable(name, work) {
 async function style() {
 	await step("Rust formatting", "cargo", ["fmt", "--check"]);
 	await step("Rust warnings", "cargo", ["clippy", "--release", "--all-targets", "--test", "conformance", "--", "-D", "warnings"]);
+	// The experiment for browsers is no part of the program, but it should still compile.
+	const inBrowser = { cwd: join(root, "browser") };
+	await step("Rust formatting in browser/", "cargo", ["fmt", "--check"], inBrowser);
+	await step("Rust warnings in browser/", "cargo", ["clippy", "--release", "--locked", "--all-targets", "--", "-D", "warnings"], inBrowser);
 	await step("Rust warnings with the option ulua", "cargo", ["clippy", "--release", "--features", "ulua", "--lib", "--test", "ulua", "--example", "readers", "--", "-D", "warnings"]);
 }
 
@@ -664,6 +708,7 @@ const suites = {
 	programs: () => randomPrograms(Number(options.rounds ?? 40_000), Number(options.seed ?? Math.floor(Date.now() / 1000))),
 	random: () => random(Number(options.rounds ?? 60_000), Number(options.seed ?? Math.floor(Date.now() / 1000))),
 	ulua: async () => void ((await ulua([])) && (await readers(Number(options.rounds ?? 25_000), Number(options.seed ?? Math.floor(Date.now() / 1000))))),
+	browser,
 	sequences: () => sequences(Number(options.rounds ?? 10_000), Number(options.seed ?? Math.floor(Date.now() / 1000))),
 	accuracy: wholeAccuracy,
 	bench,

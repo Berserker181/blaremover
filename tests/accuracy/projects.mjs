@@ -3,7 +3,10 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
-import { basename, dirname, join, relative, sep } from "node:path";
+import { join, relative, sep } from "node:path";
+import { nameOf, placesFrom } from "./places.mjs";
+
+export { nameOf };
 
 const root = join(import.meta.dirname, "../..");
 const rust = join(root, "sharp-luau");
@@ -34,54 +37,10 @@ export function hashOf(folder, scripts) {
 	return hash.digest("hex");
 }
 
-/** "src/server/Shop/init.server.luau" is the script src.server.Shop, as Rojo does it. */
-export function nameOf(path) {
-	const [folder, name] = [dirname(path), basename(path).replace(/\.luau?$/, "").replace(/\.(server|client|plugin)$/, "")];
-	const parts = folder === "." ? [] : folder.split("/");
-	return (name === "init" && parts.length ? parts : [...parts, name]).join(".").replaceAll("\t", " ");
-}
-
-/**
- * The place that each script has in the game, as Rojo builds it from the project's own file: "src/shared/Shop.luau" is
- * ReplicatedStorage.Shared.Shop. Nothing for a script that the file doesn't bring into a game.
- */
+/** The place of each script in the game, for a folder on the disk: see places.mjs. */
 export function placesOf(folder, scripts) {
 	const inside = readdirSync(folder).filter((name) => name.endsWith(".project.json"));
-	const isGame = (name) => readProject(join(folder, name))?.tree?.$className === "DataModel";
-	const usual = "default.project.json";
-	// A library has no place of its own. Its other files build test games, and those say little about it.
-	const project = inside.includes(usual) ? usual : inside.sort().find(isGame);
-	const all = new Map();
-	if (!project || !isGame(project)) return all;
-	const known = scripts.map((script) => ({ script, path: script.split("/") }));
-	const put = (path, place) => {
-		const parts = path.split("/").filter((part) => part !== "" && part !== ".");
-		for (const { script, path } of known) {
-			if (!parts.every((part, at) => path[at] === part)) continue;
-			// "$path" can name one file, or a folder with everything in it.
-			const rest = path.slice(parts.length).join("/");
-			const name = rest === "" ? "" : nameOf(`x/${rest}`).slice(2);
-			all.set(script, [...place, ...(name === "" ? [] : [name])].join("."));
-		}
-	};
-	const look = (node, place) => {
-		const path = node.$path?.optional ?? node.$path;
-		if (typeof path === "string" && place.length) put(path.replaceAll("\\", "/"), place);
-		for (const [name, child] of Object.entries(node)) {
-			if (!name.startsWith("$") && child && typeof child === "object") look(child, [...place, name]);
-		}
-	};
-	look(readProject(join(folder, project)).tree, []);
-	return all;
-}
-
-function readProject(path) {
-	try {
-		// Some have notes and commas that JSON doesn't allow.
-		return JSON.parse(readFileSync(path, "utf8").replace(/^\s*\/\/.*$/gm, "").replace(/,(\s*[}\]])/g, "$1"));
-	} catch {
-		return undefined;
-	}
+	return placesFrom(new Map(inside.map((name) => [name, readFileSync(join(folder, name), "utf8")])), scripts);
 }
 
 /**

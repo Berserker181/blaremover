@@ -383,3 +383,17 @@ Before, `require(script.Parent.Config)` led to every script called Config. Now t
 - **Look again** when there is a version after 0.1.7: change the number in Cargo.toml and run the comparison. A test in `sharp-luau/tests/ulua.rs` fails as soon as Ulua reads `if local`.
 
 The comparison was worth more than the option: it showed about twenty kinds of wrong types that our own parser had let through, and that `export local` was called broken. Known differences of ours that are left: a byte order mark at the start is allowed, 201 variables are too many even if nothing uses some of them, and nothing is said about more than 200 variables of outer functions or 255 values in a call.
+
+## The checker in a browser: an experiment (2026-12-26)
+
+`browser/` builds the same checks as WebAssembly. It is no part of the plugin or its program, nothing of it is published, and Studio can't load it: plugins only run Luau.
+
+- **It says the same.** 60 public projects (10,430 scripts), the same with every fifth script damaged, and all hints: no word differs from the program, in Chrome 159, Firefox 162 and WebKitGTK 2.52 (`node tests/run.mjs browser`).
+- **It is slower than the program,** because it only uses one core: 1,833 scripts take about 5 s, and 1.1 s in the program with four cores. With one core the program takes 4.5 s.
+- **Memory is no problem:** 241 MB for these 1,833 scripts, and 686 MB for all 10,430 as one game. Of that, 64 MB are set aside for nested code. Checking again and again doesn't add any.
+- **Every check is a complete one.** Checking only what changed (`session.rs`) needs a thread that keeps everything, and a browser has none without special settings of the website and an unfinished version of Rust.
+- **Nothing can be caught.** A mistake in the interpreter, which the program survives, ends the check there. The page says so and starts a new checker. "Stop" ends the whole worker.
+- **Very deeply nested code** is too much for Chrome: 190 functions in each other work, and 400 may not. The page says so. No public project comes near that.
+- **The interpreter of a check has no clock.** Asking for the time stops a program in a browser, and nothing in a check may depend on the time anyway.
+
+The page is one file that works without a server and isn't allowed to load or send anything. `tests/accuracy/places.mjs` tells it, and the tests, where the scripts of a folder are in the game.
