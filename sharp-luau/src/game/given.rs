@@ -47,6 +47,16 @@ pub struct Result {
     pub gift: Option<Gift>,
 }
 
+/// What is kept about a script for the next time.
+#[derive(Default)]
+pub struct Slot {
+    pub linked: Option<Linked>,
+    /// The modules that it means. Has to go when any script comes, goes or moves.
+    pub meant: Option<Arc<[Meant]>>,
+    /// Of everything that its modules give, also what it doesn't read. Has to go when the script itself changes.
+    pub given: Option<u64>,
+}
+
 /// One look at a script.
 pub struct Look {
     pub at: usize,
@@ -56,7 +66,7 @@ pub struct Look {
 
 /// The modules that a script can mean in one place.
 #[derive(Default)]
-struct Meant {
+pub struct Meant {
     /// All that it can be.
     maybe: Vec<usize>,
     /// It is the only one of these, for certain.
@@ -76,7 +86,7 @@ fn reach(mode: Mode) -> usize {
 /// nothing back, everything stops there.
 pub fn link(
     givers: &[Giver],
-    linked: &mut [Option<Linked>],
+    slots: &mut [Slot],
     changed: &mut Vec<usize>,
     budget: &Budget,
     mut look: impl FnMut(Vec<Look>) -> Option<Vec<Linked>>,
@@ -84,14 +94,15 @@ pub fn link(
     let reach = reach(budget.mode);
     let is_any = reach > 0 && givers.iter().any(|giver| giver.offer.gift.is_some());
     if !is_any {
-        for (at, before) in linked.iter_mut().enumerate() {
-            if before.take().is_some() {
+        for (at, slot) in slots.iter_mut().enumerate() {
+            slot.given = None;
+            if slot.linked.take().is_some() {
                 changed.push(at);
             }
         }
         return Some(());
     }
-    let all = All::new(givers);
+    let all = All::new(givers, slots);
     let (rounds, last) = all.rounds(reach);
     let mut gifts: Vec<Option<Gift>> = vec![None; givers.len()];
     for (at, round) in rounds.iter().chain([&last]).enumerate() {
@@ -103,14 +114,19 @@ pub fn link(
         }
         let mut looks = Vec::new();
         for at in round {
+            let given = all.given(*at, &gifts, budget.steps);
+            if slots[*at].given == Some(given) {
+                continue;
+            }
+            slots[*at].given = Some(given);
             match all.imports(*at, &gifts, budget.steps) {
                 Some((print, imports)) => {
-                    if linked[*at].as_ref().is_none_or(|before| before.print != print) {
+                    if slots[*at].linked.as_ref().is_none_or(|before| before.print != print) {
                         looks.push(Look { at: *at, print, imports });
                     }
                 }
                 None => {
-                    if linked[*at].take().is_some() {
+                    if slots[*at].linked.take().is_some() {
                         changed.push(*at);
                     }
                 }
@@ -119,13 +135,16 @@ pub fn link(
         let which: Vec<usize> = looks.iter().map(|look| look.at).collect();
         if !which.is_empty() {
             for (at, new) in which.into_iter().zip(look(looks)?) {
-                linked[at] = Some(new);
+                if new.print == 0 {
+                    slots[at].given = None;
+                }
+                slots[at].linked = Some(new);
                 changed.push(at);
             }
         }
         if at < rounds.len() {
             for at in round {
-                let result = linked[*at].as_ref().and_then(|linked| linked.result.as_ref());
+                let result = slots[*at].linked.as_ref().and_then(|linked| linked.result.as_ref());
                 let gift = result.map_or(&givers[*at].offer.gift, |result| &result.gift);
                 gifts[*at] = all.finish(*at, gift.as_ref(), &gifts);
             }
@@ -148,7 +167,7 @@ enum Read<'g> {
 struct All<'g> {
     givers: &'g [Giver<'g>],
     /// For each script, what each of its needs means.
-    meant: Vec<Vec<Meant>>,
+    meant: Vec<Arc<[Meant]>>,
     /// What all scripts together do with a module.
     touches: Vec<Vec<(&'g [Option<Name>], Act)>>,
     /// What all scripts read of a module.
@@ -160,21 +179,25 @@ struct All<'g> {
 }
 
 impl<'g> All<'g> {
-    fn new(givers: &'g [Giver<'g>]) -> Self {
+    fn new(givers: &'g [Giver<'g>], slots: &mut [Slot]) -> Self {
         let (mut by_path, mut by_name) = (Map::<&str, Vec<usize>>::default(), Map::<&str, Vec<usize>>::default());
-        for (at, giver) in givers.iter().enumerate() {
-            if let Some(path) = giver.path {
-                by_path.entry(path).or_default().push(at);
-                by_name.entry(path.rsplit('.').next().unwrap_or(path)).or_default().push(at);
+        if slots.iter().any(|slot| slot.meant.is_none()) {
+            for (at, giver) in givers.iter().enumerate() {
+                if let Some(path) = giver.path {
+                    by_path.entry(path).or_default().push(at);
+                    by_name.entry(path.rsplit('.').next().unwrap_or(path)).or_default().push(at);
+                }
             }
         }
-        let meant = |giver: &Giver| {
-            giver.offer.needs.iter().map(|need| mean(need, giver, givers, &by_path, &by_name)).collect()
+        let meant = |(giver, slot): (&Giver, &mut Slot)| -> Arc<[Meant]> {
+            let mean = |need| mean(need, giver, givers, &by_path, &by_name);
+            slot.meant.get_or_insert_with(|| giver.offer.needs.iter().map(mean).collect()).clone()
         };
+        let meant = givers.iter().zip(slots).map(meant).collect();
         let has_loader = givers.iter().any(|giver| giver.offer.is_loader);
         let mut all = Self {
             givers,
-            meant: givers.iter().map(meant).collect(),
+            meant,
             touches: vec![Vec::new(); givers.len()],
             reads: vec![Vec::new(); givers.len()],
             writes: has_loader.then(|| givers.iter().flat_map(|giver| giver.offer.writes.iter().copied()).collect()),
@@ -187,13 +210,34 @@ impl<'g> All<'g> {
     /// Brings what each script does with a module to that module, also if it got it from another one.
     fn collect(&mut self) {
         let mut open: Vec<(usize, &'g [Option<Name>], Option<Act>)> = Vec::new();
-        for (at, giver) in self.givers.iter().enumerate() {
-            let touches = giver.offer.touches.iter().map(|(need, path, act)| (*need, &path[..], Some(*act)));
-            let reads = giver.offer.reads.iter().map(|(need, path)| (*need, &path[..], None));
-            for (need, path, act) in touches.chain(reads) {
-                open.extend(self.meant[at][need].maybe.iter().map(|module| (*module, path, act)));
+        for (giver, meant) in self.givers.iter().zip(&self.meant) {
+            for (need, path, act) in &giver.offer.touches {
+                open.extend(meant[*need].maybe.iter().map(|module| (*module, &path[..], Some(*act))));
             }
         }
+        self.follow(open);
+        // What somebody reads only matters if there is something that others change.
+        if self.writes.is_none() && self.touches.iter().all(Vec::is_empty) {
+            return;
+        }
+        let mut open = Vec::new();
+        for (giver, meant) in self.givers.iter().zip(&self.meant) {
+            for (need, path) in &giver.offer.reads {
+                let modules = meant[*need].maybe.iter().filter(|module| {
+                    let has_modules =
+                        matches!(&self.givers[**module].offer.gift, Some(Gift::Table(table)) if table.has_modules);
+                    has_modules
+                        || matches!(self.givers[**module].offer.gift, Some(Gift::Module(_)))
+                        || self.writes.is_some()
+                        || !self.touches[**module].is_empty()
+                });
+                open.extend(modules.map(|module| (*module, &path[..], None)));
+            }
+        }
+        self.follow(open);
+    }
+
+    fn follow(&mut self, mut open: Vec<(usize, &'g [Option<Name>], Option<Act>)>) {
         let mut seen: Set<(usize, &[Option<Name>], Option<Act>)> = Set::default();
         while let Some(one @ (module, path, act)) = open.pop() {
             if !seen.insert(one) {
@@ -272,6 +316,10 @@ impl<'g> All<'g> {
                 let module = meant.maybe.first().filter(|_| meant.is_certain);
                 return module.and_then(|module| gifts[*module].clone()).unwrap_or(Gift::ANYTHING);
             }
+            // Most tables stay as they are.
+            Gift::Table(table) if touches.is_empty() && !table.has_modules && self.writes.is_none() => {
+                return gift.clone();
+            }
             Gift::Table(table) if depth < DEEP => table,
             Gift::Table(_) => return Gift::ANYTHING,
             _ => return gift.clone(),
@@ -322,6 +370,19 @@ impl<'g> All<'g> {
         fields
             .extend(missing.into_iter().map(|name| (name.clone(), Field { gift: Gift::ANYTHING, place: table.place })));
         Gift::Table(Gifts::new(fields, is_open, table.place).into())
+    }
+
+    /// A print of everything that the modules of a script give.
+    fn given(&self, at: usize, gifts: &[Option<Gift>], steps: u64) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        steps.hash(&mut hasher);
+        for meant in &*self.meant[at] {
+            match gifts[..].get(meant.maybe.first().copied().unwrap_or(usize::MAX)).filter(|_| meant.is_certain) {
+                Some(Some(gift)) => gift.write(&mut hasher),
+                _ => 0.hash(&mut hasher),
+            }
+        }
+        hasher.finish()
     }
 
     /// What a script gets from the modules that it requires, and a print of all that it reads there. Nothing if that
@@ -482,11 +543,13 @@ fn from_script(own: &str, steps: &[Arc<str>]) -> Option<String> {
     Some(path)
 }
 
+weigh!(Slot { linked, meant } given);
+weigh!(Meant { maybe } is_certain);
 weigh!(Linked { result } print);
 weigh!(Result { mistakes, gift });
 weigh!(Offer { gift, needs, touches, reads, writes } is_loader, is_wild);
 weigh!(Need { steps, at } base, is_certain);
-weigh!(Gifts { fields } is_open, place, print);
+weigh!(Gifts { fields } is_open, place, has_modules, print);
 weigh!(Field { gift } place);
 weigh!(Snippet { source, known, lines } script, print);
 weighs_nothing!(Act, Place);

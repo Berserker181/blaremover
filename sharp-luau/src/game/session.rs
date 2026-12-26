@@ -20,7 +20,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::facts::{Call, End, Pass, Record, Store};
-use super::given::{self, Giver, Linked};
+use super::given::{self, Giver, Slot};
 use super::learn::{learn, Learned};
 use super::side::Runs;
 use super::timings::{self, Part};
@@ -184,7 +184,7 @@ struct Entry<'a> {
     /// What it says about modules, its own and others.
     offer: Offer,
     /// What came out when it was looked at with what its modules give. Its mistakes take the place of those above.
-    linked: Option<Linked>,
+    slot: Slot,
     findings: Vec<Finding>,
     /// The facts about the game that the findings came from, also those that weren't there.
     asked: Box<[Cell]>,
@@ -202,7 +202,7 @@ impl<'a> Entry<'a> {
     }
     /// The mistakes, if they are known.
     fn known(&self) -> Option<&[Mistake]> {
-        let linked = self.linked.as_ref().and_then(|linked| linked.result.as_ref());
+        let linked = self.slot.linked.as_ref().and_then(|linked| linked.result.as_ref());
         linked.map(|result| &result.mistakes).or(self.mistakes.as_ref()).map(Vec::as_slice)
     }
     fn is_unfinished(&self) -> bool {
@@ -225,6 +225,8 @@ struct Index<'a> {
     asset_numbers: Arc<Set<String>>,
     /// What modules give has to be put together again.
     is_unlinked: bool,
+    /// Scripts came, went or got another place.
+    has_moved: bool,
     /// More is kept than was allowed, and more than a new start would need.
     is_over: bool,
     /// How much was kept after the first check. A new start can't do with less.
@@ -252,6 +254,7 @@ impl<'a> Index<'a> {
             game: None,
             asset_numbers: Arc::default(),
             is_unlinked: true,
+            has_moved: true,
             is_over: false,
             least: None,
             #[cfg(test)]
@@ -421,7 +424,7 @@ impl<'a> Index<'a> {
             let is_moved = before.as_ref().is_none_or(|before| before.item.path != item.path);
             let is_text_new =
                 script.is_some_and(|script| before.as_ref().is_none_or(|old| old.source != script.source));
-            self.is_unlinked |= is_moved;
+            self.has_moved |= is_moved;
             if is_moved || is_text_new {
                 news.cells.insert(text_cell(item.number));
             }
@@ -448,10 +451,16 @@ impl<'a> Index<'a> {
                 }
             };
             self.is_unlinked |= before.as_ref().is_none_or(|before| before.offer != offer);
-            let (told, mistakes, linked) = before.map_or((None, None, None), |before| {
+            let (told, mistakes, slot) = before.map_or((None, None, Slot::default()), |before| {
                 // The mistakes only depend on the text, and on what modules give.
-                let (mistakes, linked) = if is_text_new { (None, None) } else { (before.mistakes, before.linked) };
-                (Some(before.learned), mistakes, linked)
+                let mistakes = if is_text_new { None } else { before.mistakes };
+                let slot = if is_text_new || before.offer != offer {
+                    let meant = before.slot.meant.filter(|_| before.offer.needs == offer.needs);
+                    Slot { meant, ..Slot::default() }
+                } else {
+                    before.slot
+                };
+                (Some(before.learned), mistakes, slot)
             });
             // Without its old look it needs a new one.
             self.is_unlinked |= is_text_new && !offer.reads.is_empty();
@@ -467,12 +476,12 @@ impl<'a> Index<'a> {
             self.entries.push(Entry {
                 name: script.name.unwrap_or_default(),
                 source: script.source,
-                bytes: size(&learned),
+                bytes: size(&learned) + offer.inside(&mut Seen::default()),
                 learned,
                 is_unread,
                 mistakes,
                 offer,
-                linked,
+                slot,
                 findings: Vec::new(),
                 asked: Box::default(),
                 is_due: gave_up.is_none(),
@@ -482,7 +491,8 @@ impl<'a> Index<'a> {
             reads.push(read);
         }
         old.for_each(|(at, gone)| news.leave(at, &gone));
-        self.is_unlinked |= !news.gone.is_empty();
+        self.has_moved |= !news.gone.is_empty();
+        self.is_unlinked |= self.has_moved;
         counts.changed += news.gone.len();
         (news, reads)
     }
@@ -586,21 +596,24 @@ impl<'a> Index<'a> {
             return Ok(());
         }
         let _timer = timings::part(Part::Link);
-        let mut linked: Vec<Option<Linked>> = self.entries.iter_mut().map(|entry| entry.linked.take()).collect();
+        let mut slots: Vec<Slot> = self.entries.iter_mut().map(|entry| std::mem::take(&mut entry.slot)).collect();
+        if std::mem::take(&mut self.has_moved) {
+            slots.iter_mut().for_each(|slot| slot.meant = None);
+        }
         let entries = &self.entries;
         let givers: Vec<Giver> = entries
             .iter()
             .map(|entry| Giver { number: entry.item.number, path: Some(&entry.item.path), offer: &entry.offer })
             .collect();
         let mut changed = Vec::new();
-        let done = given::link(&givers, &mut linked, &mut changed, budget, |looks| {
+        let done = given::link(&givers, &mut slots, &mut changed, budget, |looks| {
             let made = look(looks, |at| (entries[at].source, entries[at].item.number), budget);
             (!budget.is_cancelled()).then_some(made)
         });
         drop(givers);
         counts.linked = changed.len();
-        for (entry, linked) in self.entries.iter_mut().zip(linked) {
-            entry.linked = linked;
+        for (entry, slot) in self.entries.iter_mut().zip(slots) {
+            entry.slot = slot;
         }
         for at in changed {
             let entry = &mut self.entries[at];
@@ -609,7 +622,7 @@ impl<'a> Index<'a> {
         }
         done.ok_or(Stopped::Cancelled)?;
         self.is_unlinked =
-            self.entries.iter().any(|entry| entry.linked.as_ref().is_some_and(|linked| linked.print == 0));
+            self.entries.iter().any(|entry| entry.slot.linked.as_ref().is_some_and(|linked| linked.print == 0));
         Ok(())
     }
 
@@ -705,7 +718,7 @@ impl<'a> Index<'a> {
             let paths = entry.item.path.inside(seen);
             size_of::<Entry>() + paths + entry.findings.inside(seen) + entry.mistakes.inside(seen)
         });
-        let given = of(seen, &|entry, seen| entry.offer.inside(seen) + entry.linked.inside(seen));
+        let given = of(seen, &|entry, seen| entry.offer.inside(seen) + entry.slot.inside(seen));
         let asked = of(seen, &|entry, seen| entry.asked.inside(seen));
         vec![
             ("texts", texts),

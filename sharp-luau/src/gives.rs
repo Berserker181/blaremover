@@ -101,6 +101,8 @@ pub struct Gifts {
     /// There can be other fields.
     pub is_open: bool,
     pub place: Place,
+    /// Another module is somewhere in there.
+    pub has_modules: bool,
     /// Two that are the same have the same one.
     pub print: u64,
 }
@@ -130,7 +132,13 @@ impl Gifts {
             (name, field.place).hash(&mut hasher);
             field.gift.write(&mut hasher);
         }
-        Self { fields, is_open, place, print: hasher.finish() }
+        let is_module = |gift: &Gift| match gift {
+            Gift::Module(_) => true,
+            Gift::Table(gifts) => gifts.has_modules,
+            _ => false,
+        };
+        let has_modules = fields.iter().any(|(_, field)| is_module(&field.gift));
+        Self { fields, is_open, place, has_modules, print: hasher.finish() }
     }
     pub fn get(&self, name: &Name) -> Option<&Field> {
         self.fields.binary_search_by(|(other, _)| other.cmp(name)).ok().map(|at| &self.fields[at].1)

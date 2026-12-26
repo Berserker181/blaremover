@@ -62,6 +62,14 @@ impl<T: Weigh> Weigh for Arc<T> {
         COUNTERS + size_of::<T>() + (**self).inside(seen)
     }
 }
+impl<T: Weigh> Weigh for Arc<[T]> {
+    fn inside(&self, seen: &mut Seen) -> usize {
+        if !seen.insert(Arc::as_ptr(self).cast::<u8>() as usize) {
+            return 0;
+        }
+        COUNTERS + size_of_val(&**self) + self.iter().map(|thing| thing.inside(seen)).sum::<usize>()
+    }
+}
 impl Weigh for Key {
     fn inside(&self, seen: &mut Seen) -> usize {
         if seen.insert(self.as_ptr() as usize) {

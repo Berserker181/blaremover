@@ -42,7 +42,7 @@ use crate::budget::{self, within, Budget, Over, Steps};
 pub use checker::Edit;
 use checker::Problem;
 use facts::{File, OWN};
-use given::{Giver, Linked, Look};
+use given::{Giver, Linked, Look, Slot};
 use learn::Learned;
 use parse::Parsed;
 use rules::{rule, Rule};
@@ -297,12 +297,12 @@ fn learn<'a>(
     if keeps {
         let giver = |(number, (script, offer)): (usize, (&Script<'a>, _))| Giver { number, path: script.path, offer };
         let givers: Vec<Giver> = scripts.iter().zip(&offers).enumerate().map(giver).collect();
-        let mut linked: Vec<Option<Linked>> = scripts.iter().map(|_| None).collect();
-        given::link(&givers, &mut linked, &mut Vec::new(), &budget, |looks| {
+        let mut slots: Vec<Slot> = scripts.iter().map(|_| Slot::default()).collect();
+        given::link(&givers, &mut slots, &mut Vec::new(), &budget, |looks| {
             Some(look(looks, |at| (scripts[at].source, at), &budget))
         });
-        for (mistakes, linked) in mistakes.iter_mut().zip(linked) {
-            if let Some(result) = linked.and_then(|linked| linked.result) {
+        for (mistakes, slot) in mistakes.iter_mut().zip(slots) {
+            if let Some(result) = slot.linked.and_then(|linked| linked.result) {
                 *mistakes = result.mistakes;
             }
         }
@@ -329,9 +329,9 @@ pub fn imports<'a>(scripts: &[Script<'a>]) -> Vec<Imports> {
         scripts.iter().enumerate().map(|(number, script)| offer(script.source, &tree(script.source), number)).collect();
     let giver = |(number, (script, offer)): (usize, (&Script<'a>, _))| Giver { number, path: script.path, offer };
     let givers: Vec<Giver> = scripts.iter().zip(&offers).enumerate().map(giver).collect();
-    let mut linked: Vec<Option<Linked>> = scripts.iter().map(|_| None).collect();
+    let mut slots: Vec<Slot> = scripts.iter().map(|_| Slot::default()).collect();
     let mut given = vec![Imports::new(); scripts.len()];
-    given::link(&givers, &mut linked, &mut Vec::new(), &budget, |looks| {
+    given::link(&givers, &mut slots, &mut Vec::new(), &budget, |looks| {
         for one in &looks {
             given[one.at].clone_from(&one.imports);
         }
