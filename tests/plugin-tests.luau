@@ -1808,6 +1808,57 @@ do
 		finish(studio)
 	end)
 
+	-- Working out safe calculations -------------------------------------------------------------------------------------------------
+
+	local STEPS = "local Config = require(script.Parent.Config)\nprint(Config.Speed.Value.X)"
+	local SAYS = "This is a number, so getting 'Value' from it fails"
+	local function withConfig(studio, s)
+		studio.new("SpawnLocation", "Spawn", s.Workspace, { Anchored = true })
+		studio.config = studio.new("ModuleScript", "Config", s.ServerScriptService, { Source = "return {\n\tSpeed = 16 * 2,\n}" })
+		studio.script = studio.new("Script", "Main", s.ServerScriptService, { Source = STEPS })
+	end
+	test("integration", "a value from another script shows a mistake, which goes away with the correction", function()
+		local studio = start(nil, withConfig)
+		check(studio)
+		studio.find(SAYS)
+		studio.config.Source = "return {\n\tSpeed = { Value = Vector3.zero },\n}"
+		studio.wait(5)
+		equal(studio.sees(SAYS), false)
+		studio.config.Source = "return {\n\tSpeed = 16 * 2,\n}"
+		studio.wait(5)
+		studio.find(SAYS)
+		finish(studio)
+	end)
+	test("persistence", "working things out can be switched off, and how much of it can be chosen", function()
+		local files = {}
+		local studio = start({ files = files }, withConfig)
+		check(studio)
+		studio.press("Settings")
+		equal(isOn(studio, "Work out safe calculations"), true)
+		studio.press("Fast")
+		studio.find("Simple calculations inside one script.")
+		studio.wait(5)
+		studio.press("Problems")
+		equal(studio.sees(SAYS), false, "fast")
+		studio.press("Settings")
+		studio.press("Deep")
+		studio.wait(5)
+		studio.press("Problems")
+		studio.find(SAYS)
+		studio.press("Settings")
+		studio.press("Work out safe calculations")
+		studio.wait(5)
+		studio.press("Problems")
+		equal(studio.sees(SAYS), false, "off")
+		-- The next time Studio opens it is still off.
+		studio = start({ files = files }, withConfig)
+		check(studio)
+		equal(studio.sees(SAYS), false, "still off")
+		studio.press("Settings")
+		equal(isOn(studio, "Work out safe calculations"), false)
+		finish(studio)
+	end)
+
 	-- Finding the right problem ------------------------------------------------------------------------------------------------------
 
 	test("user interface", "problems that can be fixed have their own filter", function()

@@ -13,7 +13,8 @@
 //!    - An object is anything else that matters: `{id, name, class, parent, value, tags, attributes}`. All that is
 //!      around a script has to be there. `value` is the `id` of what an ObjectValue points to.
 //! 3. `/check` with `{check, revision, count, numbers, items: [{rule, where, ...}]}` answers
-//!    `{check, revision, scripts, findings, work}`. `count` is how many scripts there should be. The items are things that
+//!    `{check, revision, scripts, findings, work}`. It can also say `interpreter`: "off", "fast", "balanced" (as without
+//!    it) or "deep", for how much may be worked out ([`Mode`]). `count` is how many scripts there should be. The items are things that
 //!    the plugin noticed by itself, such as a spawn. They come back with the words for people, and with their
 //!    `object`, `script`, `line`, `code` and `note`, if they have them.
 //!    A finding in a script, and each step of its `path`, has the `script` and the `text` that it is about.
@@ -56,6 +57,7 @@ use crate::game::rules::{Rule, RULES};
 use crate::game::session::{Counts, Session, Stopped};
 use crate::game::{self, timings, Edit, Finding, Place};
 use crate::json::{map, Json};
+use crate::room::Mode;
 use playtests::{Playtests, Process};
 use snapshot::{out_of_step, Snapshot};
 
@@ -107,6 +109,8 @@ struct Check {
     kept: usize,
     /// From the last check, for the scripts as they are now.
     findings: Vec<Finding>,
+    /// How much the interpreter helped with it.
+    mode: Mode,
 }
 
 impl Check {
@@ -315,7 +319,7 @@ impl Server {
             }
             "/snapshot" => Ok(check.snapshot.show()),
             _ => {
-                let mut budget = Budget::default();
+                let mut budget = Budget::with_mode(mode(check, &body)?);
                 (budget.steps, budget.memory) = (self.steps, LARGEST_GAME);
                 let budget = Arc::new(budget);
                 let _running = Running::new(&self.running, check, &budget);
@@ -405,6 +409,16 @@ impl Drop for Open<'_> {
     }
 }
 
+/// How much the interpreter may help. A plugin that doesn't say it gets what is usual, and fixes are tried in the same
+/// way as the last check.
+fn mode(check: &mut Check, body: &Json) -> Result<Mode, Refusal> {
+    if let Some(name) = body.get("interpreter") {
+        let Some(mode) = name.text().and_then(Mode::named) else { return refuse(400, MISSING) };
+        check.mode = mode;
+    }
+    Ok(check.mode)
+}
+
 fn change_game(check: &mut Check, body: &Json) -> Answer {
     check.snapshot.change(body)?;
     // They are about the old scripts.
@@ -426,7 +440,8 @@ fn stopped<T>(why: Stopped) -> Result<T, Refusal> {
 }
 
 /// What the check did, and what it didn't have to do again.
-fn work(counts: &Counts) -> Json {
+fn work(counts: &Counts, budget: &Budget) -> Json {
+    let done = budget.counts();
     map([
         ("changed", counts.changed.into()),
         ("parsed", counts.parsed.into()),
@@ -435,7 +450,12 @@ fn work(counts: &Counts) -> Json {
         ("reused", counts.reused.into()),
         ("keptFindings", counts.kept_findings.into()),
         ("complete", Json::Bool(counts.is_complete)),
+        ("interpreter", budget.mode.name().into()),
+        ("workedOut", (done.known as usize).into()),
+        ("foundErrors", (done.failed as usize).into()),
+        ("notRun", (done.refused.iter().sum::<u64>() as usize).into()),
         ("memory", counts.memory.into()),
+        ("linked", counts.linked.into()),
         ("milliseconds", Json::Number(counts.took.as_secs_f64() * 1000.0)),
     ])
 }
@@ -448,7 +468,7 @@ fn check_game(check: &mut Check, body: &Json, budget: Arc<Budget>, tell: impl Fn
     let (Some(numbers), Some(items)) = (numbers, items) else { return refuse(400, MISSING) };
     let scripts = check.snapshot.read(body)?;
     check.findings.clear();
-    let done = check.session.check(scripts.items.clone(), numbers, budget).or_else(stopped)?;
+    let done = check.session.check(scripts.items.clone(), numbers, budget.clone()).or_else(stopped)?;
     if timings::is_on() {
         tell(&timings::take());
     }
@@ -518,7 +538,7 @@ fn check_game(check: &mut Check, body: &Json, budget: Arc<Budget>, tell: impl Fn
         ("revision", check.snapshot.revision().into()),
         ("scripts", count.into()),
         ("findings", Json::List(findings)),
-        ("work", work(counts)),
+        ("work", work(counts, &budget)),
     ]))
 }
 

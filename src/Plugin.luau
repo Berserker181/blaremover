@@ -46,6 +46,10 @@ end)
 -- Games that were never published all have the number 0, so they are told apart by name.
 local settingsStore = Settings.new(plugin, if game.GameId ~= 0 then tostring(game.GameId) else "0_" .. Settings.code(game.Name))
 local session = Session.new()
+local function applyInterpreter()
+	session:setInterpreter(if settingsStore:get("evaluate") then string.lower(settingsStore:get("depth")) else "off")
+end
+applyInterpreter()
 local window
 
 -- One thing at a time ----------------------------------------------------------
@@ -278,7 +282,7 @@ local function details(): string
 		`Checker program: {if answers then "answers" else "doesn't answer. " .. tostring(problem)}`,
 		`Last check: {session.scripts} {if session.scripts == 1 then "script" else "scripts"}, {session.unread} not read, {#session.findings} problems, {fixes} with a fix`,
 		`List is up to date: {if session:isBehind() then "no" else "yes"}`,
-		`Settings: watch {settingsStore:get("watch")}, models {settingsStore:get("models")}, playtest {settingsStore:get("playtest")}`,
+		`Settings: watch {settingsStore:get("watch")}, models {settingsStore:get("models")}, playtest {settingsStore:get("playtest")}, calculations {session.interpreter}`,
 		`Last message: {if string.find(lastProblem, "^The checker program") or lastProblem == STOPPED or lastProblem == "none" then lastProblem else "another error"}`,
 	}, "\n")
 end
@@ -369,6 +373,7 @@ window = Window.new(widget, cleaner, {
 	importSettings = function(text)
 		if settingsStore:import(text) then
 			window.applySettings()
+			applyInterpreter()
 			show("These settings are used now.", "success")
 		else
 			window.say("These aren't settings of this plugin. Copy the whole text on the other computer, and paste it again.", "error")
@@ -379,6 +384,7 @@ window = Window.new(widget, cleaner, {
 	end,
 	setSetting = function(name, value)
 		settingsStore:set(name, value)
+		applyInterpreter()
 	end,
 	selectionOnly = function(on)
 		selectionOnly = on

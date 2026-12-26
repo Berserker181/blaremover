@@ -114,9 +114,11 @@ local DEFAULTS = {
 	tips = true, -- Explain buttons when the mouse rests on them.
 	motion = true, -- Let things on the page move.
 	filters = false, -- Show all ways to filter.
+	evaluate = true, -- Let the checker program work out safe calculations.
+	depth = "Balanced", -- How much of that. One of CHOICES.
 }
 -- What a setting that isn't yes or no can be.
-local CHOICES: { [string]: { string } } = { textSize = { "Normal", "Large", "Extra large" } }
+local CHOICES: { [string]: { string } } = { textSize = { "Normal", "Large", "Extra large" }, depth = { "Fast", "Balanced", "Deep" } }
 
 -- A saved search.
 type View = { name: string, text: string, labels: { string }, new: boolean, fixable: boolean }
@@ -500,9 +502,9 @@ function Program.send(check: string, revision: number, scripts: { Entry }, objec
 	return refused
 end
 
--- Checks what was sent. `revision` and `count`, the number of scripts, say what the answer has to be about.
-function Program.check(check: string, revision: number, count: number, numbers: { string }, items: { Item }): { scripts: number, findings: { any } }
-	local answer = ask("/check", HttpService:JSONEncode({ check = check, revision = revision, count = count, numbers = numbers, items = items }))
+-- Checks what was sent. `interpreter` is how much the program may work out: "off", "fast", "balanced" or "deep". An older program doesn't know that and leaves it out. `revision` and `count`, the number of scripts, say what the answer has to be about.
+function Program.check(check: string, revision: number, count: number, numbers: { string }, items: { Item }, interpreter: string): { scripts: number, findings: { any } }
+	local answer = ask("/check", HttpService:JSONEncode({ check = check, revision = revision, count = count, numbers = numbers, items = items, interpreter = interpreter }))
 	if answer.check ~= check or answer.revision ~= revision then
 		error(Program.OUT_OF_STEP, 0)
 	end
@@ -1406,6 +1408,7 @@ type Session = typeof(setmetatable({} :: {
 	-- What the program has. This only changes when it answered, so nothing gets lost when it is away.
 	sent: { [number]: { mark: string, text: number? } },
 	revision: number, -- How often something was sent.
+	interpreter: string, -- How much the program may work out: see Program.check.
 	count: number, -- How many scripts the program has.
 	-- What the list of findings doesn't know yet.
 	changed: Set,
@@ -1442,6 +1445,7 @@ function Session.new(): Session
 	local self = newScan()
 	self.events, self.findings, self.checked, self.scripts, self.unread, self.done, self.undone = {}, {}, false, 0, 0, {}, {}
 	self.steps, self.lastStep, self.late = {}, 0, {}
+	self.interpreter = "balanced"
 	self.idOf, self.lastId, self.lastText, self.twins, self.gone = {}, 0, 0, {}, {}
 	return setmetatable(self, Session) :: any
 end
@@ -1599,7 +1603,7 @@ end
 local function recheck(self: Session, started: boolean?)
 	local items = table.clone(self.things.items)
 	table.move(self.events, 1, #self.events, #items + 1, items)
-	local answer = Program.check(self.check, self.revision, self.count, self.things.numbers, items)
+	local answer = Program.check(self.check, self.revision, self.count, self.things.numbers, items, self.interpreter)
 	local before = self.late
 	for _, finding in self.findings do
 		before[Report.key(finding)] = finding.new
@@ -1707,6 +1711,14 @@ end
 -- Whether something changed that isn't in the list of findings yet.
 function Session.isBehind(self: Session): boolean
 	return self.isStale or next(self.changed) ~= nil
+end
+
+-- How much the program may work out from now on.
+function Session.setInterpreter(self: Session, interpreter: string)
+	if interpreter ~= self.interpreter then
+		self.interpreter = interpreter
+		self.isStale = self.check ~= ""
+	end
 end
 
 -- Notes what became of one thing in the game.
@@ -3914,6 +3926,12 @@ local WINDOW = {
 	{ name = "motion", text = "Animations" },
 }
 
+local DEPTHS = {
+	{ name = "Fast", says = "Simple calculations inside one script." },
+	{ name = "Balanced", says = "Also small functions, and values that come from your module scripts." },
+	{ name = "Deep", says = "The same, but it tries harder and follows more module scripts. Checks can take longer." },
+}
+
 -- `actions` is Window.Actions, and `say` shows a message at the top of the window.
 function SettingsPage.new(page: any, look: any, controls: any, actions: any, say: (text: string, kind: string?) -> ())
 	local self = {}
@@ -3937,7 +3955,32 @@ function SettingsPage.new(page: any, look: any, controls: any, actions: any, say
 
 	addSwitches(WORK, section("While you work", 1))
 
-	local window = section("This window", 2)
+	local work = section("Find more mistakes (experimental)", 2)
+	controls.text("The checker program can work out safe calculations in your scripts, like 16 * 2, and use the results to find mistakes before you press Play. Your scripts never run for this.", work, 2)
+	table.insert(refreshers, controls.switch("Work out safe calculations", work, 3, function()
+		return actions.getSetting("evaluate")
+	end, function(on)
+		actions.setSetting("evaluate", on)
+	end))
+	local depths = controls.area(work, 4, 6, true)
+	local depthSays = controls.small("", work, 5)
+	local function showDepths()
+		look.clear(depths)
+		for index, depth in DEPTHS do
+			local isChosen = actions.getSetting("depth") == depth.name
+			controls.chip(depth.name, depths, index, isChosen, nil, function()
+				actions.setSetting("depth", depth.name)
+				showDepths()
+			end)
+			if isChosen then
+				depthSays.Text = depth.says
+			end
+		end
+	end
+	showDepths()
+	table.insert(refreshers, showDepths)
+
+	local window = section("This window", 3)
 	controls.text("Text size", window, 2)
 	local sizes = controls.area(window, 3, 6, true)
 	local function showSizes()
@@ -3954,10 +3997,10 @@ function SettingsPage.new(page: any, look: any, controls: any, actions: any, say
 	addSwitches(WINDOW, window)
 	controls.small("The colours follow the theme that you chose for Studio.", window, 20)
 
-	local hidden = section("Hidden problems", 3)
+	local hidden = section("Hidden problems", 4)
 	local hiddenList = controls.area(hidden, 2, 6)
 
-	local move = section("On another computer", 4)
+	local move = section("On another computer", 5)
 	controls.text("Settings, saved searches and what you ignored in this game, as text.", move, 2)
 	local settingsBox, pasteArea, pasteBox
 	local row = controls.area(move, 3, 8, true)
@@ -4459,6 +4502,10 @@ end)
 -- Games that were never published all have the number 0, so they are told apart by name.
 local settingsStore = Settings.new(plugin, if game.GameId ~= 0 then tostring(game.GameId) else "0_" .. Settings.code(game.Name))
 local session = Session.new()
+local function applyInterpreter()
+	session:setInterpreter(if settingsStore:get("evaluate") then string.lower(settingsStore:get("depth")) else "off")
+end
+applyInterpreter()
 local window
 
 -- One thing at a time ----------------------------------------------------------
@@ -4691,7 +4738,7 @@ local function details(): string
 		`Checker program: {if answers then "answers" else "doesn't answer. " .. tostring(problem)}`,
 		`Last check: {session.scripts} {if session.scripts == 1 then "script" else "scripts"}, {session.unread} not read, {#session.findings} problems, {fixes} with a fix`,
 		`List is up to date: {if session:isBehind() then "no" else "yes"}`,
-		`Settings: watch {settingsStore:get("watch")}, models {settingsStore:get("models")}, playtest {settingsStore:get("playtest")}`,
+		`Settings: watch {settingsStore:get("watch")}, models {settingsStore:get("models")}, playtest {settingsStore:get("playtest")}, calculations {session.interpreter}`,
 		`Last message: {if string.find(lastProblem, "^The checker program") or lastProblem == STOPPED or lastProblem == "none" then lastProblem else "another error"}`,
 	}, "\n")
 end
@@ -4782,6 +4829,7 @@ window = Window.new(widget, cleaner, {
 	importSettings = function(text)
 		if settingsStore:import(text) then
 			window.applySettings()
+			applyInterpreter()
 			show("These settings are used now.", "success")
 		else
 			window.say("These aren't settings of this plugin. Copy the whole text on the other computer, and paste it again.", "error")
@@ -4792,6 +4840,7 @@ window = Window.new(widget, cleaner, {
 	end,
 	setSetting = function(name, value)
 		settingsStore:set(name, value)
+		applyInterpreter()
 	end,
 	selectionOnly = function(on)
 		selectionOnly = on

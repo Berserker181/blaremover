@@ -18,9 +18,11 @@ local DEFAULTS = {
 	tips = true, -- Explain buttons when the mouse rests on them.
 	motion = true, -- Let things on the page move.
 	filters = false, -- Show all ways to filter.
+	evaluate = true, -- Let the checker program work out safe calculations.
+	depth = "Balanced", -- How much of that. One of CHOICES.
 }
 -- What a setting that isn't yes or no can be.
-local CHOICES: { [string]: { string } } = { textSize = { "Normal", "Large", "Extra large" } }
+local CHOICES: { [string]: { string } } = { textSize = { "Normal", "Large", "Extra large" }, depth = { "Fast", "Balanced", "Deep" } }
 
 -- A saved search.
 export type View = { name: string, text: string, labels: { string }, new: boolean, fixable: boolean }

@@ -38,6 +38,7 @@ export type Session = typeof(setmetatable({} :: {
 	-- What the program has. This only changes when it answered, so nothing gets lost when it is away.
 	sent: { [number]: { mark: string, text: number? } },
 	revision: number, -- How often something was sent.
+	interpreter: string, -- How much the program may work out: see Program.check.
 	count: number, -- How many scripts the program has.
 	-- What the list of findings doesn't know yet.
 	changed: Set,
@@ -74,6 +75,7 @@ function Session.new(): Session
 	local self = newScan()
 	self.events, self.findings, self.checked, self.scripts, self.unread, self.done, self.undone = {}, {}, false, 0, 0, {}, {}
 	self.steps, self.lastStep, self.late = {}, 0, {}
+	self.interpreter = "balanced"
 	self.idOf, self.lastId, self.lastText, self.twins, self.gone = {}, 0, 0, {}, {}
 	return setmetatable(self, Session) :: any
 end
@@ -231,7 +233,7 @@ end
 local function recheck(self: Session, started: boolean?)
 	local items = table.clone(self.things.items)
 	table.move(self.events, 1, #self.events, #items + 1, items)
-	local answer = Program.check(self.check, self.revision, self.count, self.things.numbers, items)
+	local answer = Program.check(self.check, self.revision, self.count, self.things.numbers, items, self.interpreter)
 	local before = self.late
 	for _, finding in self.findings do
 		before[Report.key(finding)] = finding.new
@@ -339,6 +341,14 @@ end
 -- Whether something changed that isn't in the list of findings yet.
 function Session.isBehind(self: Session): boolean
 	return self.isStale or next(self.changed) ~= nil
+end
+
+-- How much the program may work out from now on.
+function Session.setInterpreter(self: Session, interpreter: string)
+	if interpreter ~= self.interpreter then
+		self.interpreter = interpreter
+		self.isStale = self.check ~= ""
+	end
 end
 
 -- Notes what became of one thing in the game.

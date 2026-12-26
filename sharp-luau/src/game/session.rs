@@ -36,6 +36,7 @@ use super::{
 use crate::budget::{self, within, Budget, Over};
 use crate::gives::Offer;
 use crate::picture::Picture;
+use crate::room::Mode;
 
 #[cfg(test)]
 mod each_kind;
@@ -222,6 +223,8 @@ struct Index<'a> {
     texts: &'a Texts,
     entries: Vec<Entry<'a>>,
     game: Option<Game<'a>>,
+    /// How much the interpreter helped so far. Another one says other things about every script.
+    mode: Option<Mode>,
     asset_numbers: Arc<Set<String>>,
     /// What modules give has to be put together again.
     is_unlinked: bool,
@@ -252,6 +255,7 @@ impl<'a> Index<'a> {
             texts,
             entries: Vec::new(),
             game: None,
+            mode: None,
             asset_numbers: Arc::default(),
             is_unlinked: true,
             has_moved: true,
@@ -282,6 +286,7 @@ impl<'a> Index<'a> {
         // Each script needs at most two texts, and only new ones need any.
         let new = items.len().saturating_sub(self.entries.len()) + self.changed(items, budget.steps);
         self.is_over
+            || self.mode.is_some_and(|mode| mode != budget.mode)
             || self.texts.used() + 2 * new > self.texts.slots.len()
             || self.texts.bytes() - live > live.max(FEW_OLD_BYTES)
     }
@@ -297,6 +302,7 @@ impl<'a> Index<'a> {
 
     fn check(&mut self, mut items: Vec<Item>, numbers: Vec<String>, budget: &Arc<Budget>) -> Result<Answer, Stopped> {
         let started = Instant::now();
+        self.mode = Some(budget.mode);
         items.sort_by_key(|item| item.number);
         items.dedup_by_key(|item| item.number);
         let mut counts = Counts { scripts: items.len(), ..Counts::default() };

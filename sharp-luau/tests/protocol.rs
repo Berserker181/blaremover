@@ -420,3 +420,38 @@ fn one_playtest_cannot_push_out_the_news_of_another() {
         assert_eq!(post(&server, "/reports", &json(wrong)).0, 400, "{wrong}");
     }
 }
+
+/// The example from the plan, step by step: a constant of a module, edits, and the switch.
+#[test]
+fn how_much_is_worked_out_can_be_chosen_and_follows_the_edits() {
+    let server = Server::default();
+    let window = Window::new(&server, "one");
+    let module = |text: usize, source: &str| {
+        script(20, "Config", text, source).replace("'class':'Script'", "'class':'ModuleScript'")
+    };
+    let main = script(21, "Main", 2, "local Config = require(script.Parent.Config) print(Config.Speed.X.Y)");
+    let config = module(1, "return { Speed = 16 }");
+    window.ask("/scripts", &format!("{{'revision':1,'objects':[{FOLDERS}],'scripts':[{config},{main}]}}"));
+    let check = |revision: usize, more: &str| {
+        let answer = window.ask("/check", &format!("{{'revision':{revision},'numbers':[],'items':[]{more}}}"));
+        let list = answer.get("findings").and_then(Json::list).expect("a list");
+        let notes: Vec<String> =
+            list.iter().filter_map(|one| one.get("note").and_then(Json::text)).map(str::to_owned).collect();
+        let work = answer.get("work").expect("it says what it did");
+        (notes, work.get("interpreter").and_then(Json::text).expect("a name").to_owned())
+    };
+    let wrong = vec!["This is a number, so getting 'X' from it fails".to_owned()];
+    assert_eq!(check(1, ""), (wrong.clone(), "balanced".into()));
+    assert_eq!(check(1, ",'interpreter':'off'"), (vec![], "off".into()));
+    assert_eq!(check(1, ",'interpreter':'fast'"), (vec![], "fast".into()));
+    assert_eq!(check(1, ",'interpreter':'deep'"), (wrong.clone(), "deep".into()));
+    // Corrected in the other script, and wrong again.
+    window.ask(
+        "/scripts",
+        &format!("{{'revision':2,'scripts':[{}]}}", module(3, "return { Speed = { X = { Y = 1 } } }")),
+    );
+    assert_eq!(check(2, ",'interpreter':'balanced'").0, Vec::<String>::new());
+    window.ask("/scripts", &format!("{{'revision':3,'scripts':[{}]}}", module(4, "return { Speed = 4 * 4 }")));
+    assert_eq!(check(3, "").0, wrong);
+    assert_eq!(window.post("/check", "{'revision':3,'numbers':[],'items':[],'interpreter':'all'}").0, 400);
+}

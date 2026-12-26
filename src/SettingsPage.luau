@@ -14,6 +14,12 @@ local WINDOW = {
 	{ name = "motion", text = "Animations" },
 }
 
+local DEPTHS = {
+	{ name = "Fast", says = "Simple calculations inside one script." },
+	{ name = "Balanced", says = "Also small functions, and values that come from your module scripts." },
+	{ name = "Deep", says = "The same, but it tries harder and follows more module scripts. Checks can take longer." },
+}
+
 -- `actions` is Window.Actions, and `say` shows a message at the top of the window.
 function SettingsPage.new(page: any, look: any, controls: any, actions: any, say: (text: string, kind: string?) -> ())
 	local self = {}
@@ -37,7 +43,32 @@ function SettingsPage.new(page: any, look: any, controls: any, actions: any, say
 
 	addSwitches(WORK, section("While you work", 1))
 
-	local window = section("This window", 2)
+	local work = section("Find more mistakes (experimental)", 2)
+	controls.text("The checker program can work out safe calculations in your scripts, like 16 * 2, and use the results to find mistakes before you press Play. Your scripts never run for this.", work, 2)
+	table.insert(refreshers, controls.switch("Work out safe calculations", work, 3, function()
+		return actions.getSetting("evaluate")
+	end, function(on)
+		actions.setSetting("evaluate", on)
+	end))
+	local depths = controls.area(work, 4, 6, true)
+	local depthSays = controls.small("", work, 5)
+	local function showDepths()
+		look.clear(depths)
+		for index, depth in DEPTHS do
+			local isChosen = actions.getSetting("depth") == depth.name
+			controls.chip(depth.name, depths, index, isChosen, nil, function()
+				actions.setSetting("depth", depth.name)
+				showDepths()
+			end)
+			if isChosen then
+				depthSays.Text = depth.says
+			end
+		end
+	end
+	showDepths()
+	table.insert(refreshers, showDepths)
+
+	local window = section("This window", 3)
 	controls.text("Text size", window, 2)
 	local sizes = controls.area(window, 3, 6, true)
 	local function showSizes()
@@ -54,10 +85,10 @@ function SettingsPage.new(page: any, look: any, controls: any, actions: any, say
 	addSwitches(WINDOW, window)
 	controls.small("The colours follow the theme that you chose for Studio.", window, 20)
 
-	local hidden = section("Hidden problems", 3)
+	local hidden = section("Hidden problems", 4)
 	local hiddenList = controls.area(hidden, 2, 6)
 
-	local move = section("On another computer", 4)
+	local move = section("On another computer", 5)
 	controls.text("Settings, saved searches and what you ignored in this game, as text.", move, 2)
 	local settingsBox, pasteArea, pasteBox
 	local row = controls.area(move, 3, 8, true)
