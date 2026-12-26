@@ -847,6 +847,9 @@ impl<'t> Look<'t> {
             },
             _ => String::new(),
         };
+        if library == "rawset" {
+            self.writes.extend(call.args.get(1).and_then(Name::of));
+        }
         for (at, arg) in call.args.iter().enumerate() {
             let how = match (&*library, at) {
                 (

@@ -208,3 +208,52 @@ fn a_change_of_one_kind_of_fact_does_again_what_reads_it() {
     let all = CASES.iter().fold(0, |all, case| all | case.kind);
     assert_eq!(all.count_ones(), 30, "every kind has a game");
 }
+
+/// What a script gets from a module isn't a fact with a kind. It has games of its own at the end of the same list.
+#[test]
+fn a_change_of_what_a_module_gives_does_again_what_reads_it() {
+    let games = Json::parse(GAMES).expect("JSON");
+    let games: Vec<&Json> = games.list().expect("games").iter().collect();
+    let first = games.iter().position(|game| game.get("kind").and_then(Json::text) == Some("a constant of a module"));
+    for game in &games[first.expect("it is there")..] {
+        let text = |name| game.get(name).and_then(Json::text);
+        let what = text("kind").expect("a kind");
+        let texts = Texts::new(100);
+        let mut index = Index::new(&texts);
+        let script = |(script, number): (&Json, usize)| {
+            let pair: Vec<&str> = script.list().expect("a script").iter().filter_map(Json::text).collect();
+            Item { path: format!("Game.{}", pair[0]).into(), ..item(number, pair[0], pair[1]) }
+        };
+        let scripts = game.get("scripts").and_then(Json::list).expect("scripts");
+        let mut items: Vec<Item> = scripts.iter().zip(1..).map(script).collect();
+        items.extend((7..12).map(|number| item(number, &format!("Extra{number}"), "return 1")));
+        let before = check_both(&mut index, &items, &[], what);
+        assert!(before.counts.linked > 0, "{what}: nothing came from a module");
+        let old = items[1].clone();
+        if let (Some(from), Some(to)) = (text("from"), text("to")) {
+            let changed = items[1].source.replacen(from, to, 1);
+            assert_ne!(changed, *items[1].source, "{what}: nothing to replace");
+            items[1].source = changed.into();
+        }
+        if let Some(name) = text("name") {
+            items[1].name = name.into();
+            items[1].path = format!("Game.{name}").into();
+        }
+        let after = check_both(&mut index, &items, &[], what);
+        let of_first = |answer: &Answer| {
+            let all: Vec<_> = answer.findings.iter().filter(|found| found.place.script == 1).cloned().collect();
+            told(&all, |number| number)
+        };
+        if what != "a switch in a module" {
+            assert_ne!(of_first(&before), of_first(&after), "{what}");
+        }
+        // Nobody else has to be looked at for it.
+        assert!(!after.counts.is_complete && after.counts.linked <= 2, "{what}: {:?}", after.counts);
+        // The same text again does nothing.
+        let same = check_both(&mut index, &items, &[], what);
+        assert_eq!((same.counts.checked, same.counts.linked), (0, 0), "{what}");
+        items[1] = old;
+        let again = check_both(&mut index, &items, &[], what);
+        assert_eq!(of_first(&before), of_first(&again), "{what}");
+    }
+}

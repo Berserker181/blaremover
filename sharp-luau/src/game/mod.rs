@@ -321,6 +321,25 @@ fn learn<'a>(
     (reads, mistakes, Game::new(learned, (0..scripts.len()).collect(), numbers.into(), Old::Nothing))
 }
 
+/// What each script gets from the modules that it requires, for the tests that really run them.
+#[doc(hidden)]
+pub fn imports<'a>(scripts: &[Script<'a>]) -> Vec<Imports> {
+    let budget = budget::current().unwrap_or_default();
+    let offers: Vec<Offer> =
+        scripts.iter().enumerate().map(|(number, script)| offer(script.source, &tree(script.source), number)).collect();
+    let giver = |(number, (script, offer)): (usize, (&Script<'a>, _))| Giver { number, path: script.path, offer };
+    let givers: Vec<Giver> = scripts.iter().zip(&offers).enumerate().map(giver).collect();
+    let mut linked: Vec<Option<Linked>> = scripts.iter().map(|_| None).collect();
+    let mut given = vec![Imports::new(); scripts.len()];
+    given::link(&givers, &mut linked, &mut Vec::new(), &budget, |looks| {
+        for one in &looks {
+            given[one.at].clone_from(&one.imports);
+        }
+        Some(look(looks, |at| (scripts[at].source, at), &budget))
+    });
+    given
+}
+
 /// A mistake that stops a script. It only depends on the text of that script.
 struct Mistake {
     line: u32,

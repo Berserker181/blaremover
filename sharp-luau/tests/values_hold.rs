@@ -4,12 +4,13 @@
 //!
 //! `ROUNDS=100000 SEED=7 cargo test --release --test values_hold` tries more of them.
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::io::Write;
-use std::rc::Rc;
 
+#[path = "support/hold.rs"]
+mod hold;
+
+use hold::{is_in, Output, Random};
 use sharp_luau::ast::{Expr, ExprKind};
 use sharp_luau::parser::parse;
 use sharp_luau::possible::*;
@@ -59,20 +60,6 @@ function check(place, value)
 	print(place, type(value), text)
 end
 "#;
-
-struct Random(u64);
-
-impl Random {
-    fn below(&mut self, limit: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        ((self.0 >> 11) % limit as u64) as usize
-    }
-    fn one<'a>(&mut self, all: &[&'a str]) -> &'a str {
-        all[self.below(all.len())]
-    }
-}
 
 /// Writes a script.
 struct Writer {
@@ -521,19 +508,6 @@ fn script(seed: u64, has_help: bool) -> String {
     writer.text
 }
 
-#[derive(Clone, Default)]
-struct Output(Rc<RefCell<Vec<u8>>>);
-
-impl Write for Output {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.borrow_mut().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 /// The lines that a run prints: place, type and value.
 fn run(source: &str, seed: u32) -> String {
     let limits = Limits { steps: 40_000, memory: 16 << 20, ..Limits::default() };
@@ -548,34 +522,6 @@ fn run(source: &str, seed: u32) -> String {
     vm.flush();
     let bytes = output.0.borrow().clone();
     String::from_utf8_lossy(&bytes).into_owned()
-}
-
-fn is_in(kind: &str, text: &str, value: &Value) -> bool {
-    let bit = match (kind, text) {
-        ("nil", _) => NILS,
-        ("boolean", "true") => TRUE,
-        ("boolean", _) => FALSE,
-        ("number", _) => NUMBER,
-        ("string", _) => TEXT,
-        ("table", _) => TABLE,
-        ("function", _) => FUNCTION,
-        _ => OTHER,
-    };
-    if !value.can(bit) {
-        return false;
-    }
-    match &value.what {
-        What::Numbers(range) if bit == NUMBER => {
-            let number: f64 = text.parse().unwrap_or(f64::NAN);
-            if number.is_nan() {
-                range.nan
-            } else {
-                range.lo.total_cmp(&number).is_le() && number.total_cmp(&range.hi).is_le()
-            }
-        }
-        What::Texts(texts) if bit == TEXT => texts.iter().any(|one| &**one == text.as_bytes()),
-        _ => true,
-    }
 }
 
 /// How many values turned up, and at how many of these places something was known.
