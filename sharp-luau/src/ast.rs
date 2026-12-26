@@ -61,6 +61,8 @@ pub struct Local {
     pub reads: Vec<Use>,
     /// Used by a function nested in the one that declares it. Then there is something in `inner_uses`.
     pub captured: bool,
+    /// `export local x`: other scripts get what it has once this one is loaded, and nobody can change it from then on.
+    pub is_exported: bool,
 }
 
 /// A place where a local is used.

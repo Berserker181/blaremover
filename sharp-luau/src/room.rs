@@ -948,6 +948,7 @@ fn operation(op: Operator) -> (Vec<Local>, Function) {
         writes: Vec::new(),
         reads: Vec::new(),
         captured: false,
+        is_exported: false,
     });
     let stats = vec![Stat { kind: StatKind::Return(vec![Expr { kind, span }]), span }];
     let function =

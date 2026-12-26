@@ -87,7 +87,7 @@ fn is_library(call: &Call) -> bool {
 
 /// Whether the tables that this variable has can be followed: nobody else can reach them through it.
 pub fn is_followed(local: &Local) -> bool {
-    !local.captured
+    !local.captured && !local.is_exported
 }
 
 impl<'t> Acts<'t> {
@@ -130,7 +130,7 @@ impl<'t> Acts<'t> {
             let is_only_one = [at.wrapping_sub(1), at + 1]
                 .iter()
                 .all(|next| acts.bound.get(*next).is_none_or(|(other, _)| other != variable));
-            if is_only_one && reads == acts.called[*variable] as usize {
+            if is_only_one && !local.is_exported && reads == acts.called[*variable] as usize {
                 acts.direct[*function] = true;
                 acts.callee[*variable] = Some(*function);
             }

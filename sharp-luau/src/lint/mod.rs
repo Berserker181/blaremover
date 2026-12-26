@@ -594,7 +594,7 @@ impl<'a> Linter<'a> {
                 self.declare(*var);
                 self.function(func);
                 let local = &self.ast.locals[*var];
-                if local.reads.is_empty() && !local.name.starts_with('_') {
+                if local.reads.is_empty() && !local.is_exported && !local.name.starts_with('_') {
                     let message = format!("The function '{}' is never used; name it '_{0}' to silence", local.name);
                     self.warn("FunctionUnused", local.span, message);
                 }
@@ -853,7 +853,7 @@ impl<'a> Linter<'a> {
             }
             return;
         }
-        if name.starts_with('_') {
+        if name.starts_with('_') || local.is_exported {
             return;
         }
         let import = value.is_some_and(|value| match &value.ungrouped().kind {

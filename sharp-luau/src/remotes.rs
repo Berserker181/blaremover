@@ -169,7 +169,7 @@ impl<'t> Script<'t> {
                     let calls = self.calls.get(&func).map_or(&[][..], Vec::as_slice);
                     // Somebody else can have the function too, and it can be another one.
                     let is_ours = self.gets.get(&func).is_none_or(|gets| gets.len() == 1);
-                    if !is_ours || ast.locals[func].reads.len() != calls.len() {
+                    if !is_ours || ast.locals[func].is_exported || ast.locals[func].reads.len() != calls.len() {
                         return add(all, Reach::Any);
                     }
                     for call in calls {

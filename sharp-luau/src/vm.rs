@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use crate::code::*;
 use crate::compile::compile;
-use crate::diag::{Diagnostic, LineMap};
+use crate::diag::{Diagnostic, LineMap, Severity};
 use crate::heap::Heap;
 use crate::number;
 use crate::parser::parse;
@@ -396,6 +396,18 @@ impl Vm {
         let parsed = parse(source);
         if !parsed.errors.is_empty() {
             return Err(parsed.errors);
+        }
+        // Running it as if the word weren't there would leave the module without its values.
+        if let Some(local) = parsed.ast.locals.iter().find(|local| local.is_exported) {
+            let message = "Exported values can't be run here yet; return a table instead".into();
+            let because = Vec::new();
+            return Err(vec![Diagnostic {
+                severity: Severity::Error,
+                rule: "Syntax",
+                message,
+                span: local.span,
+                because,
+            }]);
         }
         let source = Rc::new(Source { name: name.into(), lines: LineMap::new(source) });
         let proto = compile(&parsed.ast, source, &mut self.heap, self.optimize).map_err(|e| vec![*e])?;

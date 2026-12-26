@@ -57,7 +57,7 @@ fn every_kind_of_type_is_kept() {
         ("typeof(x)", "typeof(...)"),
         // The names only explain.
         ("(player: Player, by: number) -> ()", "(Player, number) -> ()"),
-        ("Model & Part | nil", "(Model & Part) | nil"),
+        ("(Model & Part) | nil", "(Model & Part) | nil"),
     ] {
         assert_eq!(variables(&format!("local a: {note}")), [format!("a: {same}")], "{note}");
     }

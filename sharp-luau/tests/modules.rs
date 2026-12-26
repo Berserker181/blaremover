@@ -389,3 +389,20 @@ fn the_reasons_name_what_was_worked_out() {
         ]
     );
 }
+
+/// `export local x = 1` instead of a table at the end. What comes out isn't followed, so nothing certain is said about it.
+#[test]
+fn exported_values_are_no_mistake() {
+    let config = (
+        "ReplicatedStorage.Config",
+        "export local Speed = 16\nexport const Items = { Sword = { Price = 100 } }\nexport function double(x)\n\treturn x.Value * 2\nend\nlocal function own(x)\n\treturn x.Value\nend\ndouble({ Value = 1 })\nprint(own(1), Items.Bow.Price)\n",
+    );
+    let main = format!("{REQUIRE}print(Config.Speed + 1, Config.Items.Sword.Price, Config.double({{ Value = 2 }}))\nprint(Config.Nothing.X)");
+    let all = stops(&[config, ("ServerScriptService.Main", &main)]);
+    // Inside of the script nothing changes, except that others can call the function and reach into the table.
+    let own = [
+        "Config:7 This is a number, so getting 'Value' from it fails",
+        "Config:10 This call always fails: attempt to index number with 'Value'",
+    ];
+    assert_eq!(all, own);
+}

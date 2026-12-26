@@ -2,7 +2,7 @@
 //! one run reports every syntax error it can find.
 
 use std::cell::OnceCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::ast::*;
@@ -55,6 +55,9 @@ pub fn parse(source: &[u8]) -> Parsed {
         casts: HashMap::new(),
         depth: 0,
         suspect: None,
+        constant_functions: HashSet::new(),
+        exports: HashSet::new(),
+        module_returns: false,
     };
     let mut body = Block::default();
     loop {
@@ -126,7 +129,15 @@ struct Parser {
     /// The first block whose `end` was indented less than its opening line,
     /// which usually means that the block lost its own `end`.
     suspect: Option<Opener>,
+    /// From `const function` and `export function`.
+    constant_functions: HashSet<LocalId>,
+    /// The names behind `export local`, `export const` and `export function`.
+    exports: HashSet<Rc<str>>,
+    /// There was a `return` outside of all functions.
+    module_returns: bool,
 }
+
+const EXPORTS_AND_RETURNS: &str = "A script that exports values can't have a 'return' outside of its functions";
 
 impl Parser {
     // ---------------------------------------------------------------- tokens
@@ -339,7 +350,7 @@ impl Parser {
         let id = self.locals.len();
         let home = self.function();
         let (writes, reads) = (Vec::new(), Vec::new());
-        self.locals.push(Local { name, span, kind, note, home, writes, reads, captured: false });
+        self.locals.push(Local { name, span, kind, note, home, writes, reads, captured: false, is_exported: false });
         self.scope.push(id);
         let first = self.functions.last().map_or(0, |f| f.first_local);
         if self.scope.len() - first == MAX_LOCALS + 1 {
@@ -462,6 +473,12 @@ impl Parser {
                 self.local(false)
             }
             Tok::Sym("return") => {
+                if self.functions.len() == 1 {
+                    self.module_returns = true;
+                    if !self.exports.is_empty() {
+                        self.report(EXPORTS_AND_RETURNS);
+                    }
+                }
                 self.advance();
                 let ends = self.at_block_end() || self.at(";");
                 Ok(StatKind::Return(if ends { Vec::new() } else { self.expressions()? }))
@@ -479,6 +496,10 @@ impl Parser {
                     let constant = !self.at("local");
                     self.advance();
                     self.local(constant)
+                } else if self.at_name("export") && self.at_ahead(1, "function") {
+                    let start = self.span();
+                    self.advance();
+                    self.exported(start)
                 } else {
                     self.unexpected("a function", "an attribute")
                 }
@@ -670,6 +691,9 @@ impl Parser {
             let span = self.span();
             let name = self.name("variable name")?;
             let var = self.declare(name.clone(), span, LocalKind::Function);
+            if constant {
+                self.constant_functions.insert(var);
+            }
             let func = self.function_body(Some(name), false, opener)?;
             return Ok(StatKind::LocalFunction { var, func });
         }
@@ -696,7 +720,7 @@ impl Parser {
         let local = &mut self.locals[id];
         let Some(place) = (if reads { local.reads.last().copied() } else { local.reads.pop() }) else { return };
         local.writes.push(place);
-        if local.kind == LocalKind::Constant {
+        if local.kind == LocalKind::Constant || self.constant_functions.contains(&id) {
             let name = local.name.clone();
             self.report_at(place.span, format!("Cannot assign to constant '{name}'"));
         }
@@ -767,6 +791,9 @@ impl Parser {
                     self.advance();
                     return self.type_statement(start, true);
                 }
+                "export" if self.at("local") || self.at("function") || self.at_name("const") => {
+                    return self.exported(start)
+                }
                 "continue" => {
                     if self.functions.last().is_none_or(|f| f.loops == 0) {
                         self.report_at(start, "Continue statement must be inside a loop");
@@ -779,6 +806,39 @@ impl Parser {
         }
         self.report_at(expr.span, "Incomplete statement: expected assignment or a function call");
         Err(Unwind)
+    }
+
+    /// `export local x = 1`, `export const x = 1` or `export function f() ... end`, after the word `export`.
+    fn exported(&mut self, start: Span) -> Res<StatKind> {
+        if self.functions.len() != 1 || self.depth != 1 {
+            self.report_at(start, "'export' is only allowed outside of functions and blocks");
+        }
+        if self.module_returns {
+            self.report_at(start, EXPORTS_AND_RETURNS);
+        }
+        let is_function = self.at("function");
+        let constant = is_function || self.at_name("const");
+        if !is_function {
+            self.advance();
+            if self.at("function") {
+                self.report_at(start, "Write 'export function' without a word between the two");
+            }
+        }
+        let stat = self.local(constant)?;
+        let ids = match &stat {
+            StatKind::Local { vars, .. } => &vars[..],
+            StatKind::LocalFunction { var, .. } => std::slice::from_ref(var),
+            _ => &[],
+        };
+        for id in ids {
+            let local = &mut self.locals[*id];
+            local.is_exported = true;
+            let (name, span) = (local.name.clone(), local.span);
+            if !self.exports.insert(name.clone()) {
+                self.report_at(span, format!("'{name}' is exported twice"));
+            }
+        }
+        Ok(stat)
     }
 
     /// `type X = ...` or `type function f() ... end`, after the word `type`.
@@ -1293,13 +1353,20 @@ impl Parser {
             return Ok(Vec::new());
         }
         self.note(self.span(), |p| {
-            let mut all = Vec::new();
+            let (mut all, mut has_default) = (Vec::new(), false);
             p.advance();
-            while !p.at(">") {
+            loop {
                 let name = p.name("type name")?;
-                all.push(Generic { name, is_pack: p.accept("...") });
+                let is_pack = p.accept("...");
+                if !is_pack && all.last().is_some_and(|before: &Generic| before.is_pack) {
+                    p.report_at(p.previous(), "Packs such as 'T...' come after all other generic types");
+                }
+                all.push(Generic { name, is_pack });
                 if defaults && p.accept("=") {
                     p.type_pack_item()?;
+                    has_default = true;
+                } else if has_default {
+                    p.report_at(p.previous(), "A generic type after one with a default needs a default too");
                 }
                 if !p.accept(",") {
                     break;
@@ -1314,7 +1381,7 @@ impl Parser {
     fn type_parameters(&mut self) -> Res<Vec<TypeNote>> {
         self.expect("<", "type parameters")?;
         let mut all = Vec::new();
-        while !self.at(">") {
+        while !all.is_empty() || !self.at(">") {
             all.push(self.type_pack_item()?);
             if !self.accept(",") {
                 break;
@@ -1346,18 +1413,19 @@ impl Parser {
     fn type_with(&mut self, allow_pack: bool) -> Res<TypeNote> {
         self.nested(|p| {
             let start = p.span();
-            if !p.accept("|") {
-                p.accept("&");
-            }
+            let mut has_either = p.accept("|");
+            let mut has_both = !has_either && p.accept("&");
             let one = |mut all: Vec<TypeNote>, kind: fn(Vec<TypeNote>) -> TypeKind, end: Span| match all.len() {
                 1 => all.remove(0),
                 _ => TypeNote { span: all[0].span.to(end), kind: kind(all) },
             };
-            // Luau doesn't allow both signs in one type. "&" binds what is next to it, as "*" does next to "+".
+            // Luau doesn't allow both signs in one type. If somebody writes them anyway, "&" binds what is next to it, as
+            // "*" does next to "+".
             let (mut either, mut both) = (Vec::new(), Vec::new());
             loop {
                 let mut note = p.simple_type(allow_pack)?;
                 while p.accept("?") {
+                    has_either = true;
                     if !matches!(note.kind, TypeKind::Optional(_)) {
                         let span = note.span.to(p.previous());
                         note = TypeNote { kind: TypeKind::Optional(Box::new(note)), span };
@@ -1365,10 +1433,19 @@ impl Parser {
                 }
                 both.push(note);
                 if p.accept("&") {
+                    has_both = true;
                     continue;
                 }
                 either.push(one(std::mem::take(&mut both), TypeKind::Both, p.previous()));
-                if !p.accept("|") {
+                if p.accept("|") {
+                    has_either = true;
+                } else {
+                    if has_either && has_both {
+                        p.report_at(
+                            start.to(p.previous()),
+                            "'&' next to '|' or '?' in a type needs brackets, as in '(A & B) | C'",
+                        );
+                    }
                     let mut note = one(either, TypeKind::Union, p.previous());
                     note.span.start = start.start;
                     return Ok(note);
@@ -1402,7 +1479,8 @@ impl Parser {
 
     /// What follows the name of a type.
     fn named_type(&mut self, name: Rc<str>) -> Res<TypeKind> {
-        if &*name == "typeof" && self.accept("(") {
+        if &*name == "typeof" && !self.at(".") {
+            self.expect("(", "typeof type")?;
             self.types += 1;
             let result = self.expression();
             self.types -= 1;
@@ -1418,13 +1496,18 @@ impl Parser {
     fn table_type(&mut self) -> Res<TypeNote> {
         let opener = Opener { word: "{", span: self.span() };
         self.advance();
-        let mut fields = Vec::new();
+        let (mut fields, mut has_index) = (Vec::new(), false);
         while !self.at("}") {
-            let has_access = (self.at_name("read") || self.at_name("write"))
-                && (matches!(self.peek_at(1), Tok::Name(_)) || self.at_ahead(1, "["));
+            let has_access = (self.at_name("read") || self.at_name("write")) && !self.at_ahead(1, ":");
             let access = if has_access { Some(self.name("access")?) } else { None };
+            let start = self.span();
             let key = if self.accept("[") {
+                // `["name"]` is a field like any other, and there can be many.
+                let is_field = matches!(self.peek(), Tok::Str(_)) && self.at_ahead(1, "]");
                 let key = self.type_()?;
+                if !is_field && std::mem::replace(&mut has_index, true) {
+                    self.report_at(start.to(self.span()), "A table type can have only one [key]");
+                }
                 self.expect("]", "table type")?;
                 self.expect(":", "table type")?;
                 TypeKey::Of(key)
@@ -1432,8 +1515,12 @@ impl Parser {
                 let name = self.name("field name")?;
                 self.advance();
                 TypeKey::Name(name)
+            } else if fields.is_empty() {
+                // `{ Part }` is a list, and has nothing else in it.
+                fields.push(TypeField { access, key: TypeKey::List, value: self.type_()? });
+                break;
             } else {
-                TypeKey::List
+                return self.unexpected("a field with ':'", "table type");
             };
             let value = self.type_()?;
             fields.push(TypeField { access, key, value });
@@ -1451,16 +1538,17 @@ impl Parser {
         self.expect("(", "function type")?;
         let mut params = Vec::new();
         let mut only_function = false;
-        while !self.at(")") {
+        while !params.is_empty() || !self.at(")") {
             if matches!(self.peek(), Tok::Name(_)) && self.at_ahead(1, ":") {
                 self.advance();
                 self.advance();
                 only_function = true;
             }
             let is_name = matches!(self.peek(), Tok::Name(_));
-            only_function |= self.at("...") || (is_name && self.at_ahead(1, "..."));
+            let is_rest = self.at("...") || (is_name && self.at_ahead(1, "..."));
+            only_function |= is_rest;
             params.push(self.type_pack_item()?);
-            if !self.accept(",") {
+            if is_rest || !self.accept(",") {
                 break;
             }
         }
