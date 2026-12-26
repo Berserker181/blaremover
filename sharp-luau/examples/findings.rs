@@ -3,6 +3,7 @@
 //! With `--by-words` two variables with the same name are one to see what the difference is.
 //! With `--reasons` it says on standard error how many calls, modules and values could be followed, and why not more.
 //! With `--loops` it says on standard error how many loops of each kind there are, and prints them instead of the findings.
+//! With `--all` it also uses the rules that are still being tried out.
 //! Reads lines of "project TAB full name of the script TAB file", and prints each finding as a line of JSON.
 
 use std::collections::BTreeMap;
@@ -10,7 +11,7 @@ use std::io::{BufWriter, Read, Write};
 use std::sync::Arc;
 
 use sharp_luau::game::reasons::{loops, reasons, Reasons};
-use sharp_luau::game::{check, check_by_words, timings, Place, Script};
+use sharp_luau::game::{check, check_by_words, check_with_all, timings, Place, Script};
 use sharp_luau::json::Json;
 use sharp_luau::loops::Kind;
 
@@ -22,6 +23,7 @@ fn main() {
     let by_words = std::env::args().any(|arg| arg == "--by-words");
     let counts = std::env::args().any(|arg| arg == "--reasons");
     let kinds = std::env::args().any(|arg| arg == "--loops");
+    let all = std::env::args().any(|arg| arg == "--all");
     let mut counted = BTreeMap::new();
     let mut list = String::new();
     std::io::stdin().read_to_string(&mut list).expect("a list");
@@ -51,7 +53,11 @@ fn main() {
             }
             continue;
         }
-        let found = if by_words { check_by_words(&scripts, &[]) } else { check(&scripts, &[]) };
+        let found = match (by_words, all) {
+            (true, _) => check_by_words(&scripts, &[]),
+            (_, true) => check_with_all(&scripts, &[]),
+            _ => check(&scripts, &[]),
+        };
         if measures {
             eprintln!("{project}, {} scripts\n{}", scripts.len(), timings::take());
         }
@@ -63,7 +69,10 @@ fn main() {
         for finding in found {
             let text = |text: &str| Json::from(text);
             let name = |place: &Place| files[place.script].0;
-            let step = |place: &Place| text(&format!("{}:{} {}", name(place), place.line, place.code));
+            let step = |place: &Place| {
+                let says = place.says.as_ref().map(|says| format!(" ({says})")).unwrap_or_default();
+                text(&format!("{}:{} {}{says}", name(place), place.line, place.code))
+            };
             let fields = [
                 ("project", text(project)),
                 ("rule", text(finding.rule.name)),

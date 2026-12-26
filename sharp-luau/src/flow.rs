@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use crate::acts::{Act, Acts};
 use crate::ast::*;
-use crate::budget::Steps;
+use crate::budget::{self, Steps};
 use crate::calc::Calc;
 use crate::diag::Span;
 use crate::paths::{Change, Code, Given, Paths};
@@ -179,9 +179,13 @@ impl Flow {
 
     /// The same, but calculating is up to somebody else.
     pub fn with(ast: &Ast, calc: Calc) -> Self {
+        budget::between();
         let (paths, code) = Paths::with_code(ast);
+        budget::between();
         let walk = Walk::new(ast, &paths, code, calc);
+        budget::between();
         let done = walk.all();
+        budget::between();
         let mut reached = vec![false; paths.spots.len()];
         let mut open = vec![false; paths.ways.len()];
         let (mut reads, mut fields) = (HashMap::new(), HashMap::new());

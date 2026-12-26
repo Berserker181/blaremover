@@ -73,6 +73,8 @@ pub struct Place {
     pub line: u32,
     /// The line of code itself, shortened.
     pub code: String,
+    /// Why the problem is there, if this place only explains it: "'price' is nil from here on".
+    pub says: Option<String>,
 }
 
 #[derive(Clone)]
@@ -149,7 +151,7 @@ fn finding(scripts: &[Script], lines: &mut Lines, script: usize, problem: Proble
     let mut place = |script: usize, line: u32| {
         let source = scripts[script].source;
         let lines = lines.entry(script).or_insert_with(|| LineMap::new(source.as_bytes()));
-        Place { script, line, code: shorten(lines.text(source, line)) }
+        Place { script, line, code: shorten(lines.text(source, line)), says: None }
     };
     let rule = rule(problem.rule);
     let mut path: Vec<Place> = Vec::new();
@@ -259,6 +261,8 @@ struct Mistake {
     line: u32,
     rule: &'static str,
     message: String,
+    /// The lines that lead to it, with what each of them says.
+    because: Vec<(u32, String)>,
 }
 
 /// Where the code of a script ends: its last sign, and where nothing but empty lines and notes are left.
@@ -275,7 +279,7 @@ fn mistakes(source: &str, tree: &parser::Parsed) -> Vec<Mistake> {
     let mut found: Vec<Mistake> = Vec::new();
     // Read once, and only for a script with a mistake: there can be thousands of them.
     let end = OnceCell::new();
-    for error in lint::errors_in(source.as_bytes(), tree) {
+    for error in lint::mistakes_in(source.as_bytes(), tree) {
         let unreadable = error.rule == "Syntax";
         // A script that stops in the middle of something is shown where its code ends. Otherwise one more empty line
         // or note at the end would look like another problem.
@@ -284,8 +288,13 @@ fn mistakes(source: &str, tree: &parser::Parsed) -> Vec<Mistake> {
             _ => error.span.start,
         };
         let line = lines.line(start);
-        let rule = if unreadable { "broken-script" } else { "failing-line" };
-        found.push(Mistake { line, rule, message: error.message });
+        let rule = match error.rule {
+            "Syntax" => "broken-script",
+            "ImpossibleCondition" => "dead-branch",
+            _ => "failing-line",
+        };
+        let because = error.because.into_iter().map(|reason| (lines.line(reason.at), reason.says)).collect();
+        found.push(Mistake { line, rule, message: error.message, because });
     }
     found
 }
@@ -312,10 +321,20 @@ fn check_one<'a>(
     // What stops the script, unless there is already something about that line.
     let mut lines_told: Set<u32> = found.iter().map(|other| other.place.line).collect();
     for mistake in mistakes {
-        if !lines_told.insert(mistake.line) {
+        // As long as a rule is only tried out, it doesn't take the place of another one.
+        let is_new = if rule(mistake.rule).on { lines_told.insert(mistake.line) } else { true };
+        if !is_new {
             continue;
         }
-        let here = tell(Problem::new(mistake.rule, mistake.line));
+        let mut here = tell(Problem::new(mistake.rule, mistake.line));
+        if !mistake.because.is_empty() {
+            // The way begins at the problem, like every other way.
+            here.path = vec![here.place.clone()];
+            for (line, says) in &mistake.because {
+                let reason = tell(Problem::new(mistake.rule, *line)).place;
+                here.path.push(Place { says: Some(says.clone()), ..reason });
+            }
+        }
         let message = &mistake.message;
         let note = here.note.map_or_else(|| message.clone(), |off| format!("{message}. {off}"));
         found.push(Finding { note: Some(note), ..here });

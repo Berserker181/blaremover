@@ -37,7 +37,8 @@ local function findMeet(places: { Place }): Meet?
 	for _, place in places do
 		local path = place.finding.path
 		local step = if path then path[#path] else nil
-		if step then
+		-- A line that only explains a problem isn't the place to solve it.
+		if step and not step.says then
 			local key = `{step.where}|{step.twin}|{step.line}`
 			local meet = count[key] or { where = step.where, line = step.line, twin = step.twin, count = 0, target = step.target }
 			count[key] = meet
@@ -266,8 +267,9 @@ function Report.summary(findings, scripts: number, unread: number): string
 	return text .. notRead(unread)
 end
 
+-- A step is either a place that the problem passes through, or a line of the same script that says why it is there.
 function Report.stepText(step): string
-	return "then " .. Report.placeText(step)
+	return if step.says then `because of line {step.line}: {step.says}` else "then " .. Report.placeText(step)
 end
 
 function Report.toText(findings, scripts: number, unread: number): string
@@ -309,9 +311,12 @@ end
 function Report.askAI(source: string, finding, sourceOf: (any) -> string?): string
 	local line = finding.line or 1
 	-- The AI can only judge a problem that travels if it sees every script on the way.
-	local way = ""
+	local way, reasons = "", ""
 	for index, step in finding.path or {} do
-		local text = if index > 1 then sourceOf(step) else nil
+		if step.says then
+			reasons ..= `\n- line {step.line}, \`{step.code}\`: {step.says}`
+		end
+		local text = if index > 1 and not step.says then sourceOf(step) else nil
 		if text then
 			way ..= `\n\nThen it goes to {Report.placeText(step)}:\n{step.code}\n{excerpt(text, step.line, STEP_LINES_AROUND)}`
 		end
@@ -321,7 +326,7 @@ function Report.askAI(source: string, finding, sourceOf: (any) -> string?): stri
 		"",
 		`Script: {Report.placeText({ where = finding.where, line = line, twin = finding.twin })}`,
 		`Problem: {finding.title}` .. (if finding.note then ` ({finding.note})` else ""),
-		finding.why,
+		finding.why .. (if reasons ~= "" then "\nWhy the checker thinks so:" .. reasons else ""),
 		`Suggested fix: {finding.todo}`,
 		"",
 		excerpt(source, line, LINES_AROUND) .. way,

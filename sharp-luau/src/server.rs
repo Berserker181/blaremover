@@ -456,13 +456,15 @@ fn check_game(check: &mut Check, body: &Json, budget: Arc<Budget>, tell: impl Fn
     check.kept = done.counts.memory;
     let place = |place: &Place| {
         let (path, version) = scripts.about(place.script);
-        vec![
+        let mut entry = vec![
             ("script".to_owned(), place.script.into()),
             ("text".to_owned(), version.into()),
             ("where".to_owned(), path.into()),
             ("line".to_owned(), (place.line as usize).into()),
             ("code".to_owned(), place.code.as_str().into()),
-        ]
+        ];
+        entry.extend(place.says.as_deref().map(|says| ("says".to_owned(), says.into())));
+        entry
     };
     let mut findings = Vec::with_capacity(check.findings.len() + items.len());
     for (index, finding) in check.findings.iter().enumerate() {

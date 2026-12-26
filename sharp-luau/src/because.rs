@@ -48,6 +48,10 @@ pub fn because(parsed: &Parsed, expr: &Expr) -> Vec<Reason> {
 #[derive(Default)]
 struct Found {
     reasons: Vec<Reason>,
+    /// Some of it is only so because of what the calls of a function give to it.
+    is_from_calls: bool,
+    /// The functions with a check that it is only so because of.
+    checked_in: Vec<u32>,
     seen: HashSet<(u8, u32)>,
 }
 
@@ -103,7 +107,14 @@ impl<'t> Because<'t> {
         Self { ast, flow, paths: &flow.paths, details: Flow::details(ast), functions, calls, writes }
     }
 
-    pub fn of(&self, expr: &'_ Expr) -> Vec<Reason> {
+    /// Whether it is so whatever the calls of this function give to it and whatever it checked before.
+    pub fn is_by_itself(&self, expr: &Expr) -> bool {
+        let mut found = Found::default();
+        self.value(expr, &mut found);
+        !found.is_from_calls && !found.checked_in.contains(&self.paths.function_at(expr.span.start))
+    }
+
+    pub fn of(&self, expr: &Expr) -> Vec<Reason> {
         let mut found = Found::default();
         self.value(expr, &mut found);
         let mut reasons = found.reasons;
@@ -197,6 +208,7 @@ impl<'t> Because<'t> {
             before = Value::ALL;
             if let Some(got) = self.args(id, found) {
                 before = got;
+                found.is_from_calls = true;
             }
         }
         if before != *value {
@@ -296,6 +308,7 @@ impl<'t> Because<'t> {
         }
         checks.sort_unstable();
         let Some(last) = checks.pop() else { return };
+        found.checked_in.push(function);
         checks.iter().for_each(|at| found.add(*at, format!("'{}' is checked here", self.name(id))));
         found.add(last, format!("'{}' is {} after this check", self.name(id), value.describe()));
     }

@@ -117,6 +117,7 @@
 		"/check findings.path",
 		"/check findings.path.code",
 		"/check findings.path.line",
+		"/check findings.path.says",
 		"/check findings.path.script",
 		"/check findings.path.text",
 		"/check findings.path.where",

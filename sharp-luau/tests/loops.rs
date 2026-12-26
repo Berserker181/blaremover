@@ -6,7 +6,8 @@ use sharp_luau::game::{check, Script};
 use sharp_luau::loops::Kind::{self, *};
 
 /// What stands in front of each script. The second one is another script of the same game.
-const BEFORE: &str = "local count, list = #workspace:GetChildren(), {}\nlocal unknown = ...\nlocal Jobs = require(script.Parent.Jobs)\n";
+const BEFORE: &str =
+    "local count, list = #workspace:GetChildren(), {}\nlocal unknown = ...\nlocal Jobs = require(script.Parent.Jobs)\n";
 const JOBS: &str =
     "local Jobs = {}\nfunction Jobs.run() return 1 end\nfunction Jobs.rest() task.wait(1) end\nreturn Jobs";
 

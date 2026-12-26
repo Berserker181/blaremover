@@ -102,6 +102,20 @@ do
 			assert(string.find(text, part, 1, true), "missing: " .. part)
 		end
 	end)
+	test("unit", "reasons are shown as reasons, not as a way through scripts", function()
+		local because = {
+			{ where = "A.B", line = 9, code = "if c > 100 then" },
+			{ where = "A.B", line = 3, code = "local c = 25", says = "'c' is 25 from here on" },
+		}
+		local list = {}
+		for _ = 1, 3 do table.insert(list, finding({ line = 9, path = because })) end
+		equal(P.Report.stepText(because[2]), "because of line 3: 'c' is 25 from here on")
+		equal(P.Report.group(list)[1].meet, nil, "one fix there solves nothing")
+		assert(string.find(P.Report.toText(list, 1, 0), "    because of line 3: 'c' is 25 from here on\n        local c = 25", 1, true))
+		local text = P.Report.askAI("a", list[1], function() return "the whole script" end)
+		assert(string.find(text, "Why the checker thinks so:\n- line 3, `local c = 25`: 'c' is 25 from here on", 1, true), text)
+		assert(not string.find(text, "Then it goes", 1, true) and not string.find(text, "the whole script", 1, true), text)
+	end)
 	test("unit", "the question for an AI has the code around the problem", function()
 		local lines = {}
 		for index = 1, 100 do lines[index] = `line{index}()` end

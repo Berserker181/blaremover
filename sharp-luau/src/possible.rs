@@ -675,15 +675,26 @@ impl Value {
         if self.is_none() {
             return "nothing".into();
         }
-        if self.kinds & !NILS == ANY & !NILS && self.what == What::Open {
-            return if self.can(NILS) { "anything" } else { "anything but nil" }.into();
+        let all = [
+            (NILS, "nil"),
+            (TRUE, "true"),
+            (FALSE, "false"),
+            (NUMBER, "a number"),
+            (TEXT, "text"),
+            (TABLE, "a table"),
+            (FUNCTION, "a function"),
+            (OTHER, "an object"),
+        ];
+        let missing: Vec<&str> = all.iter().filter(|(kind, _)| !self.can(*kind)).map(|(_, name)| *name).collect();
+        if self.what == What::Open && missing.len() <= 2 {
+            return match missing.as_slice() {
+                [] => "anything".into(),
+                ["nil", "false"] => "neither nil nor false".into(),
+                _ => format!("anything but {}", missing.join(" or ")),
+            };
         }
         let mut words: Vec<String> = Vec::new();
-        let named = [(NILS, "nil"), (TRUE, "true"), (FALSE, "false")];
-        words.extend(named.iter().filter(|(kind, _)| self.can(*kind)).map(|(_, name)| (*name).to_owned()));
-        let more =
-            [(NUMBER, "a number"), (TEXT, "text"), (TABLE, "a table"), (FUNCTION, "a function"), (OTHER, "an object")];
-        for (kind, name) in more.into_iter().filter(|(kind, _)| self.can(*kind)) {
+        for (kind, name) in all.into_iter().filter(|(kind, _)| self.can(*kind)) {
             match &self.what {
                 What::Numbers(range) if kind == NUMBER => words.push(range.describe()),
                 What::Texts(texts) if kind == TEXT => {

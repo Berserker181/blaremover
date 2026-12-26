@@ -40,7 +40,7 @@ const PARTS: [(Part, &str, &[&str]); 17] = [
     (Part::Compare, "compare with the last check", &[]),
     (Part::Join, "put all scripts together", &[]),
     (Part::Connect, "follow calls between scripts", &[]),
-    (Part::Lint, "look for errors", &["broken-script", "failing-line"]),
+    (Part::Lint, "look for errors", &["broken-script", "failing-line", "dead-branch"]),
     (Part::Follow, "follow values", &[]),
     (
         Part::Players,

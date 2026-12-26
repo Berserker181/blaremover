@@ -470,6 +470,16 @@ pub const RULES: &[Rule] = &[
         todo: "Fix the line. If the game never gets there, you can delete it.",
     },
     Rule {
+        name: "dead-branch",
+        sure: Certainty::Likely,
+        since: "2.2.0",
+        on: false,
+        label: Label::Check,
+        title: "This code never runs",
+        why: "The answer to this condition is always the same, so one side of it never runs.",
+        todo: "Look at what the condition should ask. If the code isn't needed any more, you can delete it.",
+    },
+    Rule {
         name: "no-spawn",
         sure: Certainty::Sure,
         since: "0.1.0",

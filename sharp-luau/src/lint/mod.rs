@@ -14,12 +14,12 @@ use std::rc::Rc;
 
 use crate::ast::*;
 use crate::because::Because;
-use crate::budget::Steps;
+use crate::budget::{self, Steps};
 use crate::diag::{Diagnostic, LineMap, Severity, Span};
 use crate::flow::Flow;
 use crate::loops::{self, Act, Kind};
 use crate::parser::{parse, Parsed};
-use crate::possible::{Value, What, NILS};
+use crate::possible::{What, FALSE, NILS};
 use infer::Type;
 use roblox::{api, closest, Api};
 
@@ -101,6 +101,13 @@ pub fn check_errors(source: &[u8]) -> Vec<Diagnostic> {
 pub fn errors_in(source: &[u8], parsed: &Parsed) -> Vec<Diagnostic> {
     let mut found = find(source, parsed, true);
     found.retain(|d| d.severity == Severity::Error);
+    found
+}
+
+/// What a check of a game shows: the errors, and the code that never runs.
+pub fn mistakes_in(source: &[u8], parsed: &Parsed) -> Vec<Diagnostic> {
+    let mut found = find(source, parsed, true);
+    found.retain(|d| d.severity == Severity::Error || d.rule == "ImpossibleCondition");
     found
 }
 
@@ -609,7 +616,7 @@ impl<'a> Linter<'a> {
         let Some(first) = block.stats.first() else { return };
         let (cond_at, at) = (cond.span.start, first.span.start);
         let reaches = |at: u32| self.flow.paths.is_reached(at);
-        if self.only_errors || !reaches(cond_at) || reaches(at) || self.flow.is_cut_off(at) {
+        if !reaches(cond_at) || reaches(at) || self.flow.is_cut_off(at) {
             return;
         }
         // "local DEBUG = false" is a switch, and those who wrote it know what it turns off.
@@ -624,18 +631,36 @@ impl<'a> Linter<'a> {
         // The first value that says something by itself, such as 25 or "above 5".
         let mut known = None;
         cond.walk(&mut |expr| {
-            let is_exact =
-                |value: &&Value| value.is_constant() && !value.is(NILS) || matches!(value.what, What::Numbers(_));
-            let value = self.flow.value(expr).filter(is_exact);
-            known = known.take().or(match (&expr.kind, value) {
-                (ExprKind::Local(id), Some(value)) => {
-                    Some(format!("'{}' is {} here", self.name(*id), value.describe()))
+            let name = match &expr.kind {
+                ExprKind::Local(id) => self.name(*id),
+                ExprKind::Field(_, name, _) => name.clone(),
+                // "if data == nil" after "local data = load()", where load gives false if it fails.
+                ExprKind::Binary(BinOp::Eq | BinOp::Ne, a, b) if matches!(b.kind, ExprKind::Nil) => {
+                    let ExprKind::Local(id) = a.kind else { return };
+                    if known.is_none() && self.flow.value(a).is_some_and(|value| !value.can(NILS) && value.can(FALSE)) {
+                        known = Some(format!("'{}' can be false here, but never nil", self.name(id)));
+                    }
+                    return;
                 }
-                (ExprKind::Field(_, name, _), Some(value)) => Some(format!("'{name}' is {} here", value.describe())),
-                _ => None,
-            });
+                _ => return,
+            };
+            let Some(value) = self.flow.value(expr) else { return };
+            if known.is_none()
+                && (value.is_constant() || value.is(NILS | FALSE) || matches!(value.what, What::Numbers(_)))
+            {
+                known = Some(format!("'{name}' is {} here", value.describe()));
+            }
         });
-        let because = self.because.get_or_init(|| Because::new(self.parsed)).of(cond);
+        // A game has many checks that aren't needed right now, such as "if not part then return end" where every call
+        // gives a part. They are there to be safe. What can only be one certain value is another matter.
+        if self.only_errors && known.is_none() {
+            return;
+        }
+        let because = self.because.get_or_init(|| Because::new(self.parsed));
+        if self.only_errors && !because.is_by_itself(cond) {
+            return;
+        }
+        let because = because.of(cond);
         let message = match (known, answer) {
             (Some(known), true) => format!("{known}, so this can't be true, and the code below it never runs"),
             (Some(known), false) => format!("{known}, so this is always true, and the code after 'else' never runs"),

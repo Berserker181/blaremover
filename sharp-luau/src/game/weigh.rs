@@ -132,10 +132,10 @@ weigh!(Def<'_> { params } method);
 weigh!(Heard<'_> { params, call });
 weigh!(links::Learned<'_> { module, patched, heard, mentioned } hears_any);
 weigh!(Learned<'_> { file, protected, handed, before, dispatch, links } closes);
-weigh!(Place { code } script, line);
+weigh!(Place { code, says } script, line);
 weigh!(Edit { text, old } start, end, line);
 weigh!(Finding { why, todo, place, note, path, edits } rule);
-weigh!(Mistake { message } line, rule);
+weigh!(Mistake { message, because } line, rule);
 
 impl Weigh for How<'_> {
     fn inside(&self, seen: &mut Seen) -> usize {

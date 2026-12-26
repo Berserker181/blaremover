@@ -112,3 +112,7 @@ vesteria	failing-line	note~always nil	wrong	check not seen	only runs when it is 
 vesteria	failing-line	*	right		nothing sets this name
 nostalgia-zone	unprotected-save	Server.Resources.PlayerDataStore:545	right		no pcall around it, and an error here ends the save
 nostalgia-zone	unprotected-save	Server.Resources.PlayerDataStore:648	right		no pcall around it or around who calls it
+adonis	dead-branch	*	right		nothing gives this variable a value
+react-lua	dead-branch	*	right		the pcall that set it was taken out
+vesteria	dead-branch	src.ServerScriptService.contents.manager_guild:*	right		the function gives false, and the check asks for nil
+vesteria	dead-branch	*	right		nothing gives it a value, or only a line in a comment does
