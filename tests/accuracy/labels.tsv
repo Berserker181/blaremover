@@ -7,6 +7,15 @@
 #   cause of a false alarm: check not seen, name guess, wrong side, wrong module, value replaced, library or other
 #   note
 # A label only counts for findings that somebody has seen: those are in judged.tsv.
+barish-bash	failing-line	tests.config_test:36	wrong	other	a test tool puts Config in front of this text
+barish-bash	failing-line	tests.config_test:*	unsure		the same as line 36, 127 times more, which would count one thing again and again
+barish-bash	unfiltered-text	src.server.DataService:653	wrong	check not seen	only the name of an achievement that the player has comes through
+barish-bash	unfiltered-text	src.server.MapService:109	wrong	check not seen	only one of the maps to vote for comes through
+barish-bash	unfiltered-text	src.server.ShopService:*	wrong	check not seen	only an item that the player owns comes through
+bocchi-upgrade-tree	unheard-remote	*	right		no script listens to DamageEvent
+karma	broken-script	*	right		the first loop of startFolder is never closed
+karma	unfiltered-text	*	wrong	check not seen	only a dialogue that the server waits for comes through
+paintball-insanity	unfiltered-text	*	wrong	check not seen	only names that the game has come through: maps, items, drills
 ability-codex	feb-2027	src.server.specs.Gerson:28	wrong	other	the joint of the game's own hammer, which stays
 hotshot	feb-2027	src.ReplicatedStorage.Modules.Utils.Scaler:36	unsure		nothing says which models it is for
 hotshot	client-delete	*	wrong	value replaced	deletes a chat channel that the server just made

@@ -454,7 +454,7 @@
 		"repo": "Devon-ODell/paintball-insanity",
 		"commit": "a40bb82027e7522a17053a78511a5beadb9ca27a",
 		"licence": "Apache-2.0",
-		"set": "reserved",
+		"set": "open",
 		"about": "game: a shooter with paint",
 		"scripts": 184,
 		"sha256": "8579b5ff61f8c96296f748c38177ac9c4868f1206fd6c7b47965b569aace5621"
@@ -464,7 +464,7 @@
 		"repo": "evilbocchi/bocchi-upgrade-tree",
 		"commit": "b623927ebe50d876c4c048aad9f217e3617348f9",
 		"licence": "MIT",
-		"set": "reserved",
+		"set": "open",
 		"about": "game: upgrades in a tree",
 		"scripts": 159,
 		"sha256": "e0d51fe31782f604d4e1811196fbefdaa5223f0e28eb1224d6f02d3b6eb860c4"
@@ -474,7 +474,7 @@
 		"repo": "sstangkh73/Karma",
 		"commit": "dd2a6e1ee6a569b1c8944dd5b1baf80eda5eece8",
 		"licence": "MIT",
-		"set": "reserved",
+		"set": "open",
 		"about": "game: horror",
 		"scripts": 56,
 		"sha256": "d9a8254598e9bd9919bd4757702bfc6a73735f412c5599c53f351705ff4dbc98"
@@ -484,7 +484,7 @@
 		"repo": "ThatRandomMaker/Roblox-Minigolf",
 		"commit": "c5a057f03a60ceb8d8875bc4827ef98a30e99808",
 		"licence": "Apache-2.0",
-		"set": "reserved",
+		"set": "open",
 		"about": "game: minigolf",
 		"scripts": 53,
 		"sha256": "992e2f9df86c5a301ab06df1406147b124eaba64ba7459458e4782bf9a9b77d7"
@@ -494,9 +494,59 @@
 		"repo": "wolwisher/barish-bash",
 		"commit": "0e9fe307fd520198bc786c25c381791b5cd564ab",
 		"licence": "MIT",
-		"set": "reserved",
+		"set": "open",
 		"about": "game: surviving a flood",
 		"scripts": 65,
 		"sha256": "e4836fcce5cc3429a15b0c6ff41ee972f59d373475fad5b7a4595fea023894a8"
+	},
+	{
+		"name": "cat-cafe-rng",
+		"repo": "bbdll/cat-cafe-rng",
+		"commit": "8f289a30dc397096dbf3287c3ab988c17f73996a",
+		"licence": "MIT",
+		"set": "reserved",
+		"about": "game: collecting cats",
+		"scripts": 142,
+		"sha256": "a3fe9f689ed1cdd49ed66e9dede0dede07bd0633c1b16e6b16238b8630433050"
+	},
+	{
+		"name": "mexican-kitchen",
+		"repo": "tylerduzcode/Mexican-Kitchen",
+		"commit": "f2c8b68995dc38aa2bca2ea208f6fb8f846d2168",
+		"licence": "MIT",
+		"set": "reserved",
+		"about": "game: a kitchen",
+		"scripts": 25,
+		"sha256": "6de5a808e533384cbd8c4cea7e1006319bd64084531819914971b1d6846d665c"
+	},
+	{
+		"name": "riftbound",
+		"repo": "diegodella1/riftbound-roblox",
+		"commit": "58a41a5eb199c70f9a5f597dba1c2b1a17237fe0",
+		"licence": "MIT",
+		"set": "reserved",
+		"about": "game: defence with traps",
+		"scripts": 32,
+		"sha256": "279d0b6e9c82e37f080e2bb581ba1c4c9b6424e494d8dc208afef03f88032214"
+	},
+	{
+		"name": "steal-a-peptide",
+		"repo": "rgosmano/steal-a-peptide",
+		"commit": "85181408ff56c3755a304f61bb6eca116fdb1469",
+		"licence": "MIT",
+		"set": "reserved",
+		"about": "game: stealing from bases",
+		"scripts": 73,
+		"sha256": "d39a669248fca7eb184a4d4bfb1ba5dd47eeaacbb809ba727d054ff7f6729653"
+	},
+	{
+		"name": "tame-pets",
+		"repo": "Ar7ti/throw-treats-tame-pets",
+		"commit": "042e6c63d0c34077db1c4f73a1acfd74dbd71009",
+		"licence": "MIT",
+		"set": "reserved",
+		"about": "game: collecting pets",
+		"scripts": 444,
+		"sha256": "31d6e36e6f3a1d83771202be0b1150f6ac13f60ca43e0412b24fcc359010c05f"
 	}
 ]
