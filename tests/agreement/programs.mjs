@@ -300,7 +300,25 @@ class Programmer extends Maker {
 			[2, () => this.buffer()],
 			[1, () => this.memory()],
 			[1, () => this.debug()],
+			[1, () => this.fixed()],
 		]);
+	}
+
+	/**
+	 * Variables that never change, in an operation on several lines. Luau can write their values in, and that decides which line an error names.
+	 * No table is written there, because edges.known.txt has a difference for that.
+	 */
+	fixed() {
+		const { random } = this;
+		const names = ["c", "d", "e"].slice(0, 1 + random.below(3));
+		const one = () => random.pick(["nil", "nil", "1", "2", "\"x\"", "true", "1 + 1", "V(\"v\", 1)", "V(\"v\", {})"]);
+		const values = Array.from({ length: Math.max(1, names.length - random.below(2) + random.below(2)) }, one);
+		const change = random.chance(0.25) ? `${random.pick(names)} = ${one()} ` : "";
+		const operand = () => random.pick([...names, ...names, "1", "nil", "(\nc)", "-c", "c.x", "c[\nc]", "not\nc", "(if c\nthen c\nelse 1)", "`{\nc}`"]);
+		const parts = [operand()];
+		for (let left = 1 + random.below(3); left > 0; left--) parts.push(random.pick(["+", "-", "*", "/", "%", "^", "//", "..", "<", "<=", "==", "and", "or"]), operand());
+		const lines = parts.map((part) => part + (random.chance(0.6) ? "\n" : " ")).join("");
+		return this.statement("line of an error", `L("${this.event()}", pcall(function() local ${names.join(", ")} = ${values.join(", ")} ${change}return ${lines} end))`);
 	}
 
 	coroutine(size) {
@@ -479,7 +497,7 @@ class Programmer extends Maker {
 		const whole = `string.gsub(buffer.tostring(${buffer}), ".", function(c) return string.format("%02x", string.byte(c)) end)`;
 		const write = type();
 		return this.choose([
-			[6, () => this.statement(`buffer.write${write}`, `L("${this.event()}", pcall(buffer.write${write}, ${buffer}`, place(), ", ", write[0] === "f" ? this.count() : random.chance(0.9) ? this.whole() : this.value(0), "))")],
+			[6, () => this.statement(`buffer.write${write}`, `L("${this.event()}", pcall(buffer.write${write}, ${buffer}`, place(), ", ", write[0] === "f" ? this.count() : random.chance(0.9) ? this.whole() : random.pick(["\"7\"", "\"x\"", "nil", "{}", "1.5", "true"]), "))")],
 			[5, () => {
 				const read = type();
 				return this.statement(`buffer.read${read}`, `L("${this.event()}", pcall(buffer.read${read}, ${buffer}`, place(), "))");

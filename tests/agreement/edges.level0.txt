@@ -132,13 +132,15 @@ order: a function changes the object of a method call	4	true	string 6 second	num
 order: arguments, lists and texts are read one after the other	10	true	number 4008000000000000 3	number 4010000000000000 4	number 4010000000000000 4	number 4014000000000000 5	string 3 566	number 3ff0000000000000 1	number 4000000000000000 2	number 4000000000000000 2	number 4008000000000000 3	|
 order: a function changes a variable of a several-part assignment	6	true	number 404a000000000000 52	number 4053400000000000 77	number 3ff0000000000000 1	number 4059800000000000 102	number 4053400000000000 77	|
 line: parts of an operation on several lines	9	true	string 3 331	string 3 332	string 3 334	string 3 335	string 3 337	string 3 338	string 3 339	string 3 340	|
-line: calls on several lines	6	true	string 3 346	string 3 347	string 3 349	string 3 350	string 3 354	|
-line: assignments and loops on several lines	7	true	string 3 359	string 3 362	string 3 362	string 3 364	string 3 365	string 3 366	|
-for: which wrong value is named	4	true	string 74 ./edges.luau:368: invalid 'for' initial value (number expected, got table)	string 67 ./edges.luau:368: invalid 'for' limit (number expected, got string)	string 65 ./edges.luau:368: invalid 'for' step (number expected, got table)	|
-coroutine.wrap: an error that is a number	4	true	false	false	string 19 ./edges.luau:369: 5	|
+line: a variable that never changes in an operation on several lines	21	true	string 3 345	string 3 346	string 3 347	string 3 350	string 3 350	string 3 351	string 3 353	string 3 354	string 3 355	string 3 355	string 3 357	string 3 359	string 3 360	string 3 361	string 3 362	string 3 365	string 3 365	string 3 369	string 3 373	string 3 376	|
+line: a table that never leaves its function	2	true	string 3 382	|
+line: calls on several lines	6	true	string 3 389	string 3 390	string 3 392	string 3 393	string 3 397	|
+line: assignments and loops on several lines	7	true	string 3 402	string 3 405	string 3 405	string 3 407	string 3 408	string 3 409	|
+for: which wrong value is named	4	true	string 74 ./edges.luau:411: invalid 'for' initial value (number expected, got table)	string 67 ./edges.luau:411: invalid 'for' limit (number expected, got string)	string 65 ./edges.luau:411: invalid 'for' step (number expected, got table)	|
+coroutine.wrap: an error that is a number	4	true	false	false	string 19 ./edges.luau:412: 5	|
 coroutine.finally: errors without a place	3	true	false	string 45 cannot register a finalizer on dead coroutine	|
 coroutine.finally: a callback that yields	10	true	string 11 from second	string 8 finished	string 6 result	number 401c000000000000 7	string 10 from first	string 8 finished	string 6 result	number 4010000000000000 4	string 17 one; first 3; two	|
-coroutine.finally: callbacks of close, and which coroutine they run in	7	true	true	nil	true	string 4 dead	false	string 26 ./edges.luau:396: callback	|dead
+coroutine.finally: callbacks of close, and which coroutine they run in	7	true	true	nil	true	string 4 dead	false	string 26 ./edges.luau:439: callback	|dead
 coroutine.finally: many callbacks of the library	3	true	true	number 3ff0000000000000 1	|
 xpcall: which missing argument is named	3	true	false	string 51 missing argument #2 to 'xpcall' (function expected)	|
 bit32: the distance is checked before the number	4	true	false	false	string 62 invalid argument #2 to 'lrotate' (number expected, got string)	|
@@ -148,8 +150,9 @@ call with 253 arguments, which takes 254 registers	2	true	number 406fa0000000000
 150 variables and a call with 104 arguments	4	true	number 405a000000000000 104	number 3ff0000000000000 1	nil	|
 ipairs: only what is in the table itself	8	true	number 0000000000000000 0	number 4000000000000000 2	nil	number 0000000000000000 0	false	false	string 49 invalid argument #2 (number expected, got string)	|1 2
 __len: what it is called with	2	true	number 4000000000000000 2	|
+bit32 and buffer: a number outside of 64 bits	4	true	number 0000000000000000 0	number 0000000000000000 0	number 0000000000000000 0	|
 buffer.create: a size that is too large	3	true	false	string 77 memory allocation error: buffer too big (exceeds maximum of 1073741824 bytes)	|
 functions without a name	5	true	string 16 <><><><><next><>	false	false	string 48 invalid argument #1 (string expected, got table)	|
-line: debug.traceback and debug.info	3	true	number 407b500000000000 437	string 63 x\010./edges.luau:442\010./edges.luau:96 function C\010./edges.luau:433\010	|
+line: debug.traceback and debug.info	3	true	number 407e500000000000 485	string 63 x\010./edges.luau:490\010./edges.luau:96 function C\010./edges.luau:481\010	|
 debug.traceback: a message with a zero byte	2	true	string 1 a	|
 a table with minus zero as a key, after zero was set to nil	4	true	number 8000000000000000 -0	number 0000000000000000 0	number 3ff0000000000000 1	|

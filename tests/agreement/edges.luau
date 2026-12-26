@@ -240,6 +240,49 @@ C("line: parts of an operation on several lines", function()
 		t] end), line(function() return t
 		< n end)
 end)
+C("line: a variable that never changes in an operation on several lines", function()
+	local function line(body) return (select(2, pcall(body)) :: string):match(":(%d+):") end
+	return line(function() local a: any = nil return 1
+		+ 2
+		+ a end), line(function() local a: any, n = nil, 1 return n
+		+ a end), line(function() local a: any = nil return 1
+		- (
+			a) end), line(function() local a: any = "x" return a
+		+ 1 end), line(function() local a: any, n = nil, 1 return n
+		< a end), line(function() local a: any = nil return -
+		a end), line(function() local a: any = nil return "x"
+		.. a end), line(function() local a: any = nil return a
+		.b end), line(function() local a: any, t = nil, {} :: any t[
+		a] = 1 end), line(function() local a: any = nil a.x
+		= a end), line(function() local n: any = 1 n
+		.x
+		.y = n end), line(function() for _ = 1,
+		2 do local a: any = nil local _ = {} < 1
+		+ a end end), line(function() local n, a: any = 1 n = 2 return n
+		+ a end), line(function() local n, a: any = 1 return n
+		+ a end), line(function() local a: any = nil, 1 return 1
+		+ a end), line(function() local a: any = nil return a
+		.. (
+			a) end), line(function() local b, c = 1 c = {} return b
+		and b
+		<= c or 1 end), line(function() local b = {} return (
+		b)
+		== 1
+		< b end), line(function() local b = {} :: any return 1
+		+ (if b
+		then b
+		else 1) end), line(function() local b = nil :: any b = nil return 1
+		+ (if b
+		then 1
+		else b) end)
+end)
+C("line: a table that never leaves its function", function()
+	return (select(2, pcall(function() local t = {} return 1
+		== (if t
+		then t
+		else 1)
+		< t end)) :: string):match(":(%d+):")
+end)
 C("line: calls on several lines", function()
 	local t: any = {}
 	local function line(body) return (select(2, pcall(body)) :: string):match(":(%d+):") end
@@ -325,6 +368,11 @@ C("ipairs: only what is in the table itself", function()
 	return start, step(t, 1), step(t, 2), select("#", step(t, 2)), pcall(ipairs :: any, newproxy()), pcall(step :: any, 1, "x")
 end)
 C("__len: what it is called with", function() return #(setmetatable({}, { __len = function(...) return select("#", ...) end }) :: any) end)
+C("bit32 and buffer: a number outside of 64 bits", function()
+	local bytes = buffer.create(4)
+	buffer.writeu32(bytes, 0, 1e21)
+	return buffer.readu32(bytes, 0), bit32.bor(1e21), bit32.bor(-1e21)
+end)
 C("buffer.create: a size that is too large", function() return pcall(buffer.create, 2 ^ 30 + 1) end)
 C("functions without a name", function()
 	local names = {}

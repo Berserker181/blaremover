@@ -3,7 +3,7 @@
 //! Locals live in registers. One that a nested function captures and that is
 //! also reassigned lives in a shared cell instead; other captures are copied.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::ast::*;
@@ -25,6 +25,7 @@ pub fn compile(ast: &Ast, source: Rc<Source>, heap: &mut Heap, optimize: bool) -
         locals: &ast.locals,
         homes: vec![(usize::MAX, 0); ast.locals.len()],
         known: HashMap::new(),
+        written_in: HashSet::new(),
         optimize,
         functions: Vec::new(),
         source,
@@ -52,6 +53,7 @@ pub(crate) fn compile_piece(
         locals,
         homes: vec![(usize::MAX, 0); locals.len()],
         known: HashMap::new(),
+        written_in: HashSet::new(),
         optimize: true,
         functions: vec![FunctionState::default()],
         source: source.clone(),
@@ -139,6 +141,8 @@ struct Compiler<'a> {
     homes: Vec<(usize, u8)>,
     /// Locals that never change and whose value is known already. Empty without `optimize`.
     known: HashMap<LocalId, Known>,
+    /// Those that Luau has in no register. It writes the value wherever one is used.
+    written_in: HashSet<LocalId>,
     optimize: bool,
     functions: Vec<FunctionState>,
     source: Rc<Source>,
@@ -408,6 +412,9 @@ impl Compiler<'_> {
                         self.known.extend(value.map(|value| (*var, value)));
                     }
                 }
+                if values.len() <= vars.len() && vars.iter().all(|var| self.known.contains_key(var)) {
+                    self.written_in.extend(vars);
+                }
             }
             StatKind::LocalFunction { var, func } => {
                 let register = self.allocate(1)?;
@@ -459,7 +466,7 @@ impl Compiler<'_> {
                 self.unscoped_block(body)?;
                 let test = self.here();
                 self.go_to(cond.span.start);
-                let exits = self.branch(cond, true)?;
+                let exits = self.branch(cond, true, None)?;
                 self.f().top = top;
                 self.end_loop(start, test, exits);
             }
@@ -947,6 +954,14 @@ impl Compiler<'_> {
         })
     }
 
+    /// Whether a value that Luau's compiler knows counts as true.
+    fn known_truth(&self, expr: &Expr) -> Option<bool> {
+        if !self.optimize {
+            return None;
+        }
+        self.known(expr).map(|value| !matches!(value, Known::Nil | Known::Bool(false)))
+    }
+
     fn known_number(&self, expr: &Expr) -> Option<f64> {
         match self.known(expr) {
             Some(Known::Number(n)) if self.optimize => Some(n),
@@ -965,6 +980,10 @@ impl Compiler<'_> {
     /// Like `any`, for a value that isn't used at once: whatever the code in between changes, it changes too.
     fn operand(&mut self, expr: &Expr) -> Res<Operand> {
         if let ExprKind::Local(id) = expr.ungrouped().kind {
+            if self.written_in.contains(&id) {
+                // The value is loaded on this line.
+                self.line_from = expr.span.start;
+            }
             match self.place(id)? {
                 Place::Register(register) => return Ok(Operand { register, cell: None }),
                 Place::Cell(cell) => return Ok(Operand { register: self.allocate(1)?, cell: Some(cell) }),
@@ -1027,7 +1046,11 @@ impl Compiler<'_> {
         self.go_to(expr.span.start);
         let has_parts = matches!(
             expr.kind,
-            ExprKind::Unary(..) | ExprKind::Binary(..) | ExprKind::IfElse(_) | ExprKind::Interp(..)
+            ExprKind::Group(_)
+                | ExprKind::Unary(..)
+                | ExprKind::Binary(..)
+                | ExprKind::IfElse(_)
+                | ExprKind::Interp(..)
         );
         if let Some(known) = if has_parts && self.optimize { self.known(expr) } else { None } {
             let op = match known {
@@ -1117,17 +1140,25 @@ impl Compiler<'_> {
             }
             ExprKind::Binary(op, left, right) => match op {
                 BinOp::And | BinOp::Or => {
-                    self.expr_to(left, dst)?;
-                    let jump = self.emit(if *op == BinOp::And {
-                        Op::JumpIfNot { a: dst, to: 0 }
+                    let when = *op == BinOp::Or;
+                    if let Some(left) = self.known_truth(left) {
+                        // The other case is a known value as a whole.
+                        debug_assert_ne!(left, when);
+                        self.expr_to(right, dst)?;
                     } else {
-                        Op::JumpIf { a: dst, to: 0 }
-                    });
-                    self.expr_to(right, dst)?;
-                    self.patch_here(vec![jump]);
+                        let is_part =
+                            !is_condition(left) && (self.is_in_register(right) || self.known_truth(right).is_some());
+                        let jumps = self.branch(left, when, Some(dst))?;
+                        let line_from = self.line_from;
+                        self.expr_to(right, dst)?;
+                        if is_part {
+                            self.line_from = line_from;
+                        }
+                        self.patch_here(jumps);
+                    }
                 }
                 BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                    let yes = self.branch(expr, true)?;
+                    let yes = self.branch(expr, true, None)?;
                     self.emit(Op::LoadBool { a: dst, value: false });
                     let end = self.emit(Op::Jump { to: 0 });
                     self.patch_here(yes);
@@ -1151,12 +1182,26 @@ impl Compiler<'_> {
             },
             ExprKind::IfElse(parts) => {
                 let [cond, yes, no] = &**parts;
-                let skip = self.condition(cond)?;
-                self.expr_to(yes, dst)?;
-                let end = self.emit(Op::Jump { to: 0 });
-                self.patch_here(skip);
-                self.expr_to(no, dst)?;
-                self.patch_here(vec![end]);
+                if let Some(cond) = self.known_truth(cond) {
+                    self.expr_to(if cond { yes } else { no }, dst)?;
+                } else {
+                    let line_from = self.line_from;
+                    let skip = self.condition(cond)?;
+                    self.expr_to(yes, dst)?;
+                    let end = self.emit(Op::Jump { to: 0 });
+                    self.patch_here(skip);
+                    self.expr_to(no, dst)?;
+                    self.patch_here(vec![end]);
+                    // Luau makes "x or y" out of "if x then x else y", and "x and y" out of "if x then y else x".
+                    let is_cheap = |other: &Expr| self.is_in_register(other) || self.known_truth(other).is_some();
+                    let is_cond = |other: &Expr| match (&cond.ungrouped().kind, &other.ungrouped().kind) {
+                        (ExprKind::Local(a), ExprKind::Local(b)) => a == b && self.is_in_register(cond),
+                        _ => false,
+                    };
+                    if is_cond(yes) && is_cheap(no) || is_cond(no) && is_cheap(yes) {
+                        self.line_from = line_from;
+                    }
+                }
             }
             ExprKind::Interp(strings, values) => {
                 let first = self.top() as u8;
@@ -1334,7 +1379,7 @@ impl Compiler<'_> {
     /// Jumps away if the condition isn't true. A local that it makes keeps its register, so the caller has to
     /// put back `top` after the code that can use it.
     fn condition(&mut self, expr: &Expr) -> Res<Vec<usize>> {
-        let ExprKind::Let(id, value) = &expr.kind else { return self.branch(expr, false) };
+        let ExprKind::Let(id, value) = &expr.kind else { return self.branch(expr, false, None) };
         let a = self.allocate(1)?;
         self.expr_to(value, a)?;
         let jump = self.emit(Op::JumpIfNot { a, to: 0 });
@@ -1342,30 +1387,32 @@ impl Compiler<'_> {
         Ok(vec![jump])
     }
 
-    /// Emits jumps that are taken when the truth of `expr` equals `when`.
-    fn branch(&mut self, expr: &Expr, when: bool) -> Res<Vec<usize>> {
+    /// Emits jumps that are taken when the truth of `expr` equals `when`. If they are, the value is in `target`.
+    /// The lines of errors depend on the order of the parts here, so it is that of Luau's compiler.
+    fn branch(&mut self, expr: &Expr, when: bool, target: Option<u8>) -> Res<Vec<usize>> {
+        if let Some(truth) = self.known_truth(expr) {
+            if truth != when {
+                return Ok(Vec::new());
+            }
+            if let Some(target) = target {
+                self.expr_to(expr, target)?;
+            }
+            return Ok(vec![self.emit(Op::Jump { to: 0 })]);
+        }
         let top = self.top();
         let jumps = match &expr.kind {
-            ExprKind::Group(inner) => self.branch(inner, when)?,
-            ExprKind::Unary(UnOp::Not, inner) => self.branch(inner, !when)?,
-            ExprKind::Bool(_) | ExprKind::Nil | ExprKind::Number(_) | ExprKind::Str(_) => {
-                let truth = !matches!(expr.kind, ExprKind::Nil | ExprKind::Bool(false));
-                if truth == when {
-                    vec![self.emit(Op::Jump { to: 0 })]
-                } else {
-                    Vec::new()
-                }
-            }
+            ExprKind::Group(inner) => self.branch(inner, when, target)?,
+            ExprKind::Unary(UnOp::Not, inner) if target.is_none() => self.branch(inner, !when, None)?,
             ExprKind::Binary(op @ (BinOp::And | BinOp::Or), left, right) => {
                 // The value that decides the result without the right side.
                 let decisive = *op == BinOp::Or;
                 if decisive == when {
-                    let mut jumps = self.branch(left, when)?;
-                    jumps.extend(self.branch(right, when)?);
+                    let mut jumps = self.branch(left, when, target)?;
+                    jumps.extend(self.branch(right, when, target)?);
                     jumps
                 } else {
-                    let skip = self.branch(left, decisive)?;
-                    let jumps = self.branch(right, when)?;
+                    let skip = self.branch(left, decisive, None)?;
+                    let jumps = self.branch(right, when, target)?;
                     self.patch_here(skip);
                     jumps
                 }
@@ -1375,7 +1422,15 @@ impl Compiler<'_> {
                 left,
                 right,
             ) => {
-                let (l, r) = (self.operand(left)?, self.operand(right)?);
+                if let Some(target) = target {
+                    self.emit(Op::LoadBool { a: target, value: when });
+                }
+                // A known value is a part of the instruction that compares.
+                let is_equality = matches!(op, BinOp::Eq | BinOp::Ne);
+                let is_right_part = is_equality && self.known_truth(right).is_some();
+                let is_left_part = is_equality && !is_right_part && self.known_truth(left).is_some();
+                let l = self.compared(left, is_left_part)?;
+                let r = self.compared(right, is_right_part)?;
                 let (l, r) = (self.fetch(l), self.fetch(r));
                 let (cmp, a, b) = match (op, when) {
                     (BinOp::Eq, true) | (BinOp::Ne, false) => (Cmp::Eq, l, r),
@@ -1393,12 +1448,33 @@ impl Compiler<'_> {
                 vec![self.emit(Op::Compare { op: cmp, a, b, to: 0 })]
             }
             _ => {
-                let a = self.any(expr)?;
+                let a = match target {
+                    Some(target) => {
+                        self.expr_to(expr, target)?;
+                        target
+                    }
+                    None => self.any(expr)?,
+                };
                 vec![self.emit(if when { Op::JumpIf { a, to: 0 } } else { Op::JumpIfNot { a, to: 0 } })]
             }
         };
         self.f().top = top;
         Ok(jumps)
+    }
+
+    fn compared(&mut self, expr: &Expr, is_part: bool) -> Res<Operand> {
+        let line_from = self.line_from;
+        let operand = self.operand(expr)?;
+        if is_part {
+            self.line_from = line_from;
+        }
+        Ok(operand)
+    }
+
+    /// Whether this is a variable of the running function that Luau has in a register.
+    fn is_in_register(&self, expr: &Expr) -> bool {
+        let ExprKind::Local(id) = expr.ungrouped().kind else { return false };
+        self.homes[id].0 == self.functions.len() - 1 && !self.written_in.contains(&id)
     }
 }
 
@@ -1439,6 +1515,17 @@ fn focus(expr: &Expr) -> Span {
 
 /// Whether the expression writes its destination only in its last step, after
 /// reading every operand.
+/// Whether the truth of this is found by jumps, without a value.
+fn is_condition(expr: &Expr) -> bool {
+    matches!(
+        expr.ungrouped().kind,
+        ExprKind::Binary(
+            BinOp::And | BinOp::Or | BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge,
+            ..
+        )
+    )
+}
+
 fn is_single_step(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Group(inner) => is_single_step(inner),
