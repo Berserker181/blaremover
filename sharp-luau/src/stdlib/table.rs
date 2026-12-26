@@ -35,13 +35,14 @@ pub(super) fn install(vm: &mut Vm) {
 
 fn check_writable(vm: &mut Vm, table: TableId) -> Res<()> {
     if vm.heap.tables.get(table).readonly {
+        vm.doubt(crate::vm::Doubt::Unsure);
         return Err(vm.engine_error("attempt to modify a readonly table"));
     }
     Ok(())
 }
 
-fn length(vm: &Vm, table: TableId) -> usize {
-    vm.heap.tables.get(table).len()
+fn length(vm: &mut Vm, table: TableId) -> usize {
+    vm.list_length(table)
 }
 
 fn at(vm: &Vm, table: TableId, index: i64) -> Value {
@@ -54,7 +55,8 @@ fn put(vm: &mut Vm, table: TableId, index: i64, value: Value) {
 
 fn getn(vm: &mut Vm, args: Args) -> Res<()> {
     let table = vm.check_table(args, 0)?;
-    vm.ret_number(length(vm, table) as f64);
+    let count = length(vm, table);
+    vm.ret_number(count as f64);
     Ok(())
 }
 
@@ -230,7 +232,8 @@ fn concat(vm: &mut Vm, args: Args) -> Res<()> {
     let separator = vm.opt_str(args, 1)?;
     let table = vm.check_table(args, 0)?;
     let first = i64::from(vm.opt_int(args, 2, 1)?);
-    let last = i64::from(vm.opt_int(args, 3, length(vm, table) as i32)?);
+    let count = length(vm, table) as i32;
+    let last = i64::from(vm.opt_int(args, 3, count)?);
     let mut out = Vec::new();
     for index in first..=last {
         match at(vm, table, index) {
@@ -263,7 +266,8 @@ fn pack(vm: &mut Vm, args: Args) -> Res<()> {
 pub(super) fn unpack(vm: &mut Vm, args: Args) -> Res<()> {
     let table = vm.check_table(args, 0)?;
     let first = i64::from(vm.opt_int(args, 1, 1)?);
-    let last = i64::from(vm.opt_int(args, 2, length(vm, table) as i32)?);
+    let count = length(vm, table) as i32;
+    let last = i64::from(vm.opt_int(args, 2, count)?);
     if !vm.can_return(last - first + 1) {
         return Err(vm.error("too many results to unpack"));
     }

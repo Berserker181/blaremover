@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use super::Linter;
 use crate::ast::*;
+use crate::because::Reason;
 use crate::diag::Span;
 use crate::possible::*;
 
@@ -140,7 +141,10 @@ impl Linter<'_> {
                 ty => ty,
             },
             ExprKind::Index(..) => self.type_here(expr),
-            ExprKind::Call(call) => self.infer_call(call),
+            ExprKind::Call(call) => match self.infer_call(call) {
+                Type::Unknown => self.type_here(expr),
+                ty => ty,
+            },
             ExprKind::Unary(UnOp::Not, _) => Type::Bool,
             ExprKind::Unary(UnOp::Len, _) => Type::Number,
             ExprKind::Unary(UnOp::Neg, inner) if self.infer(inner) == Type::Number => Type::Number,
@@ -269,6 +273,26 @@ impl Linter<'_> {
 
     /// Reports operators that always fail on their operands.
     pub(super) fn operands(&mut self, op: BinOp, a: &Expr, b: &Expr, span: Span) {
+        let before = self.found.len();
+        self.look_at_operands(op, a, b, span);
+        let can_fail = !matches!(op, BinOp::And | BinOp::Or | BinOp::Eq | BinOp::Ne);
+        if self.found.len() == before || !can_fail {
+            return;
+        }
+        // The interpreter has the last word, if it knows both sides.
+        match self.flow.try_out(op, a, b) {
+            Some(Some(says)) => {
+                let last = self.found.last_mut().expect("there is a new one");
+                if !last.because.is_empty() {
+                    last.because.push(Reason { at: last.span.start, says: format!("Luau stops here: {says}") });
+                }
+            }
+            Some(None) => self.found.truncate(before),
+            None => {}
+        }
+    }
+
+    fn look_at_operands(&mut self, op: BinOp, a: &Expr, b: &Expr, span: Span) {
         let types = [self.infer(a), self.infer(b)];
         let sides = [(types[0], a), (types[1], b)];
         match op {

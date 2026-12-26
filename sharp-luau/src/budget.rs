@@ -6,8 +6,10 @@
 use std::cell::{Cell, RefCell};
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
+
+use crate::room::{Counts, Mode};
 
 /// The limits of one check. Without any, it takes as long as it takes.
 #[derive(Debug)]
@@ -19,15 +21,33 @@ pub struct Budget {
     pub steps: u64,
     /// How many bytes may be kept for the next check, roughly. With more, the next check does everything again.
     pub memory: usize,
+    /// How much the interpreter may help.
+    pub mode: Mode,
+    /// What it did.
+    counts: Mutex<Counts>,
 }
 
 impl Default for Budget {
     fn default() -> Self {
-        Self { cancelled: AtomicBool::new(false), until: None, steps: u64::MAX, memory: usize::MAX }
+        Self {
+            cancelled: AtomicBool::new(false),
+            until: None,
+            steps: u64::MAX,
+            memory: usize::MAX,
+            mode: Mode::default(),
+            counts: Mutex::default(),
+        }
     }
 }
 
 impl Budget {
+    pub fn with_mode(mode: Mode) -> Self {
+        Self { mode, ..Self::default() }
+    }
+    /// What the interpreter did for all checks with this budget so far.
+    pub fn counts(&self) -> Counts {
+        *self.counts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
     /// Stops the check, for example because the game changed again.
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed);
@@ -86,6 +106,25 @@ pub fn tick() {
 /// count: each of them may take a while in a script with tens of thousands of lines.
 pub fn between() {
     look();
+}
+
+/// How much the interpreter may help the check that runs now.
+pub fn mode() -> Mode {
+    BUDGET.with_borrow(|budget| budget.as_ref().map_or(Mode::default(), |budget| budget.mode))
+}
+
+/// Tells the check what the interpreter did for a script.
+pub fn note(counts: &Counts) {
+    BUDGET.with_borrow(|budget| {
+        if let Some(budget) = budget {
+            budget.counts.lock().unwrap_or_else(PoisonError::into_inner).add(counts);
+        }
+    });
+}
+
+/// Whether the check should end, for whoever can't end right here.
+pub fn is_over() -> bool {
+    over().is_some()
 }
 
 /// Counts the small steps of one reader or walker, and tells the check about many at once: a value that belongs to a

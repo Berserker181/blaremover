@@ -12,5 +12,4 @@ validation/modular-farming	unfiltered-text	ServerScriptService.Data:15	missed
 validation/oop-inventory	wrong-call	ServerScriptService.Backpacks:25	missed
 validation/oop-inventory	missing-function	ServerScriptService.Backpacks:34	missed
 validation/procedural-terrain	failing-line	ServerScriptService.Terrain.Count:2	missed
-validation/procedural-terrain	failing-line	ServerScriptService.Terrain.Count:3	missed
 validation/shop-marketplace	client-amount	ServerScriptService.Market:36	false alarm

@@ -10,18 +10,23 @@ use crate::code::Arith;
 pub struct Calc {
     arithmetic: fn(Arith, f64, f64) -> f64,
     text: fn(f64) -> String,
+    is_wrong: bool,
 }
 
 impl Default for Calc {
     fn default() -> Self {
-        Self { arithmetic: crate::vm::arithmetic, text: crate::number::format }
+        Self { arithmetic: crate::vm::arithmetic, text: crate::number::format, is_wrong: false }
     }
 }
 
 impl Calc {
     /// Says 42 to everything. Only for tests.
     pub fn wrong() -> Self {
-        Self { arithmetic: |_, _, _| 42.0, text: |_| "42".into() }
+        Self { arithmetic: |_, _, _| 42.0, text: |_| "42".into(), is_wrong: true }
+    }
+
+    pub(crate) fn is_wrong(&self) -> bool {
+        self.is_wrong
     }
 
     /// What `a op b` is for two numbers, unless the operator doesn't calculate.

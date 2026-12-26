@@ -131,7 +131,8 @@ fn findings_have_their_reasons() {
     let (message, because) =
         found("local config = { Speed = 16 }\nlocal h = config.Health * 2\nprint(h)", "TypeMismatch");
     assert_eq!(message, "2: This is nil, and calculating with it fails");
-    assert_eq!(because, ["1: This table has no 'Health'"]);
+    let luau = "2: Luau stops here: attempt to perform arithmetic (mul) on nil and number";
+    assert_eq!(because, ["1: This table has no 'Health'", luau]);
     let (_, because) = found("local function f()\nend\nlocal a = f()\nprint(a.Name)", "TypeMismatch");
     assert_eq!(because, ["1: 'f' returns nothing", "3: 'a' is nil from here on"]);
 }

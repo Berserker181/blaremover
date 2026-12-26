@@ -16,6 +16,8 @@ pub enum Act<'t> {
     Look(&'t Expr),
     /// The value goes to somebody who isn't followed, and who can change it at any time from here on.
     Leak(&'t Expr),
+    /// The same, unless this call of a function of the script leaves it alone.
+    Lend(&'t Expr, &'t Expr),
     /// The same for everything in it.
     Spread(&'t Expr),
     Call(&'t Call),
@@ -60,6 +62,22 @@ pub struct Acts<'t> {
     /// The functions that each variable gets as a value.
     bound: Vec<(LocalId, FunctionId)>,
     ast: &'t Ast,
+    /// Somebody wants to know what calls give.
+    has_calls: bool,
+    /// The call of a function of the script whose arguments are looked at.
+    lends_to: Option<&'t Expr>,
+}
+
+/// Whether this may be a call of a function that a closed room has.
+fn is_library(call: &Call) -> bool {
+    match (&call.method, &call.func.kind) {
+        (Some((name, _)), _) => crate::room::is_allowed(&format!("string.{name}")),
+        (None, ExprKind::Global(name)) => crate::room::is_allowed(name),
+        (None, ExprKind::Field(library, name, _)) => {
+            matches!(&library.kind, ExprKind::Global(library) if crate::room::is_allowed(&format!("{library}.{name}")))
+        }
+        _ => false,
+    }
 }
 
 /// Whether the tables that this variable has can be followed: nobody else can reach them through it.
@@ -68,7 +86,8 @@ pub fn is_followed(local: &Local) -> bool {
 }
 
 impl<'t> Acts<'t> {
-    pub fn new(ast: &'t Ast, changes: &[(LocalId, &'t Expr)]) -> Self {
+    /// With `has_calls`, the calls whose results can be worked out are in the list too.
+    pub fn new(ast: &'t Ast, changes: &[(LocalId, &'t Expr)], has_calls: bool) -> Self {
         let count = ast.parents.len();
         let mut acts = Self {
             of: vec![Vec::new(); count],
@@ -82,6 +101,8 @@ impl<'t> Acts<'t> {
             called: vec![0; ast.locals.len()],
             bound: Vec::new(),
             ast,
+            has_calls,
+            lends_to: None,
         };
         // In a loop, a variable can have what it only gets further down.
         let mut is_new = true;
@@ -289,8 +310,21 @@ impl<'t> Acts<'t> {
             }
             ExprKind::Unary(_, inner) => self.value(inner, Use::Looked, f, at),
             ExprKind::Interp(_, values) => self.values(values, Use::Looked, f, at),
-            ExprKind::Call(call) => self.call(call, how == Use::Spread, f, expr.span.end.saturating_sub(1)),
-            ExprKind::Function(func) => self.function(func),
+            ExprKind::Call(call) => {
+                let at = expr.span.end.saturating_sub(1);
+                let is_own = call.method.is_none() && matches!(call.func.kind, ExprKind::Local(_));
+                if self.has_calls && (is_own || is_library(call)) {
+                    self.of[f].push((at, Act::Look(expr)));
+                }
+                let around = std::mem::replace(&mut self.lends_to, (self.has_calls && is_own).then_some(expr));
+                self.call(call, how == Use::Spread, f, at);
+                self.lends_to = around;
+            }
+            ExprKind::Function(func) => {
+                let around = self.lends_to.take();
+                self.function(func);
+                self.lends_to = around;
+            }
             ExprKind::Nil
             | ExprKind::Bool(_)
             | ExprKind::Number(_)
@@ -379,7 +413,10 @@ impl<'t> Acts<'t> {
             one = inner;
         }
         match how {
-            Use::Leaks if at != u32::MAX => self.of[f].push((at, Act::Leak(expr))),
+            Use::Leaks if at != u32::MAX => {
+                let act = self.lends_to.map_or(Act::Leak(expr), |call| Act::Lend(expr, call));
+                self.of[f].push((at, act));
+            }
             Use::Spread => self.of[f].push((at, Act::Spread(expr))),
             _ => {}
         }

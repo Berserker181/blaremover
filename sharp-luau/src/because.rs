@@ -71,17 +71,11 @@ impl Found {
 impl<'t> Because<'t> {
     pub fn new(parsed: &'t Parsed) -> Self {
         let (ast, flow) = (&parsed.ast, parsed.flow());
-        let mut functions = vec![None; ast.parents.len()];
-        functions[MAIN] = Some(&ast.main);
+        let functions = ast.functions();
         let (mut calls, mut writes) = (Vec::new(), Vec::new());
-        let mut inner: Vec<&Function> = Vec::new();
         ast.main.body.walk(
             &mut |stat| match &stat.kind {
-                StatKind::LocalFunction { func, .. } => inner.push(func),
-                StatKind::Function { target, func } => {
-                    inner.push(func);
-                    writes.push((target, stat.span.end));
-                }
+                StatKind::Function { target, .. } => writes.push((target, stat.span.end)),
                 StatKind::Assign { targets, .. } => {
                     writes.extend(targets.iter().map(|target| (target, stat.span.end)));
                 }
@@ -97,14 +91,8 @@ impl<'t> Because<'t> {
                 _ => {}
             },
         );
-        ast.main.body.each_expr(&mut |expr| {
-            if let ExprKind::Function(func) = &expr.kind {
-                functions[func.id] = Some(func);
-            }
-        });
-        inner.into_iter().for_each(|func| functions[func.id] = Some(func));
         writes.retain(|(target, _)| matches!(target.kind, ExprKind::Field(..) | ExprKind::Index(..)));
-        Self { ast, flow, paths: &flow.paths, details: Flow::details(ast), functions, calls, writes }
+        Self { ast, flow, paths: &flow.paths, details: flow.details(ast), functions, calls, writes }
     }
 
     /// Whether it is so whatever the calls of this function give to it and whatever it checked before.
@@ -151,9 +139,40 @@ impl<'t> Because<'t> {
             }
             ExprKind::IfElse(parts) => parts.iter().for_each(|part| self.value(part, found)),
             ExprKind::Interp(_, values) => values.iter().for_each(|value| self.value(value, found)),
+            ExprKind::Call(call) if self.flow.is_worked_out(expr) => self.worked_out(expr, call, found),
             ExprKind::Call(call) => self.result(call, 0, found),
             _ => {}
         }
+    }
+
+    /// A call that the interpreter tried with these very arguments.
+    fn worked_out(&self, expr: &Expr, call: &Call, found: &mut Found) {
+        let gives = self.flow.value(expr).unwrap_or(&Value::ALL).clone().given();
+        call.args.iter().for_each(|arg| self.value(arg, found));
+        let name = match (&call.method, &call.func.kind) {
+            (Some((name, _)), _) => {
+                self.value(&call.func, found);
+                format!(":{name}")
+            }
+            (None, ExprKind::Local(id)) => {
+                // If it only ever returns one thing, the place of that says more than the call.
+                let returns = self.function_of(*id).map(|function| self.returns_of(function.id).take(2).count());
+                if returns.is_some_and(|count| count < 2) {
+                    self.result(call, 0, found);
+                }
+                if returns == Some(0) && gives.is(NIL) {
+                    return;
+                }
+                self.name(*id).into()
+            }
+            (None, ExprKind::Global(name)) => name.to_string(),
+            (None, ExprKind::Field(library, name, _)) => match &library.kind {
+                ExprKind::Global(library) => format!("{library}.{name}"),
+                _ => name.to_string(),
+            },
+            _ => "it".into(),
+        };
+        found.add(expr.span.start, format!("'{name}' gives {} in this call", gives.describe()));
     }
 
     /// The changes after which the variable can be read here, and whether it can also be read before any of them.

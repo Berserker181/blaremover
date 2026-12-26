@@ -117,7 +117,7 @@ pub struct Route {
     pub in_place: bool,
 }
 
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct Paths {
     /// From top to bottom. The first one is the script itself.
     pub functions: Vec<Route>,

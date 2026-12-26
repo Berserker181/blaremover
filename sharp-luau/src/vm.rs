@@ -1,5 +1,6 @@
 //! The virtual machine: calls, errors, coroutines and the execution loop.
 
+use std::cell::Cell;
 use std::io::Write;
 use std::rc::Rc;
 
@@ -13,6 +14,8 @@ use crate::table::Table;
 use crate::value::*;
 
 const MAX_FRAMES: usize = 19_999;
+/// The same for small pieces of code.
+const CLOSED_FRAMES: usize = 200;
 const MAX_STACK: usize = 1_000_000;
 
 /// The most values that a built-in function may return.
@@ -63,6 +66,16 @@ impl Default for Limits {
     fn default() -> Self {
         Self { steps: u64::MAX, memory: 1 << 30, stress: false }
     }
+}
+
+/// Why the answer of a closed interpreter can't be used, although nothing is wrong with the code that it ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Doubt {
+    /// It ran out of steps, or calls went too deep.
+    Steps,
+    Memory,
+    /// It did something whose result isn't known to be the same in every Luau.
+    Unsure,
 }
 
 /// The arguments of a built-in function: a range of the stack.
@@ -220,6 +233,11 @@ pub struct Vm {
     optimize: bool,
     pub(crate) started: std::time::Instant,
     output: Box<dyn Write>,
+    /// It only knows the functions of [`crate::room::ALLOWED`], and nothing can be loaded into it.
+    closed: bool,
+    doubt: Cell<Option<Doubt>>,
+    /// How often a function was called from outside.
+    entered: u64,
 }
 
 impl Vm {
@@ -228,6 +246,15 @@ impl Vm {
     }
 
     pub fn with_limits(limits: Limits) -> Self {
+        Self::made(limits, false)
+    }
+
+    /// One for small pieces of code that somebody else checked before. See [`crate::room`].
+    pub(crate) fn closed(limits: Limits) -> Self {
+        Self::made(limits, true)
+    }
+
+    fn made(limits: Limits, closed: bool) -> Self {
         let mut heap = Heap::default();
         let globals = heap.table(Table::default());
         let mut name = |s: &str| heap.string(s.as_bytes());
@@ -266,10 +293,52 @@ impl Vm {
             random: 0,
             optimize: true,
             started: std::time::Instant::now(),
-            output: Box::new(std::io::stdout()),
+            output: if closed { Box::new(std::io::sink()) } else { Box::new(std::io::stdout()) },
+            closed,
+            doubt: Cell::new(None),
+            entered: 0,
         };
         crate::stdlib::install(&mut vm);
         vm
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed
+    }
+
+    /// How often a function was called from outside.
+    pub fn entered(&self) -> u64 {
+        self.entered
+    }
+
+    /// Notes that the answer can't be used. Only a closed interpreter cares.
+    pub(crate) fn doubt(&self, why: Doubt) {
+        if self.closed && self.doubt.get().is_none() {
+            self.doubt.set(Some(why));
+        }
+    }
+
+    /// Gives a closed interpreter new limits, and forgets what was wrong before.
+    pub(crate) fn begin(&mut self, steps: u64) {
+        self.steps_left = steps;
+        self.doubt.set(None);
+    }
+
+    pub(crate) fn doubted(&self) -> Option<Doubt> {
+        self.doubt.get()
+    }
+
+    /// The length of a list. If something is missing in it, each Luau may give another one.
+    pub(crate) fn list_length(&mut self, table: TableId) -> usize {
+        let table = self.heap.tables.get(table);
+        if self.closed {
+            // Looking for what is missing takes time too.
+            self.steps_left = self.steps_left.saturating_sub(table.size() as u64 / 256);
+            if table.has_holes() {
+                self.doubt(Doubt::Unsure);
+            }
+        }
+        table.len()
     }
 
     /// Whether scripts that are loaded from now on are compiled like Luau's levels 1 and 2 do it (the normal way), or
@@ -301,6 +370,7 @@ impl Vm {
     }
 
     pub(crate) fn load_with_env(&mut self, source: &[u8], name: &str, env: TableId) -> Result<Value, Vec<Diagnostic>> {
+        assert!(!self.closed, "a closed interpreter runs no scripts");
         let parsed = parse(source);
         if !parsed.errors.is_empty() {
             return Err(parsed.errors);
@@ -313,10 +383,22 @@ impl Vm {
 
     /// Calls a function from Rust and returns all of its results.
     pub fn call(&mut self, function: Value, args: &[Value]) -> Res<Vec<Value>> {
+        self.entered += 1;
         let (start, saved) = self.call_raw(function, args)?;
         let results = self.x.stack[start..self.x.top].to_vec();
         self.x.top = saved;
         Ok(results)
+    }
+
+    /// A function without anything from outside.
+    pub(crate) fn function_of(&mut self, proto: Rc<Proto>) -> Value {
+        let function = Function::Lua { proto, upvalues: Box::default(), env: self.globals };
+        Value::Function(self.heap.function(function))
+    }
+
+    /// Calls a function that only gives back another one, without counting it.
+    pub(crate) fn call_quietly(&mut self, function: Value, args: &[Value]) -> Option<Value> {
+        self.call_one(function, args).ok().filter(|value| matches!(value, Value::Function(_)))
     }
 
     /// Calls a function and returns its first result.
@@ -331,6 +413,7 @@ impl Vm {
         if self.native_depth >= MAX_NATIVE_DEPTH {
             // The first error handler gets some room to work with.
             if self.handling_errors == 0 {
+                self.doubt(Doubt::Steps);
                 return Err(self.engine_error("C stack overflow"));
             }
             if self.native_depth >= MAX_NATIVE_DEPTH + MAX_NATIVE_DEPTH / 8 {
@@ -403,11 +486,13 @@ impl Vm {
     }
 
     fn out_of_memory(&mut self) -> Box<LuaError> {
+        self.doubt(Doubt::Memory);
         let message = Value::Str(self.heap.string(OUT_OF_MEMORY));
         self.error_value(message)
     }
 
     pub(crate) fn out_of_steps(&mut self) -> Box<LuaError> {
+        self.doubt(Doubt::Steps);
         self.fatal("script exceeded its step limit")
     }
 
@@ -491,6 +576,7 @@ impl Vm {
     fn reserve_stack(&mut self, size: usize) -> Res<()> {
         if size > self.x.stack.len() {
             if size > MAX_STACK + self.handling_errors * 10_000 {
+                self.doubt(Doubt::Steps);
                 return Err(self.engine_error("stack overflow"));
             }
             self.x.stack.resize((size + 64).max(self.x.stack.len() * 3 / 2).min(size + MAX_STACK / 8), Value::Nil);
@@ -696,6 +782,8 @@ impl Vm {
     /// Stores without metamethods, but refuses bad keys and frozen tables.
     pub(crate) fn checked_raw_set(&mut self, table: TableId, key: Value, value: Value) -> Res<()> {
         if self.heap.tables.get(table).readonly {
+            // What goes into a closed interpreter belongs to somebody else.
+            self.doubt(Doubt::Unsure);
             return Err(self.engine_error("attempt to modify a readonly table"));
         }
         match key {
@@ -720,7 +808,7 @@ impl Vm {
 
     fn arith(&mut self, op: Arith, a: Value, b: Value) -> Res<Value> {
         if let (Value::Number(x), Value::Number(y)) = (a, b) {
-            return Ok(Value::Number(arithmetic(op, x, y)));
+            return Ok(Value::Number(self.calculate(op, x, y)));
         }
         if matches!(a, Value::Vector(_)) || matches!(b, Value::Vector(_)) {
             let as_vector = |v: Value| match v {
@@ -746,7 +834,7 @@ impl Vm {
             }
         }
         if let (Some(x), Some(y)) = (self.to_number(a), self.to_number(b)) {
-            return Ok(Value::Number(arithmetic(op, x, y)));
+            return Ok(Value::Number(self.calculate(op, x, y)));
         }
         let name = self.names.arith[op as usize];
         let mut handler = self.metamethod(a, name);
@@ -758,6 +846,23 @@ impl Vm {
             return Err(self.arith_error(op, a, b));
         }
         self.call_one(handler, &[a, b])
+    }
+
+    #[inline]
+    fn calculate(&self, op: Arith, a: f64, b: f64) -> f64 {
+        let result = arithmetic(op, a, b);
+        if op == Arith::Pow {
+            self.look_at_power(a, b, result);
+        }
+        result
+    }
+
+    /// Only where the result is a whole number that isn't too large, every computer gives the same.
+    fn look_at_power(&self, a: f64, b: f64, result: f64) {
+        let is_exact = |number: f64| number.fract() == 0.0 && number.abs() <= LARGEST_EXACT;
+        if self.closed && ![a, b, result].into_iter().all(is_exact) {
+            self.doubt(Doubt::Unsure);
+        }
     }
 
     fn negate(&mut self, value: Value) -> Res<Value> {
@@ -787,7 +892,7 @@ impl Vm {
             return Ok(result);
         }
         match value {
-            Value::Table(id) => Ok(Value::Number(self.heap.tables.get(id).len() as f64)),
+            Value::Table(id) => Ok(Value::Number(self.list_length(id) as f64)),
             _ => {
                 let kind = self.describe_type(value);
                 Err(self.engine_error(format!("attempt to get length of a {kind} value")))
@@ -907,6 +1012,10 @@ impl Vm {
                 _ => Err(self.error("'__tostring' must return a string")),
             };
         }
+        if matches!(value, Value::Table(_) | Value::Function(_) | Value::Thread(_) | Value::Buffer(_)) {
+            // Where it is in the memory.
+            self.doubt(Doubt::Unsure);
+        }
         let address = |kind: u64, index: u32| 0x5000_0000_0000 + (kind << 36) + u64::from(index) * 64;
         let text = match value {
             Value::Nil => "nil".into(),
@@ -933,7 +1042,10 @@ impl Vm {
         let mut boundary = boundary;
         let mut at = at;
         loop {
-            if self.x.frames.len() >= MAX_FRAMES + self.handling_errors * 200 {
+            if self.x.frames.len()
+                >= (if self.closed { CLOSED_FRAMES } else { MAX_FRAMES }) + self.handling_errors * 200
+            {
+                self.doubt(Doubt::Steps);
                 return Err(self.engine_error("stack overflow"));
             }
             self.steps_left = match self.steps_left.checked_sub(1) {
@@ -1382,7 +1494,7 @@ impl Vm {
                     Op::Arith { op, a, b, c } => {
                         let (x, y) = (reg!(b), reg!(c));
                         if let (Value::Number(x), Value::Number(y)) = (x, y) {
-                            reg!(a) = Value::Number(arithmetic(op, x, y));
+                            reg!(a) = Value::Number(self.calculate(op, x, y));
                         } else {
                             save!();
                             reg!(a) = self.arith(op, x, y)?;
@@ -1392,7 +1504,14 @@ impl Vm {
                         let (x, y) = (reg!(b), constant!(k));
                         if let (Value::Number(x), Value::Number(y)) = (x, y) {
                             let result = match op {
-                                Arith::Pow => power_by_constant(x, y),
+                                Arith::Pow => {
+                                    let result = power_by_constant(x, y);
+                                    // For these, Luau multiplies or takes the root, as here.
+                                    if ![2.0, 3.0, 0.5].contains(&y) {
+                                        self.look_at_power(x, y, result);
+                                    }
+                                    result
+                                }
                                 _ => arithmetic(op, x, y),
                             };
                             reg!(a) = Value::Number(result);
@@ -1635,6 +1754,14 @@ impl Vm {
     /// the loop does itself: `nil`, the table, and the position.
     fn prepare_iteration(&mut self, at: usize) -> Res<()> {
         let subject = self.x.stack[at];
+        if self.closed {
+            // "in t" and "in pairs(t)". Named fields come in an order that nobody can rely on.
+            let is_pairs = self.next_function.map(Value::Function) == Some(subject);
+            let list = if is_pairs { self.x.stack[at + 1] } else { subject };
+            if matches!(list, Value::Table(id) if !self.heap.tables.get(id).is_list()) {
+                self.doubt(Doubt::Unsure);
+            }
+        }
         match subject {
             Value::Function(id) => {
                 let state = self.x.stack[at + 1];
@@ -1737,6 +1864,9 @@ impl Default for Vm {
         Self::new()
     }
 }
+
+/// Up to here, a number can be every whole number.
+pub(crate) const LARGEST_EXACT: f64 = 9_007_199_254_740_992.0;
 
 fn in_range(i: f64, limit: f64, step: f64) -> bool {
     if step > 0.0 {

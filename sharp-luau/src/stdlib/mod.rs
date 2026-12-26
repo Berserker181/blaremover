@@ -24,21 +24,26 @@ use crate::vm::{Args, LuaError, Res, Vm};
 pub(crate) fn install(vm: &mut Vm) {
     base::install(vm);
     bit32::install(vm);
-    buffer::install(vm);
-    coroutine::install(vm);
-    debug::install(vm);
     math::install(vm);
-    os::install(vm);
     string::install(vm);
     table::install(vm);
     utf8::install(vm);
+    if vm.is_closed() {
+        return;
+    }
+    buffer::install(vm);
+    coroutine::install(vm);
+    debug::install(vm);
+    os::install(vm);
     vector::install(vm);
 }
 
 /// Creates a read-only library table and makes it a global.
 fn library(vm: &mut Vm, name: &str, functions: &[(&'static str, NativeFn)]) -> TableId {
     let table = vm.heap.table(Table::with_capacity(0, functions.len()));
-    for (name, function) in functions {
+    let is_closed = vm.is_closed();
+    let is_allowed = |function: &str| !is_closed || crate::room::is_allowed(&format!("{name}.{function}"));
+    for (name, function) in functions.iter().filter(|(function, _)| is_allowed(function)) {
         set_native(vm, table, name, Native::Plain(*function));
     }
     set(vm, vm.globals, name, Value::Table(table));
@@ -99,11 +104,22 @@ impl Vm {
     }
 
     fn check_int(&mut self, args: Args, index: usize) -> Res<i32> {
-        Ok(self.check_number(args, index)? as i32)
+        let number = self.check_number(args, index)?;
+        self.look_at_whole(number);
+        Ok(number as i32)
     }
 
     fn check_u32(&mut self, args: Args, index: usize) -> Res<u32> {
-        Ok(self.check_number(args, index)? as i64 as u32)
+        let number = self.check_number(args, index)?;
+        self.look_at_whole(number);
+        Ok(number as i64 as u32)
+    }
+
+    /// What becomes of a number that has no room in 32 bits depends on the computer.
+    fn look_at_whole(&self, number: f64) {
+        if !(-2_147_483_648.0..=4_294_967_295.0).contains(&number) {
+            self.doubt(crate::vm::Doubt::Unsure);
+        }
     }
 
     fn check_table(&mut self, args: Args, index: usize) -> Res<TableId> {

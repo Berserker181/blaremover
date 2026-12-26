@@ -34,6 +34,7 @@ pub mod parser;
 pub mod paths;
 pub mod picture;
 pub mod possible;
+pub mod room;
 pub mod server;
 pub mod stdlib;
 pub mod studio;

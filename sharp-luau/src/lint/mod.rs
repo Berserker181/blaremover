@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::ast::*;
-use crate::because::Because;
+use crate::because::{Because, Reason};
 use crate::budget::{self, Steps};
 use crate::diag::{Diagnostic, LineMap, Severity, Span};
 use crate::flow::Flow;
@@ -35,6 +35,7 @@ pub const RULES: &[(&str, &str)] = &[
     ("ArgumentCount", "too few or too many arguments"),
     ("FormatString", "a malformed format string or string pattern"),
     ("CallbackResult", "a function is called where it should be passed on"),
+    ("FailingCall", "a call that always stops with an error, which our interpreter found by trying it"),
     ("MethodCall", "`.` and `:` are mixed up"),
     ("InfiniteLoop", "a loop that never waits nor ends"),
     ("UninitializedLocal", "a variable that never gets a value"),
@@ -126,6 +127,7 @@ fn find(source: &[u8], parsed: &Parsed, only_errors: bool) -> Vec<Diagnostic> {
     linter.functions.push(FunctionState { conditional: 0 });
     linter.body(&main.body);
     budget::between();
+    linter.failing_calls();
     linter.finish();
     budget::between();
     let (ignored, mut found) = directives(source);
@@ -860,6 +862,26 @@ impl<'a> Linter<'a> {
     /// Whether a global has its built-in meaning.
     fn is_builtin(&self, name: &str) -> bool {
         !self.dynamic && self.api.globals.contains_key(name) && !self.assigned.contains(name)
+    }
+
+    /// Reports the calls that the interpreter saw stop with an error, unless the place inside is reported already.
+    fn failing_calls(&mut self) {
+        for (span, failure) in self.flow.failures() {
+            let is_told = self.found.iter().any(|one| {
+                let is_inside = |at: u32| one.span.start <= at && at <= one.span.end;
+                one.severity == Severity::Error
+                    && (failure.at.is_some_and(is_inside) || span.start <= one.span.start && one.span.end <= span.end)
+            });
+            if is_told {
+                continue;
+            }
+            let before = self.found.len();
+            self.error("FailingCall", *span, format!("This call always fails: {}", failure.says));
+            if let (true, Some(at)) = (self.found.len() > before, failure.at) {
+                let last = self.found.last_mut().expect("the one from above");
+                last.because.push(Reason { at, says: "It stops here with what is given to it".into() });
+            }
+        }
     }
 
     /// The checks that need to have seen every use of a global.

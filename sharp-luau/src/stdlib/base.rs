@@ -35,15 +35,24 @@ pub(super) fn install(vm: &mut Vm) {
         ("warn", print),
     ];
     let globals = vm.globals;
+    let is_closed = vm.is_closed();
     for (name, function) in functions {
-        set_native(vm, globals, name, Native::Plain(function));
+        if !is_closed || crate::room::is_allowed(name) {
+            set_native(vm, globals, name, Native::Plain(function));
+        }
+    }
+    let step = Function::Native { native: Native::Plain(ipairs_step), name: "ipairs", upvalues: Box::default() };
+    vm.ipairs_step = Some(vm.heap.function(step));
+    if is_closed {
+        // "pairs" gives this to a loop. It has no name there.
+        let next = Function::Native { native: Native::Plain(next), name: "next", upvalues: Box::default() };
+        vm.next_function = Some(vm.heap.function(next));
+        return;
     }
     let next = set_native(vm, globals, "next", Native::Plain(next));
     vm.next_function = Some(next);
     set_native(vm, globals, "pcall", Native::Pcall);
     set_native(vm, globals, "xpcall", Native::Xpcall);
-    let step = Function::Native { native: Native::Plain(ipairs_step), name: "ipairs", upvalues: Box::default() };
-    vm.ipairs_step = Some(vm.heap.function(step));
     super::set(vm, globals, "_G", Value::Table(globals));
     let version = Value::Str(vm.heap.string(b"Luau"));
     super::set(vm, globals, "_VERSION", version);
@@ -282,7 +291,7 @@ fn rawset(vm: &mut Vm, args: Args) -> Res<()> {
 
 fn rawlen(vm: &mut Vm, args: Args) -> Res<()> {
     let length = match vm.arg(args, 0) {
-        Value::Table(id) => vm.heap.tables.get(id).len(),
+        Value::Table(id) => vm.list_length(id),
         Value::Str(id) => vm.heap.bytes(id).len(),
         _ => return Err(vm.type_error(args, 0, "table or string")),
     };

@@ -34,6 +34,58 @@ pub fn compile(ast: &Ast, source: Rc<Source>, heap: &mut Heap, optimize: bool) -
     Ok(Rc::new(proto))
 }
 
+/// Compiles single functions of a script, without the script around them. What comes out takes the values of `known`,
+/// the variables from outside that the functions use, and gives back the last one of the functions.
+///
+/// Each function comes with the variable that it has, if it is a "local function", and after all those that it uses.
+pub(crate) fn compile_piece(
+    locals: &[Local],
+    known: &[LocalId],
+    functions: &[(Option<LocalId>, &Function)],
+    source: Rc<Source>,
+    heap: &mut Heap,
+) -> Res<Rc<Proto>> {
+    let mut compiler = Compiler {
+        locals,
+        homes: vec![(usize::MAX, 0); locals.len()],
+        known: HashMap::new(),
+        optimize: true,
+        functions: vec![FunctionState::default()],
+        source: source.clone(),
+        heap,
+        position: 0,
+    };
+    for id in known {
+        let register = compiler.allocate(1)?;
+        compiler.bind(*id, register);
+    }
+    let mut last = 0;
+    for (id, function) in functions {
+        last = compiler.allocate(1)?;
+        if let Some(id) = id {
+            compiler.bind(*id, last);
+        }
+        compiler.closure(function, last, id.is_some())?;
+    }
+    compiler.emit(Op::Return { a: last, n: 1 });
+    let state = compiler.functions.pop().expect("the one from above");
+    Ok(Rc::new(Proto {
+        name: None,
+        code: state.code,
+        positions: state.positions,
+        live: state.live,
+        constants: state.constants,
+        protos: state.protos,
+        captures: Vec::new(),
+        params: known.len() as u8,
+        is_vararg: false,
+        registers: state.most as u8,
+        defined_at: 0,
+        source,
+        visited: Default::default(),
+    }))
+}
+
 #[derive(PartialEq, Eq, Hash)]
 enum ConstantKey {
     Number(u64),

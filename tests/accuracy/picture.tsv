@@ -117,6 +117,7 @@ validation/npc-shopkeepers	feb-2027	ServerScriptService.Joints:5	if thing:IsA("M
 validation/oop-inventory	free-item	ServerScriptService.Backpacks:24	item.Parent = player.Backpack
 validation/oop-inventory	client-delete	ServerScriptService.Backpacks:38	item:Destroy()
 validation/procedural-terrain	freezing-loop	ServerScriptService.Terrain.Smooth:2	repeat
+validation/procedural-terrain	failing-line	ServerScriptService.Terrain.Count:3	print(("tree"):rep(2) + 1)
 validation/promise-http	sends-data	ServerScriptService.Analytics:5	return HttpService:RequestAsync({
 validation/promise-http	hidden-code	ServerScriptService.Loader:5	loadstring(code)()
 validation/promise-http	no-shutdown-save	ServerScriptService.Save:13	store:SetAsync(player.UserId, cache[player])

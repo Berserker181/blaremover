@@ -304,6 +304,20 @@ impl Table {
         n
     }
 
+    /// Whether one of the numbers before the last one that is used has no value. Then there are several lengths, and
+    /// each of them is right.
+    pub fn has_holes(&self) -> bool {
+        let count = self.array.iter().rposition(|value| !value.is_nil()).map_or(0, |last| last + 1);
+        let is_place = |key: &Value| matches!(key, Value::Number(n) if *n >= 1.0 && n.fract() == 0.0);
+        self.array[..count].iter().any(|value| value.is_nil())
+            || self.entries.iter().any(|(key, value)| is_place(key) && !value.is_nil())
+    }
+
+    /// Whether it only has the fields 1, 2, 3 and so on, and none is missing.
+    pub fn is_list(&self) -> bool {
+        !self.has_holes() && self.entries.iter().all(|(_, value)| value.is_nil())
+    }
+
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }

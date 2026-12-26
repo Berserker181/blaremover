@@ -119,7 +119,11 @@ struct Look<'t> {
 
 impl<'t> Doing<'t> {
     pub fn new(parsed: &'t Parsed) -> Self {
-        let look = Look::new(parsed);
+        Self::with(&parsed.ast, parsed.flow())
+    }
+
+    pub(crate) fn with(ast: &'t Ast, flow: &'t Flow) -> Self {
+        let look = Look::new(ast, flow);
         let mut own: Vec<Own> = Vec::new();
         own.resize_with(look.ast.parents.len(), Own::default);
         let mut bodies = vec![&look.ast.main];
@@ -239,12 +243,11 @@ impl Edge {
 }
 
 impl<'t> Look<'t> {
-    fn new(parsed: &'t Parsed) -> Self {
-        let (ast, flow) = (&parsed.ast, parsed.flow());
+    fn new(ast: &'t Ast, flow: &'t Flow) -> Self {
         let mut look = Self {
             ast,
             flow,
-            details: Flow::details(ast),
+            details: flow.details(ast),
             named: HashMap::new(),
             gets: HashMap::new(),
             replaced: HashSet::new(),

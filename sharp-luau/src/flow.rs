@@ -7,7 +7,7 @@
 //! The functions of a script take turns until nothing changes any more: what one returns, others work with. Whatever
 //! takes too many rounds is anything from then on, so this always comes to an end.
 
-use std::cell::RefCell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -17,8 +17,12 @@ use crate::ast::*;
 use crate::budget::{self, Steps};
 use crate::calc::Calc;
 use crate::diag::Span;
+use crate::effects::{self, Doing, Effects};
 use crate::paths::{Change, Code, Given, Paths};
 use crate::possible::*;
+use crate::room::{
+    is_allowed, Ask, Counts, Evaluation, Failure, Functions, Input, Mode, Operator, Outcome, Piece, Room, Same, Work,
+};
 use crate::told::{tells, Fact};
 
 /// What is known at one place.
@@ -170,6 +174,21 @@ pub struct Flow {
     fields: HashMap<u32, Value>,
     /// The variables whose declaration writes down what they are, and which nobody changes.
     fixed: Vec<bool>,
+    /// Calls that always stop with an error, by the interpreter.
+    failures: Vec<(Span, Failure)>,
+    /// Where calls end whose results the interpreter worked out.
+    worked_out: HashSet<u32>,
+    /// What the interpreter did for this.
+    counts: Counts,
+    help: Help,
+}
+
+/// How the interpreter helps with a script.
+#[derive(Clone, Debug, Default)]
+struct Help {
+    mode: Mode,
+    /// What each function does besides giving back a value. Only once it is known, functions can run.
+    effects: Option<Rc<[Effects]>>,
 }
 
 impl Flow {
@@ -182,10 +201,39 @@ impl Flow {
         budget::between();
         let (paths, code) = Paths::with_code(ast);
         budget::between();
-        let walk = Walk::new(ast, &paths, code, calc);
+        let help = Help { mode: budget::mode(), effects: None };
+        let mut walk = Walk::new(ast, &paths, code, calc, help);
         budget::between();
         let done = walk.all();
         budget::between();
+        if !walk.wants_functions.get() {
+            return Self::made(&paths, &walk, done);
+        }
+        // What the functions do can only be said now, and then some of them can run.
+        let first = Self::made(&paths, &walk, done);
+        walk.help.effects = Some(first.effects(ast));
+        let before = first.counts;
+        walk.again();
+        budget::between();
+        let done = walk.all();
+        budget::between();
+        let mut last = Self::made(&paths, &walk, done);
+        last.counts.add(&before);
+        last
+    }
+
+    /// What the interpreter did to work all of this out.
+    pub fn counts(&self) -> Counts {
+        self.counts
+    }
+
+    fn effects(&self, ast: &Ast) -> Rc<[Effects]> {
+        let doing = Doing::with(ast, self);
+        (0..ast.parents.len()).map(|function| doing.function(function)).collect()
+    }
+
+    fn made(paths: &Paths, walk: &Walk, done: Vec<Option<Found>>) -> Self {
+        let (mut failures, mut worked_out) = (Vec::new(), HashSet::new());
         let mut reached = vec![false; paths.spots.len()];
         let mut open = vec![false; paths.ways.len()];
         let (mut reads, mut fields) = (HashMap::new(), HashMap::new());
@@ -198,7 +246,12 @@ impl Flow {
             }
             reads.extend(found.reads);
             fields.extend(found.fields);
+            failures.extend(found.failures);
+            worked_out.extend(found.worked_out);
         }
+        let mut room = walk.room.borrow_mut();
+        let counts = room.take_counts();
+        budget::note(&counts);
         // "if x == nil" asks whether there is a value, so it doesn't matter that there is none yet.
         for (at, value) in reads.iter_mut().filter(|(_, value)| value.kinds == UNSET) {
             if paths.tests.iter().any(|test| test.start <= *at && *at < test.end) {
@@ -206,18 +259,71 @@ impl Flow {
             }
         }
         let reached_by_form = paths.reached.clone();
-        let fixed = walk.written;
-        Self { paths: Arc::new(Paths { reached, open, ..paths }), reached_by_form, reads, fields, fixed }
+        let (fixed, help) = (walk.written.clone(), walk.help.clone());
+        let paths = Arc::new(Paths { reached, open, ..paths.clone() });
+        Self { paths, reached_by_form, reads, fields, fixed, failures, worked_out, counts, help }
     }
 
     /// The same with everything that is only needed to explain a value. Nobody needs that for most scripts.
-    pub(crate) fn details(ast: &Ast) -> Details<'_> {
+    pub(crate) fn details<'t>(&self, ast: &'t Ast) -> Details<'t> {
         let (paths, code) = Paths::with_code(ast);
-        let mut walk = Walk::new(ast, &paths, code, Calc::default());
+        let mut walk = Walk::new(ast, &paths, code, Calc::default(), self.help.clone());
         walk.is_detailed = true;
         let changes = walk.all().into_iter().flatten().flat_map(|found| found.changes).collect();
         let Walk { code: Code { given, said, returns, .. }, acts, .. } = walk;
         Details { changes, given, said, returns, callee: acts.callee, direct: acts.direct }
+    }
+
+    /// Everything that somebody asked a closed room about, from top to bottom, also if nothing ran. This looks at the
+    /// functions of the script in any case.
+    pub fn evaluations(&self, ast: &Ast) -> Vec<Evaluation> {
+        let (paths, code) = Paths::with_code(ast);
+        let help = Help { mode: self.help.mode, effects: Some(self.effects(ast)) };
+        let mut walk = Walk::new(ast, &paths, code, Calc::default(), help);
+        walk.is_detailed = true;
+        walk.all();
+        let mut all: Vec<_> = walk.asks.take().into_values().collect();
+        all.sort_by_key(|one| (one.span.start, one.span.end));
+        all
+    }
+
+    /// The calls that always stop with an error, and what Luau says about it.
+    pub fn failures(&self) -> &[(Span, Failure)] {
+        &self.failures
+    }
+
+    /// Whether the interpreter worked out what this call gives.
+    pub fn is_worked_out(&self, call: &Expr) -> bool {
+        self.worked_out.contains(&call.span.end)
+    }
+
+    /// Lets the interpreter try an operation on two values, if both are known. Gives Luau's message if it fails, and
+    /// nothing in it if it works.
+    #[allow(clippy::option_option)]
+    pub fn try_out(&self, op: BinOp, a: &Expr, b: &Expr) -> Option<Option<String>> {
+        if self.help.mode == Mode::Off {
+            return None;
+        }
+        let input = |expr: &Expr| {
+            let value = match &expr.ungrouped().kind {
+                ExprKind::Nil => Value::kinds(NIL),
+                ExprKind::Bool(is) => Value::bool(*is),
+                ExprKind::Number(number) => Value::number(*number),
+                ExprKind::Str(text) => Value::text(text.clone()),
+                _ => self.value(expr)?.clone().given(),
+            };
+            Input::plain(&value).map(|input| vec![input])
+        };
+        let inputs = [input(a)?, input(b)?];
+        let ask = Ask { work: Work::Operator(Operator::Two(op)), inputs: Some(&inputs), is_certain: true, effects: 0 };
+        let mut room = Room::new(self.help.mode, false);
+        let outcome = room.ask(&ask);
+        budget::note(&room.take_counts());
+        match &*outcome {
+            Outcome::Fails(failure) => Some(Some(failure.says.clone())),
+            Outcome::Known(_) => Some(None),
+            _ => None,
+        }
     }
 
     /// What the variable that is read at this place can be, if it can't be anything.
@@ -239,7 +345,7 @@ impl Flow {
     pub fn value(&self, expr: &Expr) -> Option<&Value> {
         match &expr.kind {
             ExprKind::Local(_) => self.reads.get(&expr.span.start),
-            ExprKind::Field(..) | ExprKind::Index(..) => self.fields.get(&expr.span.end),
+            ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Call(_) => self.fields.get(&expr.span.end),
             ExprKind::Group(inner) => self.value(inner),
             _ => None,
         }
@@ -288,6 +394,8 @@ struct Found {
     /// What it gives to functions of which all calls are known.
     calls: Vec<(FunctionId, Vec<Value>)>,
     returns: Option<Returns>,
+    failures: Vec<(Span, Failure)>,
+    worked_out: Vec<u32>,
 }
 
 /// What a function returns: the first results, and all the others.
@@ -344,6 +452,11 @@ struct Turn {
     asked_by: BTreeSet<u32>,
 }
 
+fn turns(ast: &Ast) -> Vec<Turn> {
+    let turn = |_| Turn { args: None, returns: Returns::all(Value::NONE), changed: (0, 0), asked_by: BTreeSet::new() };
+    (0..ast.parents.len()).map(turn).collect()
+}
+
 struct Walk<'t, 'p> {
     ast: &'t Ast,
     paths: &'p Paths,
@@ -364,17 +477,24 @@ struct Walk<'t, 'p> {
     asked: RefCell<Vec<FunctionId>>,
     steps: Steps,
     is_detailed: bool,
+    help: Help,
+    room: RefCell<Room>,
+    /// The functions of the script. Only made when one of them may run.
+    functions: OnceCell<Functions<'t>>,
+    pieces: RefCell<HashMap<FunctionId, Option<Rc<Piece<'t>>>>>,
+    /// A function could run, if somebody knew what it does.
+    wants_functions: Cell<bool>,
+    /// What the room was asked, by the places. Only with `is_detailed`.
+    asks: RefCell<HashMap<(u32, u32), Evaluation>>,
 }
 
 impl<'t, 'p> Walk<'t, 'p> {
-    fn new(ast: &'t Ast, paths: &'p Paths, code: Code<'t>, calc: Calc) -> Self {
+    fn new(ast: &'t Ast, paths: &'p Paths, code: Code<'t>, calc: Calc, help: Help) -> Self {
         let values = paths.changes.iter().zip(&code.given).filter_map(|(change, given)| match given {
             Given::Value(value) => Some((change.variable as usize, *value)),
             _ => None,
         });
-        let acts = Acts::new(ast, &values.collect::<Vec<_>>());
-        let turn =
-            |_| Turn { args: None, returns: Returns::all(Value::NONE), changed: (0, 0), asked_by: BTreeSet::new() };
+        let acts = Acts::new(ast, &values.collect::<Vec<_>>(), help.mode != Mode::Off);
         let mut walk = Self {
             ast,
             paths,
@@ -385,13 +505,29 @@ impl<'t, 'p> Walk<'t, 'p> {
             fixed: vec![Value::ALL; ast.locals.len()],
             written: vec![false; ast.locals.len()],
             owned: vec![0; ast.parents.len()],
-            turns: RefCell::new((0..ast.parents.len()).map(turn).collect()),
+            turns: RefCell::new(turns(ast)),
             asked: RefCell::default(),
             steps: Steps::default(),
             is_detailed: false,
+            room: RefCell::new(Room::new(help.mode, calc.is_wrong())),
+            help,
+            functions: OnceCell::new(),
+            pieces: RefCell::default(),
+            wants_functions: Cell::new(false),
+            asks: RefCell::default(),
         };
         walk.look();
         walk
+    }
+
+    /// Forgets what came out, to do it once more with more help.
+    fn again(&mut self) {
+        self.reads.clear();
+        self.fixed.fill(Value::ALL);
+        self.owned.fill(0);
+        self.turns.replace(turns(self.ast));
+        self.asked.take();
+        self.look();
     }
 
     fn look(&mut self) {
@@ -768,7 +904,7 @@ impl<'t, 'p> Walk<'t, 'p> {
             results.first[at] = result.given();
             if at + 1 == count && value.is_multi() {
                 (at + 1..RESULTS).for_each(|more| {
-                    results.first[more] = outside(self.further(value, more - at)).given();
+                    results.first[more] = outside(self.further(value, more - at, state)).given();
                 });
                 results.rest = Value::ALL;
             }
@@ -1024,7 +1160,20 @@ impl<'t, 'p> Walk<'t, 'p> {
                     if !value.is_any() {
                         found.fields.push((expr.span.end, value));
                     }
+                    if let ExprKind::Call(call) = &expr.kind {
+                        match self.work_out(call, state).as_deref() {
+                            Some(Outcome::Fails(failure)) => found.failures.push((expr.span, failure.clone())),
+                            Some(Outcome::Known(_) | Outcome::MayFail(..)) => found.worked_out.push(expr.span.end),
+                            _ => {}
+                        }
+                    }
                     lost.clear();
+                }
+            }
+            Act::Lend(expr, call) => {
+                if !self.leaves_alone(call, state) {
+                    let value = self.value(expr, state, &mut lost);
+                    lost.extend(value.site());
                 }
             }
             Act::Leak(expr) => {
@@ -1044,7 +1193,7 @@ impl<'t, 'p> Walk<'t, 'p> {
                 let args = (0..self.acts.params[function].len()).map(|at| match call.args.get(at) {
                     Some(arg) => outside(self.value(arg, state, &mut lost)).given(),
                     None if call.args.last().is_some_and(Expr::is_multi) => {
-                        outside(self.further(&call.args[last], at - last)).given()
+                        outside(self.further(&call.args[last], at - last, state)).given()
                     }
                     None => Value::kinds(NIL),
                 });
@@ -1063,7 +1212,8 @@ impl<'t, 'p> Walk<'t, 'p> {
             }
             Act::Compound(target, op, value) => {
                 let before = self.value(target, state, &mut lost);
-                let value = Value::calculate(op, &before, &self.value(value, state, &mut lost), &self.calc);
+                let value = self.value(value, state, &mut lost);
+                let value = self.calculate(op, &before, &value);
                 self.write(target, value, state, &mut lost);
             }
         }
@@ -1173,10 +1323,10 @@ impl<'t, 'p> Walk<'t, 'p> {
             Given::Nothing => Value::kinds(UNSET),
             Given::Missing => Value::kinds(NIL),
             Given::Function(id) => Value::new(What::Function(id as u32)),
-            Given::Further(value, number) => self.further(value, number),
+            Given::Further(value, number) => self.further(value, number, state),
             Given::Adds(op, value) => {
                 let before = self.get(state, change.variable);
-                Value::calculate(op, &before, &self.value(value, state, lost), &self.calc)
+                self.calculate(op, &before, &self.value(value, state, lost))
             }
             Given::Counted(from, to, step) => {
                 let step = step.map_or(Value::number(1.0), |step| self.value(step, state, lost));
@@ -1188,9 +1338,251 @@ impl<'t, 'p> Walk<'t, 'p> {
     }
 
     /// One of the results of a call after the first one, which is number 0.
-    fn further(&self, expr: &Expr, number: usize) -> Value {
+    fn further(&self, expr: &Expr, number: usize, state: &State) -> Value {
         let ExprKind::Call(call) = &expr.kind else { return Value::ALL };
+        if let Some(value) = self.worked_out(call, number, state) {
+            return value;
+        }
         self.result(call, &State::default(), number, &mut Vec::new())
+    }
+
+    /// `a + b` and the like. What is known exactly, the interpreter works out.
+    fn calculate(&self, op: BinOp, a: &Value, b: &Value) -> Value {
+        // Joining texts isn't calculating, for a test that has something else behind the door.
+        if self.help.mode != Mode::Off && !(op == BinOp::Concat && self.calc.is_wrong()) {
+            if let (Some(one), Some(other)) = (Input::plain(a), Input::plain(b)) {
+                if let Some(value) = self.operate(Operator::Two(op), &[vec![one], vec![other]]) {
+                    return value;
+                }
+            }
+        }
+        Value::calculate(op, a, b, &self.calc)
+    }
+
+    fn operate(&self, op: Operator, inputs: &[Vec<Input>]) -> Option<Value> {
+        let ask = Ask { work: Work::Operator(op), inputs: Some(inputs), is_certain: true, effects: 0 };
+        match &*self.room.borrow_mut().ask(&ask) {
+            Outcome::Known(values) => values.first().cloned(),
+            _ => None,
+        }
+    }
+
+    /// One of the results of a call, if the interpreter can tell it.
+    fn worked_out(&self, call: &Call, number: usize, state: &State) -> Option<Value> {
+        match &*self.work_out(call, state)? {
+            Outcome::Known(values) | Outcome::MayFail(values, _) => {
+                Some(values.get(number).cloned().unwrap_or(Value::kinds(NIL)))
+            }
+            // Nobody comes further than this. But what comes after it stays in the picture.
+            _ => None,
+        }
+    }
+
+    /// Whether a call of a function of the script neither changes nor keeps nor gives back a table that it gets.
+    fn leaves_alone(&self, call: &Expr, state: &State) -> bool {
+        let ExprKind::Call(call) = &call.kind else { return false };
+        let is_open = |value: &Value| match &value.what {
+            What::Fresh(shape) => shape.fields.iter().any(|(_, value)| value.can(TABLE)),
+            _ => value.can(TABLE),
+        };
+        match self.work_out(call, state).as_deref() {
+            Some(Outcome::Known(values) | Outcome::MayFail(values, _)) => !values.iter().any(is_open),
+            _ => false,
+        }
+    }
+
+    /// Asks the closed room about a call, if it is one that a room may know something about.
+    fn work_out(&self, call: &Call, state: &State) -> Option<Rc<Outcome>> {
+        if self.help.mode == Mode::Off {
+            return None;
+        }
+        let mut name = None;
+        match (&call.method, &call.func.kind) {
+            (None, ExprKind::Local(_)) if self.help.mode >= Mode::Balanced => {}
+            (Some((method, _)), _) => name = Some((format!("string.{method}"), "string")),
+            (None, ExprKind::Global(function)) => name = Some((function.to_string(), &**function)),
+            (None, ExprKind::Field(library, function, _)) => match &library.kind {
+                ExprKind::Global(library) => name = Some((format!("{library}.{function}"), &**library)),
+                _ => return None,
+            },
+            _ => return None,
+        }
+        let Some((name, root)) = name else { return self.call_piece(call, state) };
+        if !is_allowed(&name) || matches!(&*name, "pairs" | "ipairs") {
+            return None;
+        }
+        let mut lost = Vec::new();
+        let mut effects = 0;
+        let mut inputs = Some(Vec::new());
+        if call.method.is_some() {
+            // Only what is certainly a text has the functions of texts. Zero values means that nobody comes here.
+            let text = self.value(&call.func, state, &mut lost);
+            if !text.is(TEXT) {
+                return None;
+            }
+            inputs = self.inputs_of(&text, state).map(|one| vec![one]);
+        }
+        let more = self.inputs(&call.args, state, false, &mut effects)?;
+        let inputs = inputs.zip(more).map(|(mut inputs, more)| {
+            inputs.extend(more);
+            inputs
+        });
+        if inputs.is_none() && !self.is_detailed {
+            return None;
+        }
+        let is_certain = self.functions().is_builtin(root);
+        let ask = Ask { work: Work::Library(&name), inputs: inputs.as_deref(), is_certain, effects };
+        let outcome = self.room.borrow_mut().ask(&ask);
+        self.note(call, &name, &outcome);
+        Some(outcome)
+    }
+
+    fn functions(&self) -> &Functions<'t> {
+        self.functions.get_or_init(|| Functions::new(self.ast))
+    }
+
+    /// Writes down what the room says about a calculation, also if it didn't run.
+    fn note_operator(&self, expr: &Expr, op: Operator, sides: &[&Value], state: &State) {
+        if !self.is_detailed || self.help.mode == Mode::Off || sides.iter().any(|side| side.is_none()) {
+            return;
+        }
+        let inputs: Option<Vec<_>> = sides.iter().map(|side| Some(vec![self.input(side, state, 0)?])).collect();
+        // A table can have a metatable, unless all of it is known.
+        let hidden = inputs.is_none() && sides.iter().any(|side| side.can(TABLE | OTHER));
+        let effects = if hidden { effects::HIDDEN } else { 0 };
+        let ask = Ask { work: Work::Operator(op), inputs: inputs.as_deref(), is_certain: true, effects };
+        let outcome = self.room.borrow_mut().ask(&ask);
+        self.write_evaluation(expr.span, op.name(), &outcome);
+    }
+
+    fn note(&self, call: &Call, what: &str, outcome: &Rc<Outcome>) {
+        let end = call.args.last().map_or(call.name_at(), |arg| arg.span.end);
+        self.write_evaluation(Span { start: call.func.span.start, end }, what, outcome);
+    }
+
+    fn write_evaluation(&self, span: Span, what: &str, outcome: &Rc<Outcome>) {
+        if self.is_detailed {
+            let one = Evaluation { span, what: what.to_owned(), outcome: outcome.clone() };
+            self.asks.borrow_mut().insert((span.start, span.end), one);
+        }
+    }
+
+    /// The same for a function of the script.
+    fn call_piece(&self, call: &Call, state: &State) -> Option<Rc<Outcome>> {
+        // The variables aren't known before the functions had their turns.
+        let What::Function(id) = self.value(&call.func, state, &mut Vec::new()).what else { return None };
+        let id = id as usize;
+        let mut effects = 0;
+        let inputs = self.inputs(&call.args, state, true, &mut effects)?;
+        if inputs.is_none() && !self.is_detailed {
+            return None;
+        }
+        let piece =
+            self.pieces.borrow_mut().entry(id).or_insert_with(|| self.functions().piece(id).map(Rc::new)).clone()?;
+        let Some(done) = &self.help.effects else {
+            if piece.operations.iter().all(|name| crate::room::is_known(name)) {
+                self.wants_functions.set(true);
+            }
+            return None;
+        };
+        effects |= done[id];
+        let known: Option<Vec<Input>> = piece.known.iter().map(|id| self.input(&self.fixed[*id], state, 0)).collect();
+        if known.is_none() && !self.is_detailed {
+            return None;
+        }
+        let work = Work::Function(&piece, &self.ast.locals, known.as_deref());
+        let ask = Ask { work, inputs: inputs.as_deref(), is_certain: true, effects };
+        let outcome = self.room.borrow_mut().ask(&ask);
+        let name = if let ExprKind::Local(id) = call.func.kind { &*self.ast.locals[id].name } else { "" };
+        self.note(call, name, &outcome);
+        Some(outcome)
+    }
+
+    /// What goes into a call, for each argument all that it can be. Nothing at all if nobody comes here so far, and
+    /// nothing in it if something isn't known. `effects` gets what can happen with that.
+    #[allow(clippy::option_option)]
+    fn inputs(
+        &self,
+        args: &[Expr],
+        state: &State,
+        is_own: bool,
+        effects: &mut Effects,
+    ) -> Option<Option<Vec<Vec<Input>>>> {
+        let mut inputs = Some(Vec::with_capacity(args.len()));
+        for (at, arg) in args.iter().enumerate() {
+            let mut lost = Vec::new();
+            if at + 1 == args.len() && arg.is_multi() {
+                // How many values come out of it matters.
+                let outcome = if let ExprKind::Call(call) = &arg.kind { self.work_out(call, state) } else { None };
+                if let Some(Outcome::Known(values)) = outcome.as_deref() {
+                    if is_own || values.len() == 1 {
+                        let more: Option<Vec<_>> = values.iter().map(|value| self.inputs_of(value, state)).collect();
+                        inputs = inputs.zip(more).map(|(mut inputs, more)| {
+                            inputs.extend(more);
+                            inputs
+                        });
+                        continue;
+                    }
+                }
+                if self.value(arg, state, &mut lost).is_none() {
+                    return None;
+                }
+                inputs = None;
+                continue;
+            }
+            let (value, input) = if let ExprKind::Table(_) = arg.ungrouped().kind {
+                let mut state = state.clone();
+                let value = self.make(arg, &mut state, &mut lost);
+                let input = self.inputs_of(&value, &state);
+                (value, input)
+            } else {
+                let value = self.value(arg, state, &mut lost);
+                let input = self.inputs_of(&value, state);
+                (value, input)
+            };
+            if value.is_none() {
+                return None;
+            }
+            if input.is_none() {
+                // A function would be called, and a table can have a metatable.
+                *effects |= if value.can(FUNCTION) { effects::UNKNOWN } else { 0 };
+                *effects |= if value.can(TABLE | OTHER) { effects::HIDDEN } else { 0 };
+            }
+            inputs = inputs.zip(input).map(|(mut inputs, input)| {
+                inputs.push(input);
+                inputs
+            });
+        }
+        Some(inputs)
+    }
+
+    /// All that a value can be, if that is only a few.
+    fn inputs_of(&self, value: &Value, state: &State) -> Option<Vec<Input>> {
+        if value.is(TABLE) {
+            return self.input(value, state, 0).map(|one| vec![one]);
+        }
+        let most = self.room.borrow().bounds().ways;
+        Input::each(value, most)
+    }
+
+    fn input(&self, value: &Value, state: &State, depth: usize) -> Option<Input> {
+        if !value.is(TABLE) {
+            return Input::plain(value);
+        }
+        // A table can be in itself.
+        if depth > 5 {
+            return None;
+        }
+        let shape = self.shape(value, state).filter(|shape| shape.rest.is(NILS))?;
+        let same = match &value.what {
+            What::Site(site) => Some(Same::Site(*site)),
+            What::Fixed(shape) => Some(Same::Shape(Rc::as_ptr(shape) as usize)),
+            _ => None,
+        };
+        let there = shape.fields.iter().filter(|(_, value)| !value.is(NILS));
+        let fields: Option<Vec<_>> =
+            there.map(|(key, value)| Some((key.clone(), self.input(value, state, depth + 1)?))).collect();
+        Some(Input::Table(same, fields?.into()))
     }
 
     /// What a function of this script returns.
@@ -1233,6 +1625,9 @@ impl<'t, 'p> Walk<'t, 'p> {
     }
 
     fn call(&self, call: &Call, state: &State, lost: &mut Vec<u32>) -> Value {
+        if let Some(value) = self.worked_out(call, 0, state) {
+            return value;
+        }
         let named = |arg: Option<&Expr>| match arg.map(|arg| &arg.kind) {
             Some(ExprKind::Str(name)) => std::str::from_utf8(name).ok().map(|name| What::Object(name.into(), true)),
             _ => None,
@@ -1308,8 +1703,8 @@ impl<'t, 'p> Walk<'t, 'p> {
                     if value.is_none() {
                         return value;
                     }
-                    all = Value::calculate(BinOp::Concat, &all, &value, &self.calc);
-                    all = Value::calculate(BinOp::Concat, &all, &Value::text(text.clone()), &self.calc);
+                    all = self.calculate(BinOp::Concat, &all, &value);
+                    all = self.calculate(BinOp::Concat, &all, &Value::text(text.clone()));
                 }
                 all
             }
@@ -1326,6 +1721,12 @@ impl<'t, 'p> Walk<'t, 'p> {
             }
             ExprKind::Unary(UnOp::Len, inner) => {
                 let value = self.value(inner, state, lost);
+                if self.help.mode != Mode::Off && value.is(TEXT | TABLE) {
+                    let known = self.inputs_of(&value, state).filter(|inputs| inputs.len() == 1);
+                    if let Some(length) = known.and_then(|inputs| self.operate(Operator::One(UnOp::Len), &[inputs])) {
+                        return length;
+                    }
+                }
                 match value.kinds {
                     0 => Value::NONE,
                     _ if value.can(OTHER) => Value::ALL,
@@ -1359,7 +1760,10 @@ impl<'t, 'p> Walk<'t, 'p> {
                     BinOp::Le => one.is_below(&other, true),
                     BinOp::Gt => other.is_below(&one, false),
                     BinOp::Ge => other.is_below(&one, true),
-                    _ => return Value::calculate(*op, &one, &other, &self.calc),
+                    _ => {
+                        self.note_operator(expr, Operator::Two(*op), &[&one, &other], state);
+                        return self.calculate(*op, &one, &other);
+                    }
                 };
                 Value::answer(answer)
             }

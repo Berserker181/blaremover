@@ -20,6 +20,27 @@ pub struct Ast {
     pub parents: Vec<FunctionId>,
 }
 
+impl Ast {
+    /// By their numbers. Those in types aren't in the tree.
+    pub fn functions(&self) -> Vec<Option<&Function>> {
+        let mut functions = vec![None; self.parents.len()];
+        functions[MAIN] = Some(&self.main);
+        let mut inner: Vec<&Function> = Vec::new();
+        self.main.body.each_stat(&mut |stat| {
+            if let StatKind::LocalFunction { func, .. } | StatKind::Function { func, .. } = &stat.kind {
+                inner.push(func);
+            }
+        });
+        self.main.body.each_expr(&mut |expr| {
+            if let ExprKind::Function(func) = &expr.kind {
+                inner.push(func);
+            }
+        });
+        inner.into_iter().for_each(|func| functions[func.id] = Some(func));
+        functions
+    }
+}
+
 #[derive(Debug)]
 pub struct Local {
     pub name: Rc<str>,

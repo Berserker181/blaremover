@@ -13,6 +13,7 @@ use std::rc::Rc;
 use sharp_luau::ast::{Expr, ExprKind};
 use sharp_luau::parser::parse;
 use sharp_luau::possible::*;
+use sharp_luau::room::Counts;
 use sharp_luau::vm::{Limits, Vm};
 
 /// What the scripts can call and what nobody can know: "unknown" gives any value, and changes tables that it got before.
@@ -86,6 +87,10 @@ struct Writer {
     /// How many variables the function has that is written now.
     room: usize,
     has_tables: bool,
+    /// The interpreter should be able to work out some functions of this script, and what Luau's library gives.
+    has_help: bool,
+    /// How many of the last variables the function has that is written now, if it is one of these.
+    own: Option<usize>,
 }
 
 impl Writer {
@@ -93,12 +98,24 @@ impl Writer {
         if self.names.is_empty() {
             return "(nil)".into();
         }
+        if let Some(own) = self.own.map(|before| self.names.len() - before).filter(|own| *own > 0) {
+            // Mostly, but sometimes it uses something from outside.
+            if self.random.below(12) > 0 {
+                return self.names[self.names.len() - 1 - self.random.below(own)].clone();
+            }
+        }
         let at = self.names.len() - 1 - self.random.below(self.names.len()).min(self.random.below(self.names.len()));
         self.names[at].clone()
     }
 
     fn value(&mut self, depth: usize) -> String {
         let simple = depth == 0;
+        if self.has_help && self.random.below(4) == 0 {
+            return self.library(depth);
+        }
+        if self.own.is_some() {
+            return self.plain(depth);
+        }
         // Half of the scripts mostly hand tables around.
         if self.has_tables && self.random.below(3) > 0 {
             return match self.random.below(if simple { 5 } else { 9 }) {
@@ -145,7 +162,106 @@ impl Writer {
         }
     }
 
+    /// Something that only depends on what is written there.
+    fn plain(&mut self, depth: usize) -> String {
+        match self.random.below(if depth == 0 { 9 } else { 20 }) {
+            0..=2 => self.random.one(&["0", "1", "2", "3", "-1", "0.5", "10"]).into(),
+            3 => self.random.one(&["'a'", "'b'", "'1'", "nil", "true"]).into(),
+            4..=7 => self.name(),
+            8 => format!("{}.{}", self.name(), self.random.one(&["a", "b"])),
+            9..=12 => {
+                let op = self.random.one(&["+", "-", "*", "/", "%", "+", "..", "^"]);
+                format!("({} {op} {})", self.plain(depth - 1), self.plain(depth - 1))
+            }
+            13 => format!("{{ a = {}, b = {} }}", self.plain(depth - 1), self.plain(depth - 1)),
+            14 => format!("{{ {}, {} }}", self.plain(depth - 1), self.plain(depth - 1)),
+            15 | 16 => {
+                format!("({} {} {})", self.plain(depth - 1), self.random.one(&["and", "or"]), self.plain(depth - 1))
+            }
+            17 => format!("({} == {})", self.plain(depth - 1), self.plain(depth - 1)),
+            _ => match self.functions.len() {
+                0 => "1".into(),
+                many => {
+                    let name = self.functions[self.random.below(many)].clone();
+                    format!("{name}({}, {})", self.plain(depth - 1), self.plain(0))
+                }
+            },
+        }
+    }
+
+    /// What Luau's library gives for something.
+    fn library(&mut self, depth: usize) -> String {
+        let depth = depth.saturating_sub(1);
+        let (one, two) = (self.plain(depth), self.plain(0));
+        match self.random.below(18) {
+            0 | 1 => format!("tonumber({one})"),
+            2 => format!("tostring({one})"),
+            3 => format!("type({one})"),
+            4 => format!("math.{}({one})", self.random.one(&["floor", "ceil", "abs", "sqrt", "round", "sign"])),
+            5 => format!("math.{}({one}, {two})", self.random.one(&["max", "min", "fmod"])),
+            6 => format!("string.rep('ab', {two})"),
+            7 => format!("string.sub('hello', {one}, {two})"),
+            8 => format!("('Word'):{}()", self.random.one(&["upper", "lower", "reverse", "len"])),
+            9 => format!("string.format('%d %s', {one}, {two})"),
+            10 => "#'four'".into(),
+            11 => format!("#{one}"),
+            12 => format!("select(2, {one}, {two})"),
+            13 => format!("table.concat({{ {one}, {two} }}, ',')"),
+            14 => format!("table.find({{ 1, 2, 'a' }}, {two})"),
+            15 => format!("table.pack({one}, {two})"),
+            16 => format!("table.clone({one})"),
+            _ => format!("(string.gsub('banana', 'a', {two}))"),
+        }
+    }
+
+    /// A function that only works with what it gets, for the most part.
+    fn pure_function(&mut self) {
+        let name = format!("p{}", self.count);
+        self.count += 1;
+        let (one, two) = (self.new_name(), self.new_name());
+        self.line(&format!("local function {name}({one}, {two})"));
+        self.own = Some(self.names.len());
+        self.names.extend([one, two]);
+        self.functions.push(name);
+        self.depth += 1;
+        for _ in 0..self.random.below(4) {
+            match self.random.below(6) {
+                0 | 1 => {
+                    let (name, value) = (self.new_name(), self.value(1));
+                    self.line(&format!("local {name} = {value}"));
+                    self.names.push(name);
+                }
+                2 => {
+                    let text = format!("if {} then return {} end", self.plain(1), self.value(1));
+                    self.line(&text);
+                }
+                3 => {
+                    let text = format!("{} = {}", self.name(), self.value(1));
+                    self.assign(&text);
+                }
+                4 => {
+                    let (name, other) = (self.name(), self.name());
+                    let text = format!("for i = 1, 3 do if type({name}) == 'number' then {name} += i end end\n\tif type({other}) == 'table' then {other}.a = 3 end");
+                    self.assign(&text);
+                }
+                _ => {
+                    let (name, value) = (self.new_name(), self.plain(1));
+                    self.line(&format!("local {name} = {{}}\n\tfor i = 1, 3 do table.insert({name}, {value}) end"));
+                    self.names.push(name);
+                }
+            }
+        }
+        let text = format!("return {}, {}", self.value(2), self.value(1));
+        self.line(&text);
+        self.depth -= 1;
+        self.names.truncate(self.own.take().unwrap_or(0));
+        self.line("end");
+    }
+
     fn condition(&mut self, depth: usize) -> String {
+        if self.own.is_some() {
+            return self.plain(depth);
+        }
         match self.random.below(12) {
             0..=3 => {
                 let op = self.random.one(&["<", "<=", ">", ">=", "==", "~="]);
@@ -174,6 +290,10 @@ impl Writer {
         }
         self.places += 1;
         let place = self.places;
+        if self.has_help && self.random.below(4) == 0 {
+            let value = self.value(1);
+            return self.line(&format!("check({place}, {value})"));
+        }
         match self.random.below(3) {
             0 => {
                 let field = self.random.one(&["a", "b"]);
@@ -201,6 +321,19 @@ impl Writer {
     }
 
     fn statement(&mut self) {
+        if self.has_help && self.random.below(5) == 0 {
+            if self.functions.is_empty() || self.random.below(3) == 0 {
+                return self.pure_function();
+            }
+            if self.room > 1 {
+                self.room -= 2;
+                let function = self.functions[self.random.below(self.functions.len())].clone();
+                let (one, two) = (self.new_name(), self.new_name());
+                let text = format!("local {one}, {two} = {function}({}, {})", self.plain(1), self.plain(0));
+                self.line(&text);
+                return self.names.extend([one, two]);
+            }
+        }
         let mut choice = self.random.below(if self.depth > 4 { 14 } else { 30 });
         if self.has_tables && self.random.below(3) == 0 {
             choice = 6 + self.random.below(5);
@@ -347,7 +480,7 @@ impl Writer {
     }
 }
 
-fn script(seed: u64) -> String {
+fn script(seed: u64, has_help: bool) -> String {
     let random = Random((seed + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
     let mut writer = Writer {
         random,
@@ -360,6 +493,8 @@ fn script(seed: u64) -> String {
         loops: 0,
         room: 60,
         has_tables: seed.is_multiple_of(2),
+        has_help,
+        own: None,
     };
     for name in ["v0", "w0"] {
         let value = writer.value(1);
@@ -431,10 +566,10 @@ fn is_in(kind: &str, text: &str, value: &Value) -> bool {
 }
 
 /// How many values turned up, and at how many of these places something was known.
-fn try_one(source: &str, seed: u64) -> Result<(usize, usize), String> {
+fn try_one(source: &str, seed: u64) -> Result<(usize, usize, Counts), String> {
     let parsed = parse(source.as_bytes());
     if !parsed.errors.is_empty() {
-        return Ok((0, 0));
+        return Ok((0, 0, Counts::default()));
     }
     let flow = parsed.flow();
     let mut asked: BTreeMap<usize, &Expr> = BTreeMap::new();
@@ -448,6 +583,10 @@ fn try_one(source: &str, seed: u64) -> Result<(usize, usize), String> {
             }
         }
     });
+    // A call that always fails gives nothing that could be checked.
+    let fails = |expr: &Expr| {
+        flow.failures().iter().any(|(span, _)| expr.span.start <= span.start && span.end <= expr.span.end)
+    };
     let (mut count, mut known) = (0, 0);
     for run_seed in [1, 7919] {
         for line in run(source, run_seed + seed as u32).lines() {
@@ -459,6 +598,9 @@ fn try_one(source: &str, seed: u64) -> Result<(usize, usize), String> {
             let is_right = flow.paths.is_reached(expr.span.start) && is_in(kind, text, value);
             count += 1;
             known += usize::from(!value.is_any());
+            if fails(expr) && matches!(expr.kind, ExprKind::Call(_)) {
+                return Err(format!("check({place}) was reached, but the call in it should always fail"));
+            }
             if !is_right {
                 let is_reached = flow.paths.is_reached(expr.span.start);
                 let said = if is_reached { value.describe() } else { "a place where no run comes to".into() };
@@ -466,7 +608,7 @@ fn try_one(source: &str, seed: u64) -> Result<(usize, usize), String> {
             }
         }
     }
-    Ok((count, known))
+    Ok((count, known, flow.counts()))
 }
 
 /// The same mistake in a shorter script: leaves out lines as long as it is still there.
@@ -488,19 +630,34 @@ fn shorten(mut source: String, seed: u64) -> String {
 
 #[test]
 fn whatever_is_said_about_a_value_holds() {
+    values_hold(false);
+}
+
+/// The same for scripts in which the interpreter can work out much.
+#[test]
+fn whatever_the_interpreter_works_out_holds() {
+    values_hold(true);
+}
+
+fn values_hold(has_help: bool) {
     let number = |name: &str, or: u64| std::env::var(name).ok().and_then(|text| text.parse().ok()).unwrap_or(or);
     let (rounds, seed) = (number("ROUNDS", 1_500), number("SEED", 1));
-    let (mut count, mut known) = (0, 0);
+    let (mut count, mut known, mut counts) = (0, 0, Counts::default());
     for seed in seed..seed + rounds {
-        let source = script(seed);
+        let source = script(seed, has_help);
         let errors = parse(source.as_bytes()).errors;
         assert!(errors.is_empty(), "{source}\n{errors:?}");
-        let (more, more_known) = try_one(&source, seed).unwrap_or_else(|_| {
+        let (more, more_known, done) = try_one(&source, seed).unwrap_or_else(|_| {
             let short = shorten(source, seed);
             panic!("SEED={seed}: {}\n{short}", try_one(&short, seed).expect_err("it is still wrong"))
         });
         (count, known) = (count + more, known + more_known);
+        counts.add(&done);
     }
-    println!("{count} values in {rounds} scripts, something was known about {known} of them");
+    println!("{count} values in {rounds} scripts, something was known about {known} of them. {counts:?}");
+    if has_help {
+        let enough = 2 * rounds;
+        assert!(counts.known > enough && counts.failed > enough / 10, "the interpreter did too little: {counts:?}");
+    }
     assert!(known * 4 > count, "only {known} of {count} values were known, so this test proves too little");
 }

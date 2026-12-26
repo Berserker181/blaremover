@@ -32,7 +32,7 @@ pub const NO: Kinds = NILS | FALSE;
 /// More texts than this are just "text".
 const TEXTS: usize = 8;
 /// Longer ones aren't put together.
-const LONGEST: usize = 1000;
+pub(crate) const LONGEST: usize = 1000;
 /// With more fields than this, a table can have any.
 pub const FIELDS: usize = 64;
 
