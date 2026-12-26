@@ -1969,6 +1969,38 @@ do
 		finish(studio)
 	end)
 
+	test("performance", "a name that is nowhere is looked for with pauses, and all of them in one go", function()
+		-- How many chances to pause a look has if this many names are nowhere, with 300 things in the game.
+		local function chances(names: number): number
+			local source = ""
+			for index = 1, names do source ..= `workspace.Nowhere{string.rep("x", index * 4)}.Anchored = true\n` end
+			local studio = start(nil, function(studio, s)
+				local at = s.ServerStorage
+				for index = 1, 300 do
+					at = studio.new("Folder", "F" .. index, if index % 10 == 1 then s.ServerStorage else at)
+				end
+				studio.new("Script", "Main", s.ServerScriptService, { Source = source })
+			end)
+			local session = studio.modules.session
+			session:setLooksForNames(true)
+			check(studio)
+			local missing = 0
+			for _, finding in session.findings do
+				if finding.rule == "missing-thing" then missing += 1 end
+			end
+			equal(missing, names)
+			local count = 0
+			studio.modules.Ways.look(session.ways, function(id)
+				return session.known[id].target
+			end, function() return "" end, function() count += 1 end)
+			finish(studio)
+			return count
+		end
+		local one = chances(1)
+		equal(one >= 300, true, "between two things")
+		equal(chances(20) - one < 100, true, "not everything again for each name")
+	end)
+
 	-- Finding the right problem ------------------------------------------------------------------------------------------------------
 
 	test("user interface", "problems that can be fixed have their own filter", function()

@@ -1476,15 +1476,19 @@ local function near(at: Instance, name: string): string?
 	return best
 end
 
--- Whether something with this name waits somewhere to be copied.
-local function isStored(name: string): boolean
-	for _, store in STORES do
-		local ok, service = pcall(game.GetService, game, store)
-		if ok and service:FindFirstChild(name, true) then
-			return true
+-- Goes through everything in `from`, and tells the first thing with each name, the ones further out before those inside
+-- of them. FindFirstChild can look inside of everything too, but in a large game Studio stands still for that long.
+local function addNames(first: { [string]: Instance }, from: Instance, step: () -> ())
+	local waiting, at = { from }, 1
+	while waiting[at] do
+		for _, child in waiting[at]:GetChildren() do
+			step()
+			local name = child.Name
+			first[name] = first[name] or child
+			table.insert(waiting, child)
 		end
+		at += 1
 	end
-	return false
 end
 
 -- The items for the checker program: every name that isn't there, once for each script. `targetOf` gives the script
@@ -1492,9 +1496,11 @@ end
 function Ways.look(ways: { Way }, targetOf: (number) -> Instance?, lineOf: (number, number) -> string, step: () -> ()): { any }
 	local items = {}
 	local said: { [string]: boolean } = {}
-	-- What is found out about a name once. In a large game each of these goes through everything.
-	local stored: { [string]: boolean } = {}
-	local elsewhere: { [string]: string } = {}
+	-- The names of everything that waits somewhere to be copied, and of everything in the workspace. That is a lot in a
+	-- large game, so it is only gone through if something is missing, and once for all of them.
+	local stored: { [string]: Instance }?, inWorkspace: { [string]: Instance }? = nil, nil
+	-- What was probably meant, for each place and name. Many scripts can have the same mistake.
+	local meantAt: { [Instance]: { [string]: string | false } } = {}
 	for _, way in ways do
 		step()
 		local target = targetOf(way.script)
@@ -1511,24 +1517,36 @@ function Ways.look(ways: { Way }, targetOf: (number) -> Instance?, lineOf: (numb
 			continue
 		end
 		said[key] = true
-		local meant = near(at, name)
-		if not meant then
-			if stored[name] == nil then
-				stored[name] = isStored(name)
-			end
-			if stored[name] then
-				continue
-			end
+		local known = meantAt[at] or {}
+		meantAt[at] = known
+		if known[name] == nil then
+			known[name] = near(at, name) or false
 		end
+		local meant = known[name]
 		local note = `{place} has no "{Paths.clean(name)}".`
 		if meant then
 			note ..= ` Did you mean "{Paths.clean(meant)}"?`
 		else
-			if not elsewhere[name] then
-				local other = workspace:FindFirstChild(name, true)
-				elsewhere[name] = if other then ` There is one in {Paths.of(other.Parent or workspace)}.` else ""
+			if not stored then
+				stored = {}
+				for _, store in STORES do
+					local ok, service = pcall(game.GetService, game, store)
+					if ok then
+						addNames(stored :: any, service, step)
+					end
+				end
 			end
-			note ..= elsewhere[name]
+			if (stored :: any)[name] then
+				continue
+			end
+			if not inWorkspace then
+				inWorkspace = {}
+				addNames(inWorkspace :: any, workspace, step)
+			end
+			local other = (inWorkspace :: any)[name]
+			if other then
+				note ..= ` There is one in {Paths.of(other.Parent or workspace)}.`
+			end
 		end
 		table.insert(items, { rule = "missing-thing", where = way.where, script = way.script, text = way.text, line = way.line, code = lineOf(way.script, way.line), note = note })
 	end
