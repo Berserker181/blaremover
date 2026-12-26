@@ -63,6 +63,8 @@ calama-tycoon	failing-line	*	right		used above its own line
 imperium	unfiltered-text	src.ServerScriptService.Game.Start:235	wrong	check not seen	only House or Hotel come through
 imperium	unfiltered-text	src.ServerScriptService.Game.Start:347	wrong	other	the name of the server's own asset
 imperium	unfiltered-text	src.ServerScriptService.Lobby.Start:55	wrong	check not seen	the password only goes back to the owner
+maze-world	wrong-call	~logger.d(	right		function logger:d(format, ...) gets the text as self
+maze-world	missing-function	~logger:warn(	right		the logger has w, but no warn
 maze-world	failing-line	src.serverStorage.GameAnalytics.HttpApi.HashLib:*	wrong	check not seen	a branch that never runs here
 maze-world	failing-line	note~'Game'	wrong	library	an old spelling that still works
 nostalgia-zone	failing-line	note~'Game'	wrong	library	an old spelling that still works
@@ -119,6 +121,7 @@ vesteria	missing-function	~WhisperModule	wrong	check not seen	asks first if it i
 vesteria	missing-function	~getBestButton	right		the module has no such function
 nevermore	missing-function	src.blend.src.Shared.Blend.Blend:948	right		the module has no such function
 traitor	no-minute-limit	*	wrong	check not seen	once for each life: it leaves when the note is there
+traitor	unfiltered-text	Source.Server.Actions.TransferCredits:48	wrong	check not seen	the name has to be one of the players, and the text only goes back to who sent it
 traitor	short-limit	*	wrong	other	the player picks a ready-made message, so nobody types
 adonis	off-screen-code	*	wrong	other	the end of a long text
 vesteria	off-screen-code	*	right		keys below 80 empty lines
@@ -141,6 +144,8 @@ minershaven	failing-line	*	right		adds two texts with +
 nevermore	failing-line	note~calling it fails	right		a template that a tool fills in: Roblox can not run it as it is
 nevermore	failing-line	src.adorneedata.src.Shared.AdorneeData:323	right		inside "if valueObject == nil", so it sets a value on nothing
 nevermore	failing-line	*	wrong	check not seen	a test that wants the error
+paint-or-hide	failing-line	src.UI.Components.BannerBackground:26	right		RankConfig has no BANNER_STYLES
+paint-or-hide	failing-line	~BANNER_STYLES	unsure		the same mistake as in BannerBackground:26, which would count one thing again and again
 paint-or-hide	failing-line	note~'DEPS'	unsure		made for a program that is not Roblox
 paint-or-hide	failing-line	~string.format	right		the bracket closes too early
 paint-or-hide	failing-line	note~is not a number	wrong	check not seen	a test that wants the error

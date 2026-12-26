@@ -333,7 +333,6 @@ cmdr	unprotected-save	Cmdr.BuiltInCommands.Utility.varSetServer:20
 game-studio-tycoon	unfiltered-text	src.server.Services.DevelopmentService:102
 hotshot	blank-filter	src.ReplicatedStorage.Modules.Commands.CommandsServer.Cmdr.BuiltInCommands.Admin.announceServer:10
 hotshot	broken-script	src.ReplicatedStorage.Modules.UI.Screens.RobuxShop.Stories.LoveshotBundle.story:33
-hotshot	client-delete	src.ReplicatedStorage.Modules.Trading.Server.TradeService:558
 hotshot	feb-2027	src.ReplicatedStorage.Modules.Utils.Scaler:36
 hotshot	hidden-code	src.ReplicatedStorage.Packages._Index.pepeeltoro41_ui-labs@2.4.2.ui-labs.Environment:13
 hotshot	invoke-client	src.ReplicatedStorage.Assets.Tools.Rainbow Carpet.Script:358
@@ -389,11 +388,14 @@ maze-world	failing-line	plugin.script.mark-plugin-as-dev:3
 maze-world	failing-line	plugin.script.mark-plugin-as-dev:9
 maze-world	hidden-code	src.server.main:10
 maze-world	invoke-client	src.HotReloadServer:58
+maze-world	missing-function	src.server.main:277
 maze-world	sends-data	src.serverStorage.GameAnalytics.HttpApi:108
 maze-world	sends-data	src.serverStorage.GameAnalytics.HttpApi:199
 maze-world	unprotected-save	src.common.Leaderboards:134
 maze-world	unprotected-save	src.common.Leaderboards:141
 maze-world	unprotected-save	src.common.Leaderboards:148
+maze-world	wrong-call	src.common.GhostAbility:11
+maze-world	wrong-call	src.common.RoomManager:17
 minershaven	failing-line	src.ServerScriptService.PlayerDataGuardian.DataLib:163
 minershaven	failing-line	src.Workspace.Market.MarketScript:180
 minershaven	hidden-code	src.ServerStorage.InnovationRobotDog.Script:15
@@ -924,6 +926,11 @@ paint-or-hide	failing-line	Packages._Index.evaera_promise@4.0.0.promise.modules.
 paint-or-hide	failing-line	Packages._Index.roblox_roact@1.4.4.roact.bin.bench:11
 paint-or-hide	failing-line	Packages._Index.roblox_roact@1.4.4.roact.bin.run-tests:21
 paint-or-hide	failing-line	Packages._Index.roblox_roact@1.4.4.roact.bin.spec:12
+paint-or-hide	failing-line	src.UI.Components.BannerBackground:115
+paint-or-hide	failing-line	src.UI.Components.BannerBackground:26
+paint-or-hide	failing-line	src.UI.Components.BannerBackground:67
+paint-or-hide	failing-line	src.UI.Components.PlayerProfileModal:133
+paint-or-hide	failing-line	src.UI.Components.ShopModal:22
 paint-or-hide	hidden-code	Packages._Index.evaera_promise@4.0.0.promise.modules.testez.modules.lemur.lib.Habitat:120
 paint-or-hide	hidden-code	Packages._Index.evaera_promise@4.0.0.promise.modules.testez.modules.lemur.lib.baste:179
 paint-or-hide	may-2027	src.Client.Controllers.RankController:46
@@ -966,10 +973,6 @@ slime-defense	unprotected-save	src.server.Modules.profiles:106
 slime-defense	unprotected-save	src.server.Modules.profiles:243
 slime-defense	unprotected-save	src.server.Modules.profiles:255
 slime-defense	unprotected-save	src.server.Modules.profiles:83
-steal-a-peptide	client-delete	src.server.Services.QuestService:206
-steal-a-peptide	client-delete	src.server.Services.ThriftService:485
-steal-a-peptide	client-delete	src.server.Services.WardrobeService:132
-steal-a-peptide	client-delete	src.server.Services.WardrobeService:84
 steal-a-peptide	feb-2027	src.client.Controllers.FishingController:903
 steal-a-peptide	feb-2027	src.client.Controllers.FishingController:917
 survivor-core	client-delete	src.systems.Harvesting:303
@@ -998,6 +1001,7 @@ traitor	may-2027	Source.Shared.Interface.Chat.ChatWindow:99
 traitor	may-2027	Source.Shared.Interface.Chat.HookClientMessage:23
 traitor	no-minute-limit	Source.Server.Chat.LastWords:9
 traitor	short-limit	Source.Server.Chat.QuickChatServer:15
+traitor	unfiltered-text	Source.Server.Actions.TransferCredits:48
 traitor	unfiltered-text	Source.Server.ServerCommandExecute:10
 vesteria	blank-filter	src.Chat.ChatServiceRunner.ChatChannel:310
 vesteria	blank-filter	src.Chat.ChatServiceRunner.Speaker:276
