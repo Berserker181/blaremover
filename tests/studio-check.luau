@@ -254,6 +254,39 @@ elseif marker then
 			waitFor("its end", function() return not has("failing-line", "ServerScriptService.Prices") end)
 			return nil
 		end)
+		step("the names of Roblox are as Studio has them, and a wrong one is found", function()
+			local RIGHT = 'local Players = game:GetService("Players")\nfor _, player in Players:GetPlayers() do\n\tplayer:Kick()\nend\nPlayers.PlayerAdded:Connect(function(player)\n\tprint(player.UserId, Enum.FontWeight.Bold)\nend)'
+			local made = newScript("Kicks", string.gsub(RIGHT, "Kick", "Kik"), s.game)
+			local WHERE = "ServerScriptService.Kicks"
+			waitFor("the mistake", function() return has("failing-line", WHERE) end)
+			local finding = has("failing-line", WHERE)
+			assert(finding.line == 3 and string.find(finding.note, "Kick", 1, true), finding.note)
+			made.Source = RIGHT
+			waitFor("its end", function() return not has("failing-line", WHERE) end)
+			made:Destroy()
+			if typeof(Enum) ~= "Enums" then return "only the real Studio can say more" end
+			-- What sharp-luau/tools/roblox-corrections.txt says against Roblox's documentation, or without it.
+			local wrong = {}
+			local function holds(name: string, ask: () -> any)
+				local ok, answer = pcall(ask)
+				if not (ok and answer) then table.insert(wrong, `{name}: {answer}`) end
+			end
+			local enums: any, part: any, mesh: any = Enum, Instance.new("Part"), Instance.new("MeshPart")
+			holds("EnumItem:IsA", function() return enums.KeyCode.E:IsA("KeyCode") and not enums.KeyCode.E:IsA("Material") end)
+			for name, value in { Delay = Delay, ElapsedTime = ElapsedTime, Spawn = Spawn, Stats = Stats, Version = Version, Wait = Wait } :: any do
+				holds(name, function() return type(value) == "function" end)
+			end
+			holds("Game and Workspace", function() return Game == game and Workspace == workspace end)
+			holds("Enum.FontWeight.Bold", function() return enums.FontWeight.Bold end)
+			holds("Enum.EasingStyle.Bezier", function() return enums.EasingStyle.Bezier end)
+			holds("Enum.PartType.Capsule", function() return enums.PartType.Capsule end)
+			holds("Path3D", function() return Instance.new("Path3D" :: any) end)
+			holds("no Enum.FileMode", function() return not pcall(function() return enums.FileMode end) end)
+			holds("AssemblyMass can't be set", function() return not pcall(function() part.AssemblyMass = 5 end) end)
+			holds("MeshId can't be set by scripts", function() return not pcall(function() mesh.MeshId = "rbxassetid://1" end) end)
+			for _, one in wrong do print(`CRC NAME {one}`) end
+			return if #wrong == 0 then "all as expected" else `{#wrong} are different: {table.concat(wrong, ", ")}`
+		end)
 		step("a value from another script shows a mistake, which goes away with the correction", function()
 			local RIGHT = "local Config = {\n\tFolder = \"Items\",\n\tStep = 20,\n}\nfunction Config.cost(count: number)\n\tlocal sum = 0\n\tfor index = 1, count do\n\t\tsum += index * Config.Step\n\tend\n\treturn sum\nend\nreturn Config"
 			local config = Instance.new("ModuleScript") :: any
