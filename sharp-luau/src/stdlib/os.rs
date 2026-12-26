@@ -33,7 +33,7 @@ fn now() -> i64 {
 }
 
 fn clock(vm: &mut Vm, _: Args) -> Res<()> {
-    vm.ret_number(vm.started.elapsed().as_secs_f64());
+    vm.ret_number(vm.started.map_or(0.0, |started| started.elapsed().as_secs_f64()));
     Ok(())
 }
 

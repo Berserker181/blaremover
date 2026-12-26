@@ -251,7 +251,8 @@ pub struct Vm {
     pub(crate) steps_left: u64,
     pub(crate) random: u64,
     optimize: bool,
-    pub(crate) started: std::time::Instant,
+    /// A closed interpreter has no clock. Asking for the time would also stop the program in a browser.
+    pub(crate) started: Option<std::time::Instant>,
     output: Box<dyn Write>,
     /// It only knows the functions of [`crate::room::ALLOWED`], and nothing can be loaded into it.
     closed: bool,
@@ -314,7 +315,7 @@ impl Vm {
             limits,
             random: 0,
             optimize: true,
-            started: std::time::Instant::now(),
+            started: (!closed).then(std::time::Instant::now),
             output: if closed { Box::new(std::io::sink()) } else { Box::new(std::io::stdout()) },
             closed,
             doubt: Cell::new(None),
