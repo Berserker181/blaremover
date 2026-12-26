@@ -369,6 +369,8 @@ struct Look<'t> {
     /// The variable or the table that the module returns.
     own: Option<&'t Expr>,
     node: Option<Node<'t>>,
+    /// What this script itself reads of it.
+    own_reads: Vec<Path>,
     /// The modules that were in there at some time.
     inner: Vec<usize>,
     /// What can happen to that at any time. It counts after everything that happens while the module loads.
@@ -390,6 +392,7 @@ impl<'t> Look<'t> {
             values: vec![None; count],
             own: returned(ast),
             node: None,
+            own_reads: Vec::new(),
             inner: Vec::new(),
             later: Vec::new(),
             needs: Vec::new(),
@@ -415,14 +418,24 @@ impl<'t> Look<'t> {
         for need in std::mem::take(&mut self.inner) {
             if !left.contains(&need) {
                 self.touch(need, Path::new(), Act::Leaks);
+                self.read(&(Root::Need(need), vec![None]));
             }
         }
+        // "M.Config.Speed" is something of the module Config.
+        let mut reads = Vec::new();
+        for path in std::mem::take(&mut self.own_reads) {
+            if let Some(node) = &node {
+                node.through(&path, None, &mut |need, path, _| reads.push((Root::Need(need), path)));
+            }
+        }
+        reads.iter().for_each(|read| self.read(read));
         node
     }
 
     fn last_node(&mut self) -> Option<Node<'t>> {
         let mut node = self.node.take()?;
-        for (path, act, at) in &self.later {
+        for (path, act, at) in &std::mem::take(&mut self.later) {
+            self.touch_inner(&node, path, *act);
             match act {
                 Act::Writes => node.put(path, *at, Node::Open),
                 _ => node.touch(path, *act),
@@ -597,9 +610,16 @@ impl<'t> Look<'t> {
             Some((Root::Need(need), path)) => self.touch(need, path, Act::Writes),
             Some((Root::Own, path)) => {
                 let at = target.span.start;
-                match (node, &mut self.node) {
-                    (Some(node), Some(own)) if is_top => own.put(&path, at, node),
-                    _ => self.later.push((path, Act::Writes, at)),
+                match (node, self.node.take()) {
+                    (Some(node), Some(mut own)) if is_top => {
+                        self.touch_inner(&own, &path, Act::Writes);
+                        own.put(&path, at, node);
+                        self.node = Some(own);
+                    }
+                    (_, own) => {
+                        self.node = own;
+                        self.later.push((path, Act::Writes, at));
+                    }
                 }
             }
             None => {
@@ -619,7 +639,17 @@ impl<'t> Look<'t> {
         }
     }
 
+    /// The same for the modules that are in what this module gives.
+    fn touch_inner(&mut self, node: &Node, path: &[Option<Name>], act: Act) {
+        let mut all = Vec::new();
+        node.through(path, Some(act), &mut |need, path, act| all.extend(act.map(|act| (need, path, act))));
+        all.into_iter().for_each(|(need, path, act)| self.touch(need, path, act));
+    }
+
     fn read(&mut self, (root, path): &(Root, Path)) {
+        if *root == Root::Own && !self.own_reads.contains(path) {
+            self.own_reads.push(path.clone());
+        }
         if let Root::Need(need) = root {
             let read = (*need, path.clone());
             if !self.needs[*need].steps.is_empty() && !self.reads.contains(&read) {
@@ -884,6 +914,25 @@ impl<'t> Node<'t> {
         match self {
             Self::Module(need) => tell(*need),
             Self::Table(fields, ..) => fields.iter().for_each(|(_, _, node)| node.each_module(tell)),
+            _ => {}
+        }
+    }
+
+    /// Tells what happens to the modules in here, if this happens to it. Without an act, something is only read.
+    fn through(&self, path: &[Option<Name>], act: Option<Act>, tell: &mut dyn FnMut(usize, Path, Option<Act>)) {
+        match (self, path) {
+            // Another value in the place of a module changes nothing in the module.
+            (Self::Module(_), []) if act == Some(Act::Writes) => {}
+            (Self::Module(need), _) => tell(*need, path.to_vec(), act),
+            (Self::Table(fields, ..), []) if act.is_some_and(|act| act != Act::Writes) => {
+                fields.iter().for_each(|(_, _, inner)| inner.through(&[], Some(Act::Leaks), tell));
+            }
+            (Self::Table(fields, ..), [name, rest @ ..]) => {
+                let is_it = |other: &Name| name.as_ref().is_none_or(|name| name == other);
+                for (_, _, inner) in fields.iter().filter(|(other, ..)| is_it(other)) {
+                    inner.through(rest, act, tell);
+                }
+            }
             _ => {}
         }
     }

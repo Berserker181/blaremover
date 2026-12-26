@@ -139,6 +139,9 @@ fn what_somebody_can_change_stays_unknown() {
         "local M = { Inner = require(script.Parent.Config) } someone(M) return M",
         "local M = { Inner = require(script.Parent.Config) } for k, v in x do M[k] = v end return M",
         "local M = { Inner = require(script.Parent.Config), someone() } return M",
+        "local M = { Inner = require(script.Parent.Config) } M.Inner.Speed = {} return M",
+        "local M = { Inner = require(script.Parent.Config) } function M.f() M.Inner.Speed = {} end return M",
+        "local M = { Inner = require(script.Parent.Config) } for _, one in M do one.Speed = {} end return M",
     ] {
         let found = stops(&[
             CONFIG,
