@@ -5,11 +5,12 @@
 //! names, so that `--!nolint` comments work in both.
 
 mod calls;
+mod declared;
 mod infer;
 mod piling;
 pub(crate) mod roblox;
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -21,6 +22,7 @@ use crate::flow::Flow;
 use crate::loops::{self, Act, Kind};
 use crate::parser::{parse, Parsed};
 use crate::possible::{What, FALSE, NILS};
+use crate::types::{Meant, Types};
 use infer::Type;
 use roblox::{api, closest, Api};
 
@@ -123,13 +125,14 @@ fn find(source: &[u8], parsed: &Parsed, only_errors: bool) -> Vec<Diagnostic> {
     }
     let mut linter = Linter::new(source, parsed);
     linter.only_errors = only_errors;
-    let main = &parsed.ast.main;
-    linter.functions.push(FunctionState { conditional: 0 });
-    linter.body(&main.body);
+    linter.look();
     budget::between();
     linter.failing_calls();
     linter.finish();
     budget::between();
+    if !only_errors && !parsed.ast.types.is_empty() {
+        add_hints(source, parsed, &mut linter.found);
+    }
     let (ignored, mut found) = directives(source);
     let errors: HashSet<u32> =
         linter.found.iter().filter(|d| d.severity == Severity::Error).map(|d| d.span.start).collect();
@@ -140,6 +143,26 @@ fn find(source: &[u8], parsed: &Parsed, only_errors: bool) -> Vec<Diagnostic> {
     found.sort_by_key(|d| (d.span.start, d.severity));
     found.dedup_by(|b, a| a.span == b.span && a.message == b.message);
     found
+}
+
+/// What is only wrong if the types are right that somebody wrote.
+fn add_hints(source: &[u8], parsed: &Parsed, found: &mut Vec<Diagnostic>) {
+    let mut linter = Linter::new(source, parsed);
+    linter.is_second = true;
+    linter.written = parsed.ast.functions();
+    linter.find_local_functions();
+    linter.look();
+    let known: HashMap<_, _> = found.iter().enumerate().map(|(at, one)| ((one.rule, one.span), at)).collect();
+    for hint in linter.found {
+        match known.get(&(hint.rule, hint.span)) {
+            None => found.push(hint),
+            // Without the type it was only a guess.
+            Some(at) if found[*at].severity == Severity::Warning && !hint.message.starts_with(&found[*at].message) => {
+                found[*at] = hint;
+            }
+            Some(_) => {}
+        }
+    }
 }
 
 /// Reads `--!nolint` comments, with or without the name of a rule.
@@ -208,7 +231,8 @@ struct FunctionState {
 }
 
 /// A function of a table, `function table.name()`.
-struct Method {
+struct Method<'a> {
+    func: &'a Function,
     is_method: bool,
     params: Vec<LocalId>,
     span: Span,
@@ -261,7 +285,20 @@ struct Linter<'a> {
     assigned: HashSet<Rc<str>>,
     /// Every name that the script uses for a field.
     fields: HashSet<Rc<str>>,
-    methods: HashMap<(LocalId, Rc<str>), Method>,
+    methods: HashMap<(LocalId, Rc<str>), Method<'a>>,
+    /// The local functions that nobody replaces.
+    local_functions: HashMap<LocalId, &'a Function>,
+    /// All functions by their numbers. Only in the second look.
+    written: Vec<Option<&'a Function>>,
+    /// This look also believes the types that somebody wrote. Everything that it finds is only a hint.
+    is_second: bool,
+    types: Types<'a>,
+    /// For each local, its type, as far as somebody wrote it down.
+    meant: Vec<Option<Meant<'a>>>,
+    /// What the functions around the current position give back.
+    returns: Vec<Option<&'a TypeNote>>,
+    /// Where the type is written that led to what is looked at now.
+    leans_on: Cell<Option<u32>>,
     /// Facts about the global functions of the script.
     global_functions: HashMap<Rc<str>, LocalFacts>,
     /// The script changes its environment, so globals cannot be known.
@@ -292,6 +329,13 @@ impl<'a> Linter<'a> {
             assigned: HashSet::new(),
             fields: HashSet::new(),
             methods: HashMap::new(),
+            local_functions: HashMap::new(),
+            written: Vec::new(),
+            is_second: false,
+            types: Types::new(ast),
+            meant: vec![None; ast.locals.len()],
+            returns: vec![None],
+            leans_on: Cell::new(None),
             global_functions: HashMap::new(),
             dynamic: false,
             meant_to_fail: 0,
@@ -302,8 +346,40 @@ impl<'a> Linter<'a> {
         linter
     }
 
+    fn find_local_functions(&mut self) {
+        let ast = self.ast;
+        let mut add = |id: LocalId, func: &'a Function| {
+            if !ast.locals[id].assigned() {
+                self.local_functions.insert(id, func);
+            }
+        };
+        ast.main.body.each_stat(&mut |stat| match &stat.kind {
+            StatKind::LocalFunction { var, func } => add(*var, func),
+            StatKind::Local { vars, values } => {
+                for (var, value) in vars.iter().zip(values) {
+                    if let ExprKind::Function(func) = &value.kind {
+                        add(*var, func);
+                    }
+                }
+            }
+            _ => {}
+        });
+    }
+
+    /// Goes through the script.
+    fn look(&mut self) {
+        self.functions.push(FunctionState { conditional: 0 });
+        self.body(&self.ast.main.body);
+    }
+
     fn report(&mut self, severity: Severity, rule: &'static str, span: Span, message: impl Into<String>) {
-        self.found.push(Diagnostic { severity, rule, message: message.into(), span, because: Vec::new() });
+        let (mut severity, mut message) = (severity, message.into());
+        if self.is_second {
+            let Some(at) = self.leans_on.get() else { return }; // The first look finds it too.
+            severity = Severity::Warning;
+            message += &format!(" (According to the type on line {})", self.lines.line(at));
+        }
+        self.found.push(Diagnostic { severity, rule, message, span, because: Vec::new() });
     }
 
     fn error(&mut self, rule: &'static str, span: Span, message: impl Into<String>) {
@@ -338,7 +414,7 @@ impl<'a> Linter<'a> {
     }
 
     /// Collects the names that are defined anywhere in the script.
-    fn survey(&mut self, block: &Block) {
+    fn survey(&mut self, block: &'a Block) {
         let mut replaced = Vec::new();
         let mut writes: HashMap<Rc<str>, u32> = HashMap::new();
         block.each_stat(&mut |stat| match &stat.kind {
@@ -359,7 +435,7 @@ impl<'a> Linter<'a> {
                 if let ExprKind::Field(object, name, _) = &target.kind {
                     if let ExprKind::Local(id) = object.kind {
                         let method =
-                            Method { is_method: func.is_method, params: func.params.clone(), span: target.span };
+                            Method { func, is_method: func.is_method, params: func.params.clone(), span: target.span };
                         if self.methods.insert((id, name.clone()), method).is_some() {
                             replaced.push((id, name.clone()));
                         }
@@ -427,7 +503,8 @@ impl<'a> Linter<'a> {
             self.stat(stat);
             if !reported && self.ends(stat, block.stats.get(index + 1)) {
                 // A `return` after `error()` keeps type checkers happy.
-                let pointless = |s: &&Stat| !matches!(s.kind, StatKind::Type | StatKind::Error | StatKind::Return(_));
+                let pointless =
+                    |s: &&Stat| !matches!(s.kind, StatKind::Type(_) | StatKind::Error | StatKind::Return(_));
                 let next = block.stats[index + 1..].iter().find(pointless);
                 if let Some(next) = next {
                     reported = true;
@@ -498,8 +575,12 @@ impl<'a> Linter<'a> {
             StatKind::Local { vars, values } => {
                 values.iter().for_each(|value| self.expr(value));
                 self.balance(vars.len(), values, stat.span);
+                self.note_types(vars, values);
                 for (index, var) in vars.iter().enumerate() {
                     self.facts[*var] = self.initial_facts(*var, values, index);
+                    if let Some(value) = values.get(index) {
+                        self.declared_values(*var, value);
+                    }
                 }
                 self.declare_all(vars);
                 for (index, var) in vars.iter().enumerate() {
@@ -579,6 +660,7 @@ impl<'a> Linter<'a> {
                 }
             }
             StatKind::NumericFor { var, from, to, step, body } => {
+                self.note_types(&[*var], &[]);
                 [Some(from), Some(to), step.as_ref()].into_iter().flatten().for_each(|value| self.expr(value));
                 self.for_range(from, to, step.as_ref());
                 let depth = self.scope.len();
@@ -594,13 +676,17 @@ impl<'a> Linter<'a> {
                 if let [value] = values.as_slice() {
                     self.iterated(value);
                 }
+                self.note_items(vars, values);
                 let depth = self.scope.len();
                 self.declare_all(vars);
                 self.conditional(body);
                 self.scope.truncate(depth);
             }
-            StatKind::Return(values) => values.iter().for_each(|value| self.expr(value)),
-            StatKind::Break | StatKind::Continue | StatKind::Type | StatKind::Error => {}
+            StatKind::Return(values) => {
+                values.iter().for_each(|value| self.expr(value));
+                self.declared_results(values);
+            }
+            StatKind::Break | StatKind::Continue | StatKind::Type(_) | StatKind::Error => {}
         }
     }
 
@@ -612,6 +698,7 @@ impl<'a> Linter<'a> {
         };
         self.expr(value);
         let depth = self.scope.len();
+        self.note_types(&[*var], std::slice::from_ref(&**value));
         self.declare(*var);
         look(self);
         self.check_unused(*var, Some(value));
@@ -701,8 +788,11 @@ impl<'a> Linter<'a> {
         self.nesting.push(self.function_count);
         self.functions.push(FunctionState { conditional: 0 });
         let depth = self.scope.len();
+        self.note_types(&func.params, &[]);
+        self.returns.push(self.written.get(func.id).copied().flatten().and_then(|func| func.returns.as_ref()));
         self.declare_all(&func.params);
         self.statements(&func.body);
+        self.returns.pop();
         self.implicit_return(func);
         self.scope.truncate(depth);
         self.functions.pop();
@@ -710,6 +800,9 @@ impl<'a> Linter<'a> {
     }
 
     fn initial_facts(&self, var: LocalId, values: &[Expr], index: usize) -> LocalFacts {
+        if self.meant[var].is_some() {
+            return LocalFacts::default(); // The type says what it is.
+        }
         // Something from another script can be different one day, so the place where it is used decides.
         if self.ast.locals[var].assigned() || self.flow.is_borrowed(var) {
             return LocalFacts::default();

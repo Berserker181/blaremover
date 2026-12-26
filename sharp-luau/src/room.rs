@@ -943,21 +943,15 @@ fn operation(op: Operator) -> (Vec<Local>, Function) {
         name: "value".into(),
         span,
         kind: LocalKind::Parameter,
+        note: None,
         home: 1,
         writes: Vec::new(),
         reads: Vec::new(),
         captured: false,
     });
     let stats = vec![Stat { kind: StatKind::Return(vec![Expr { kind, span }]), span }];
-    let function = Function {
-        id: 1,
-        name: None,
-        params: (0..count).collect(),
-        is_method: false,
-        is_vararg: false,
-        body: Block { stats, end: span },
-        span,
-    };
+    let function =
+        Function { id: 1, params: (0..count).collect(), body: Block { stats, end: span }, span, ..Function::default() };
     (locals.collect(), function)
 }
 

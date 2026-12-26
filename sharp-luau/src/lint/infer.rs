@@ -116,6 +116,10 @@ impl Linter<'_> {
     }
 
     pub(super) fn infer(&self, expr: &Expr) -> Type {
+        self.declared_type(expr).unwrap_or_else(|| self.infer_value(expr))
+    }
+
+    fn infer_value(&self, expr: &Expr) -> Type {
         match &expr.kind {
             ExprKind::Nil => Type::Nil,
             ExprKind::Bool(_) => Type::Bool,
@@ -273,6 +277,7 @@ impl Linter<'_> {
 
     /// Reports operators that always fail on their operands.
     pub(super) fn operands(&mut self, op: BinOp, a: &Expr, b: &Expr, span: Span) {
+        self.leans_on.set(None);
         let before = self.found.len();
         self.look_at_operands(op, a, b, span);
         let can_fail = !matches!(op, BinOp::And | BinOp::Or | BinOp::Eq | BinOp::Ne);

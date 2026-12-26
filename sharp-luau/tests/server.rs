@@ -128,6 +128,25 @@ fn refuses_a_fix_that_breaks_the_script() {
     assert_eq!(game::check_fixes(&scripts, &[], &[&good, &unfinished, &older]), [true, false, false]);
 }
 
+/// The new line goes behind the type of what the function gives back.
+#[test]
+fn fixes_a_function_with_types() {
+    for returns in ["", ": ()", ": (boolean, { [string]: number }?)"] {
+        for (start, end) in [("\n\t", "\nend"), (" ", " end")] {
+            let source = format!(
+                "script.Say.OnServerEvent:Connect(function(player: Player, words: string){returns}{start}\
+                 workspace.Sign.Label.Text = words{end})"
+            );
+            let scripts = [Script { name: Some("Main"), path: Some("Main"), source: &source, ..Script::default() }];
+            let found = game::check(&scripts, &[]);
+            assert_eq!(found.len(), 1, "{source}");
+            assert_eq!(found[0].rule.name, "unfiltered-text", "{source}");
+            assert!(!found[0].edits.is_empty(), "{source}");
+            assert_eq!(game::check_fixes(&scripts, &[], &[&found[0]]), [true], "{source}\n{:?}", found[0].edits);
+        }
+    }
+}
+
 #[test]
 fn finds_scripts_that_are_broken() {
     assert_eq!(rules("if ready then\n\tprint('hi')"), "broken-script@2");

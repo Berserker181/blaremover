@@ -11,6 +11,7 @@ use super::token::Kind;
 use super::trace::{own, trace, Harmed};
 use super::util::{self, add, has_any, is_player_name, Set};
 use super::whole::Ask;
+use crate::picture::Sort;
 use std::cell::LazyCell;
 
 /// A change to the text of a script. `start` and `end` are bytes.
@@ -201,8 +202,10 @@ impl<'a> Checking<'_, 'a> {
         if p.code(bracket) != ")" || p.code(func.first) == ":" {
             return Vec::new(); // A return type sits here, so the right place isn't certain.
         }
+        // The type of what the function gives back isn't among the tokens.
+        let end = p.end_with_type(bracket);
         let edit = if next.line == p.line(bracket) {
-            self.insert_after(bracket, format!(" {}", statements.join(" ")))
+            Edit { start: end, end, ..self.insert_after(bracket, format!(" {}", statements.join(" "))) }
         } else {
             let before = &p.source[..next.start()];
             let mut indent = before[before.trim_end_matches([' ', '\t']).len()..].to_owned();
@@ -210,7 +213,11 @@ impl<'a> Checking<'_, 'a> {
                 indent.push('\t');
             }
             let separator = format!("\n{indent}");
-            self.insert_after(bracket, format!("{separator}{}", statements.join(&separator)))
+            Edit {
+                start: end,
+                end,
+                ..self.insert_after(bracket, format!("{separator}{}", statements.join(&separator)))
+            }
         };
         let mut edits = self.helper_edits(needs_filter);
         edits.push(edit);
@@ -817,7 +824,7 @@ impl<'a> Checking<'_, 'a> {
             }
         }
         for (number, func) in p.real_functions().iter().enumerate() {
-            let typed = func.params.iter().zip(&func.types).filter(|(_, kind)| **kind == "TextChatMessage");
+            let typed = func.params.iter().zip(&func.sorts).filter(|(_, sort)| **sort == Sort::Message);
             typed.for_each(|(name, _)| add(&mut reads, (number, name)));
         }
         for (func, name) in reads.into_iter().filter(|(_, name)| !name.is_empty()) {

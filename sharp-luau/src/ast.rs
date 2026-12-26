@@ -1,8 +1,10 @@
 //! The syntax tree. Names are already resolved to locals or globals.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::diag::Span;
+pub use crate::notes::*;
 
 /// Index into [`Ast::locals`].
 pub type LocalId = usize;
@@ -18,6 +20,10 @@ pub struct Ast {
     pub locals: Vec<Local>,
     /// For each function, the one that it is written in. The script is in itself.
     pub parents: Vec<FunctionId>,
+    /// `value :: Type`: the types, by where the value is. The values stand in the tree as if there were no type.
+    pub casts: HashMap<Span, TypeNote>,
+    /// Every place in the text that only says something about types, with the ":" in front of it. From top to bottom.
+    pub types: Vec<Span>,
 }
 
 impl Ast {
@@ -46,6 +52,8 @@ pub struct Local {
     pub name: Rc<str>,
     pub span: Span,
     pub kind: LocalKind,
+    /// The type that is written behind its name.
+    pub note: Option<TypeNote>,
     /// The function that declares it.
     pub home: FunctionId,
     /// Where it is assigned to after its declaration, from top to bottom. `x += 1` both reads and writes.
@@ -86,7 +94,7 @@ pub enum LocalKind {
     Function,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Function {
     pub id: FunctionId,
     pub name: Option<Rc<str>>,
@@ -94,6 +102,10 @@ pub struct Function {
     /// The method form `function a:b()` declares a hidden `self`.
     pub is_method: bool,
     pub is_vararg: bool,
+    pub generics: Vec<Generic>,
+    /// The type of each value in `...`
+    pub rest: Option<TypeNote>,
+    pub returns: Option<TypeNote>,
     pub body: Block,
     pub span: Span,
 }
@@ -165,7 +177,7 @@ pub enum StatKind {
     Break,
     Continue,
     /// A type declaration, which does nothing at run time.
-    Type,
+    Type(Box<Alias>),
     Error,
 }
 
@@ -370,7 +382,7 @@ impl Stat {
                 tell(Part::Block(body));
             }
             StatKind::Return(values) => each(values, tell),
-            StatKind::Break | StatKind::Continue | StatKind::Type | StatKind::Error => {}
+            StatKind::Break | StatKind::Continue | StatKind::Type(_) | StatKind::Error => {}
         }
     }
 }

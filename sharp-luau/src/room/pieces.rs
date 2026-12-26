@@ -159,7 +159,7 @@ impl<'t> Look<'t, '_> {
             StatKind::Return(_) => self.has("return"),
             StatKind::Break => self.has("break"),
             StatKind::Continue => self.has("continue"),
-            StatKind::Call(_) | StatKind::Do(_) | StatKind::If { .. } | StatKind::Type => {}
+            StatKind::Call(_) | StatKind::Do(_) | StatKind::If { .. } | StatKind::Type(_) => {}
             StatKind::LocalFunction { .. } | StatKind::Function { .. } => self.has("a function in a function"),
             StatKind::Error => self.has("something that isn't Luau"),
         }

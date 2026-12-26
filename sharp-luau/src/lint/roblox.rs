@@ -130,6 +130,18 @@ impl Api {
         None
     }
 
+    /// Whether something of one type is also of the other, as a Part is a BasePart.
+    pub fn inherits(&self, ty: &str, other: &str) -> bool {
+        let mut next = Some(ty);
+        while let Some(ty) = next {
+            if ty == other {
+                return true;
+            }
+            next = self.types.get(ty).and_then(|ty| ty.parent);
+        }
+        false
+    }
+
     /// Whether a more specific class has the member.
     pub fn descendant_has(&self, ty: &str, name: &str) -> bool {
         self.types.get(ty).is_some_and(|ty| {

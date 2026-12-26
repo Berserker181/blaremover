@@ -2,6 +2,7 @@
 //! one run reports every syntax error it can find.
 
 use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::ast::*;
@@ -49,6 +50,9 @@ pub fn parse(source: &[u8]) -> Parsed {
         functions: vec![FunctionState { id: MAIN, first_local: 0, vararg: true, loops: 0 }],
         parents: vec![MAIN],
         types: 0,
+        notes: 0,
+        type_places: Vec::new(),
+        casts: HashMap::new(),
         depth: 0,
         suspect: None,
     };
@@ -65,10 +69,11 @@ pub fn parse(source: &[u8]) -> Parsed {
     }
     body.end = parser.span();
     let span = Span { start: 0, end: body.end.end };
-    let main = Function { id: MAIN, name: None, params: Vec::new(), is_method: false, is_vararg: true, body, span };
+    let main = Function { is_vararg: true, body, span, ..Function::default() };
     let mut errors = parser.errors;
     errors.sort_by_key(|e| e.span.start);
-    Parsed { ast: Ast { main, locals: parser.locals, parents: parser.parents }, errors, flow: OnceCell::new() }
+    let Parser { locals, parents, casts, type_places: types, .. } = parser;
+    Parsed { ast: Ast { main, locals, parents, casts, types }, errors, flow: OnceCell::new() }
 }
 
 struct FunctionState {
@@ -79,10 +84,16 @@ struct FunctionState {
     loops: u32,
 }
 
-/// The local that the condition of an `if` or `while` makes.
-struct Bound {
+/// A name that gets a value, with the type behind it.
+struct Binding {
     name: Rc<str>,
     span: Span,
+    note: Option<TypeNote>,
+}
+
+/// The local that the condition of an `if` or `while` makes.
+struct Bound {
+    name: Binding,
     kind: LocalKind,
     /// The word "local" or "const".
     start: Span,
@@ -107,6 +118,10 @@ struct Parser {
     parents: Vec<FunctionId>,
     /// How many types surround the current position.
     types: u32,
+    /// The same, but also counting type arguments and the names of generic types.
+    notes: u32,
+    type_places: Vec<Span>,
+    casts: HashMap<Span, TypeNote>,
     depth: u32,
     /// The first block whose `end` was indented less than its opening line,
     /// which usually means that the block lost its own `end`.
@@ -317,9 +332,14 @@ impl Parser {
     // ---------------------------------------------------------------- scopes
 
     fn declare(&mut self, name: Rc<str>, span: Span, kind: LocalKind) -> LocalId {
+        self.declare_as(Binding { name, span, note: None }, kind)
+    }
+
+    fn declare_as(&mut self, Binding { name, span, note }: Binding, kind: LocalKind) -> LocalId {
         let id = self.locals.len();
         let home = self.function();
-        self.locals.push(Local { name, span, kind, home, writes: Vec::new(), reads: Vec::new(), captured: false });
+        let (writes, reads) = (Vec::new(), Vec::new());
+        self.locals.push(Local { name, span, kind, note, home, writes, reads, captured: false });
         self.scope.push(id);
         let first = self.functions.last().map_or(0, |f| f.first_local);
         if self.scope.len() - first == MAX_LOCALS + 1 {
@@ -515,14 +535,14 @@ impl Parser {
         }
         let start = self.span();
         self.advance();
-        let (name, span) = self.binding("variable name")?;
+        let name = self.binding("variable name")?;
         if self.at(",") {
             self.report("Only one variable is allowed in the condition of 'if' and 'while'");
             return Err(Unwind);
         }
         self.expect("=", "the variable of a condition")?;
         let kind = if is_const { LocalKind::Constant } else { LocalKind::Variable };
-        Ok(Some(Bound { name, span, kind, start }))
+        Ok(Some(Bound { name, kind, start }))
     }
 
     fn condition_with_local(&mut self, stop: &str) -> (Expr, Option<Bound>) {
@@ -538,9 +558,9 @@ impl Parser {
 
     /// Parses what runs when the condition is true, which can use the local of the condition.
     fn within<T>(&mut self, cond: Expr, local: Option<Bound>, parse: impl FnOnce(&mut Self) -> T) -> (Expr, T) {
-        let Some(Bound { name, span, kind, start }) = local else { return (cond, parse(self)) };
+        let Some(Bound { name, kind, start }) = local else { return (cond, parse(self)) };
         self.scoped(|p| {
-            let id = p.declare(name, span, kind);
+            let id = p.declare_as(name, kind);
             let result = parse(p);
             let span = start.to(cond.span);
             (Expr { kind: ExprKind::Let(id, Box::new(cond)), span }, result)
@@ -579,7 +599,7 @@ impl Parser {
     fn for_statement(&mut self) -> Res<StatKind> {
         let opener = Opener { word: "for", span: self.span() };
         self.advance();
-        let (name, span) = self.binding("variable name")?;
+        let name = self.binding("variable name")?;
         if self.accept("=") {
             let from = self.condition(",");
             if !self.accept(",") {
@@ -589,13 +609,13 @@ impl Parser {
             let step = if self.accept(",") { Some(self.condition("do")) } else { None };
             self.expect_soft("do", "for loop");
             return self.scoped(|p| {
-                let var = p.declare(name, span, LocalKind::LoopVariable);
+                let var = p.declare_as(name, LocalKind::LoopVariable);
                 let body = p.loop_body();
                 p.expect_end(opener);
                 Ok(StatKind::NumericFor { var, from, to, step, body })
             });
         }
-        let mut names = vec![(name, span)];
+        let mut names = vec![name];
         while self.accept(",") {
             names.push(self.binding("variable name")?);
         }
@@ -613,7 +633,7 @@ impl Parser {
         }
         self.expect_soft("do", "for loop");
         self.scoped(|p| {
-            let vars = names.into_iter().map(|(n, s)| p.declare(n, s, LocalKind::LoopVariable)).collect();
+            let vars = names.into_iter().map(|name| p.declare_as(name, LocalKind::LoopVariable)).collect();
             let body = p.loop_body();
             p.expect_end(opener);
             Ok(StatKind::GenericFor { vars, values, body })
@@ -662,7 +682,7 @@ impl Parser {
         // The names are declared even if the values are broken, so that later
         // uses are not reported as unknown.
         let count = names.len();
-        let vars = names.into_iter().map(|(n, s)| self.declare(n, s, kind)).collect();
+        let vars = names.into_iter().map(|name| self.declare_as(name, kind)).collect();
         let values = values.inspect_err(|_| self.depth = depth)?;
         if constant && values.len() < count && !values.last().is_some_and(Expr::is_multi) {
             self.report_at(start, "Missing initializer in const declaration");
@@ -741,10 +761,10 @@ impl Parser {
         // Not a call or an assignment, so it may be a contextual keyword.
         if let (Some(word), ExprKind::Local(_) | ExprKind::Global(_)) = (contextual, &expr.kind) {
             match &*word {
-                "type" => return self.type_statement(),
+                "type" => return self.type_statement(start, false),
                 "export" if self.at_name("type") => {
                     self.advance();
-                    return self.type_statement();
+                    return self.type_statement(start, true);
                 }
                 "continue" => {
                     if self.functions.last().is_none_or(|f| f.loops == 0) {
@@ -761,22 +781,26 @@ impl Parser {
     }
 
     /// `type X = ...` or `type function f() ... end`, after the word `type`.
-    fn type_statement(&mut self) -> Res<StatKind> {
+    fn type_statement(&mut self, start: Span, is_exported: bool) -> Res<StatKind> {
+        let alias = self.note(start, |p| p.alias(is_exported))?;
+        Ok(StatKind::Type(Box::new(alias)))
+    }
+
+    fn alias(&mut self, is_exported: bool) -> Res<Alias> {
         if self.at("function") {
             let opener = Opener { word: "type function", span: self.span() };
             self.advance();
-            self.name("type function name")?;
+            let name = self.name("type function name")?;
             // Runs only in the type checker; parsed here for its syntax.
             self.types += 1;
             let result = self.function_body(None, false, opener);
             self.types -= 1;
-            return result.map(|_| StatKind::Type);
+            return result.map(|_| Alias { name, generics: Vec::new(), value: None, is_exported });
         }
-        self.name("type name")?;
-        self.generics(true)?;
+        let name = self.name("type name")?;
+        let generics = self.generics(true)?;
         self.expect("=", "type alias")?;
-        self.type_()?;
-        Ok(StatKind::Type)
+        Ok(Alias { name, generics, value: Some(self.type_()?), is_exported })
     }
 
     /// `@native`, `@[a, b "text"]`
@@ -825,10 +849,10 @@ impl Parser {
     }
 
     fn function_parts(&mut self, name: Option<Rc<str>>, is_method: bool, opener: Opener) -> Res<Function> {
-        self.generics(false)?;
+        let generics = self.generics(false)?;
         self.expect("(", "function")?;
         let mut params = Vec::new();
-        let mut is_vararg = false;
+        let (mut is_vararg, mut rest) = (false, None);
         if is_method {
             let id = self.declare("self".into(), opener.span, LocalKind::Parameter);
             params.push(id);
@@ -836,13 +860,11 @@ impl Parser {
         while !self.at(")") {
             if self.accept("...") {
                 is_vararg = true;
-                if self.accept(":") {
-                    self.type_pack_item()?;
-                }
+                rest = self.annotation(Self::type_pack_item)?;
                 break;
             }
-            let (param, span) = self.binding("parameter name")?;
-            let id = self.declare(param, span, LocalKind::Parameter);
+            let param = self.binding("parameter name")?;
+            let id = self.declare_as(param, LocalKind::Parameter);
             params.push(id);
             if !self.accept(",") {
                 break;
@@ -852,15 +874,14 @@ impl Parser {
             }
         }
         self.expect(")", "function")?;
-        if self.accept(":") {
-            self.return_type()?;
-        }
+        let returns = self.annotation(Self::type_pack_item)?;
         if let Some(function) = self.functions.last_mut() {
             function.vararg = is_vararg;
         }
         let body = self.unscoped_block();
         let end = self.expect_end(opener);
-        Ok(Function { id: self.function(), name, params, is_method, is_vararg, body, span: opener.span.to(end) })
+        let (id, span) = (self.function(), opener.span.to(end));
+        Ok(Function { id, name, params, is_method, is_vararg, generics, rest, returns, body, span })
     }
 
     fn name(&mut self, what: &str) -> Res<Rc<str>> {
@@ -875,13 +896,19 @@ impl Parser {
     }
 
     /// A name with an optional type annotation.
-    fn binding(&mut self, what: &str) -> Res<(Rc<str>, Span)> {
+    fn binding(&mut self, what: &str) -> Res<Binding> {
         let span = self.span();
         let name = self.name(what)?;
-        if self.accept(":") {
-            self.type_()?;
+        Ok(Binding { name, span, note: self.annotation(Self::type_)? })
+    }
+
+    /// A ":" with a type, if there is one.
+    fn annotation(&mut self, parse: fn(&mut Self) -> Res<TypeNote>) -> Res<Option<TypeNote>> {
+        let start = self.span();
+        if !self.accept(":") {
+            return Ok(None);
         }
-        Ok((name, span))
+        self.note(start, parse).map(Some)
     }
 
     // ----------------------------------------------------------- expressions
@@ -986,13 +1013,15 @@ impl Parser {
 
     fn assertion(&mut self) -> Res<Expr> {
         let mut expr = self.simple()?;
+        let start = self.span();
         if self.accept("::") {
-            self.type_()?;
+            let note = self.note(start, Self::type_)?;
             // A cast has no effect at run time, except that it is one value.
             let span = expr.span.to(self.previous());
             if expr.is_multi() {
                 expr = Expr { kind: ExprKind::Group(Box::new(expr)), span };
             }
+            self.casts.insert(expr.span, note);
         }
         Ok(expr)
     }
@@ -1225,143 +1254,197 @@ impl Parser {
     }
 
     // ----------------------------------------------------------------- types
-    // Types have no effect at run time, so they are checked but not kept.
+    // Types have no effect at run time. They are kept next to the code, not in it.
+
+    /// Something about types that starts at `from`. Only the place of the whole is noted, not of the types inside it.
+    fn note<T>(&mut self, from: Span, parse: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        let place = (self.notes == 0).then_some(self.type_places.len());
+        if place.is_some() {
+            self.type_places.push(from);
+        }
+        self.notes += 1;
+        let result = parse(self);
+        self.notes -= 1;
+        if let Some(place) = place {
+            self.type_places[place] = from.to(self.previous());
+        }
+        result
+    }
 
     fn type_arguments(&mut self) -> Res<()> {
         if self.at("<") && self.at_ahead(1, "<") {
-            self.advance();
-            self.type_parameters()?;
-            self.expect(">", "type arguments")?;
+            return self.note(self.span(), |p| {
+                p.advance();
+                p.type_parameters()?;
+                p.expect(">", "type arguments")
+            });
         }
         Ok(())
     }
 
     /// `<A, B...>` in a declaration, with `= default` where allowed.
-    fn generics(&mut self, defaults: bool) -> Res<()> {
-        if !self.accept("<") {
-            return Ok(());
+    fn generics(&mut self, defaults: bool) -> Res<Vec<Generic>> {
+        if !self.at("<") {
+            return Ok(Vec::new());
         }
-        while !self.at(">") {
-            self.name("type name")?;
-            self.accept("...");
-            if defaults && self.accept("=") {
-                self.type_pack_item()?;
+        self.note(self.span(), |p| {
+            let mut all = Vec::new();
+            p.advance();
+            while !p.at(">") {
+                let name = p.name("type name")?;
+                all.push(Generic { name, is_pack: p.accept("...") });
+                if defaults && p.accept("=") {
+                    p.type_pack_item()?;
+                }
+                if !p.accept(",") {
+                    break;
+                }
             }
-            if !self.accept(",") {
-                break;
-            }
-        }
-        self.expect(">", "generic type list")
+            p.expect(">", "generic type list")?;
+            Ok(all)
+        })
     }
 
     /// `<number, string>` where a generic type is used.
-    fn type_parameters(&mut self) -> Res<()> {
+    fn type_parameters(&mut self) -> Res<Vec<TypeNote>> {
         self.expect("<", "type parameters")?;
+        let mut all = Vec::new();
         while !self.at(">") {
-            self.type_pack_item()?;
+            all.push(self.type_pack_item()?);
             if !self.accept(",") {
                 break;
             }
         }
-        self.expect(">", "type parameters")
-    }
-
-    fn return_type(&mut self) -> Res<()> {
-        self.type_pack_item()
+        self.expect(">", "type parameters")?;
+        Ok(all)
     }
 
     /// One type, a pack `(A, B)`, a variadic `...T` or a generic pack `T...`.
-    fn type_pack_item(&mut self) -> Res<()> {
+    fn type_pack_item(&mut self) -> Res<TypeNote> {
+        let start = self.span();
         if self.accept("...") {
-            return self.type_();
+            let inner = self.type_()?;
+            return Ok(TypeNote { span: start.to(inner.span), kind: TypeKind::Rest(Box::new(inner)) });
         }
-        if matches!(self.peek(), Tok::Name(_)) && self.at_ahead(1, "...") {
+        if let (Tok::Name(name), true) = (self.peek().clone(), self.at_ahead(1, "...")) {
             self.advance();
             self.advance();
-            return Ok(());
+            return Ok(TypeNote { kind: TypeKind::Generic(name), span: start.to(self.previous()) });
         }
         self.type_with(true)
     }
 
-    fn type_(&mut self) -> Res<()> {
+    fn type_(&mut self) -> Res<TypeNote> {
         self.type_with(false)
     }
 
-    fn type_with(&mut self, allow_pack: bool) -> Res<()> {
+    fn type_with(&mut self, allow_pack: bool) -> Res<TypeNote> {
         self.nested(|p| {
+            let start = p.span();
             if !p.accept("|") {
                 p.accept("&");
             }
+            let one = |mut all: Vec<TypeNote>, kind: fn(Vec<TypeNote>) -> TypeKind, end: Span| match all.len() {
+                1 => all.remove(0),
+                _ => TypeNote { span: all[0].span.to(end), kind: kind(all) },
+            };
+            // Luau doesn't allow both signs in one type. "&" binds what is next to it, as "*" does next to "+".
+            let (mut either, mut both) = (Vec::new(), Vec::new());
             loop {
-                p.simple_type(allow_pack)?;
-                while p.accept("?") {}
-                if !p.accept("|") && !p.accept("&") {
-                    return Ok(());
+                let mut note = p.simple_type(allow_pack)?;
+                while p.accept("?") {
+                    if !matches!(note.kind, TypeKind::Optional(_)) {
+                        let span = note.span.to(p.previous());
+                        note = TypeNote { kind: TypeKind::Optional(Box::new(note)), span };
+                    }
+                }
+                both.push(note);
+                if p.accept("&") {
+                    continue;
+                }
+                either.push(one(std::mem::take(&mut both), TypeKind::Both, p.previous()));
+                if !p.accept("|") {
+                    let mut note = one(either, TypeKind::Union, p.previous());
+                    note.span.start = start.start;
+                    return Ok(note);
                 }
             }
         })
     }
 
-    fn simple_type(&mut self, allow_pack: bool) -> Res<()> {
-        match self.peek().clone() {
-            Tok::Sym("nil" | "true" | "false") | Tok::Str(_) => self.advance(),
+    fn simple_type(&mut self, allow_pack: bool) -> Res<TypeNote> {
+        let start = self.span();
+        let kind = match self.peek().clone() {
+            Tok::Sym("nil") => TypeKind::Nil,
+            Tok::Sym(word @ ("true" | "false")) => TypeKind::Bool(word == "true"),
+            Tok::Str(text) => TypeKind::Text(text),
             Tok::Name(name) => {
                 self.advance();
-                if &*name == "typeof" && self.accept("(") {
-                    self.types += 1;
-                    let result = self.expression();
-                    self.types -= 1;
-                    result?;
-                    return self.expect(")", "typeof type");
-                }
-                if self.accept(".") {
-                    self.name("type name")?;
-                }
-                if self.at("<") {
-                    self.type_parameters()?;
-                }
+                let kind = self.named_type(name)?;
+                return Ok(TypeNote { kind, span: start.to(self.previous()) });
             }
             Tok::Sym("{") => return self.table_type(),
             Tok::Sym("<") => {
-                self.generics(false)?;
-                return self.function_type(false);
+                let generics = self.generics(false)?;
+                return self.function_type(false, generics);
             }
-            Tok::Sym("(") => return self.function_type(allow_pack),
+            Tok::Sym("(") => return self.function_type(allow_pack, Vec::new()),
             _ => return self.unexpected("type", "type annotation"),
-        }
-        Ok(())
+        };
+        self.advance();
+        Ok(TypeNote { kind, span: start })
     }
 
-    fn table_type(&mut self) -> Res<()> {
+    /// What follows the name of a type.
+    fn named_type(&mut self, name: Rc<str>) -> Res<TypeKind> {
+        if &*name == "typeof" && self.accept("(") {
+            self.types += 1;
+            let result = self.expression();
+            self.types -= 1;
+            let inner = result?;
+            self.expect(")", "typeof type")?;
+            return Ok(TypeKind::Typeof(Box::new(inner)));
+        }
+        let (module, name) = if self.accept(".") { (Some(name), self.name("type name")?) } else { (None, name) };
+        let args = if self.at("<") { self.type_parameters()? } else { Vec::new() };
+        Ok(TypeKind::Name { module, name, args })
+    }
+
+    fn table_type(&mut self) -> Res<TypeNote> {
         let opener = Opener { word: "{", span: self.span() };
         self.advance();
+        let mut fields = Vec::new();
         while !self.at("}") {
             let has_access = (self.at_name("read") || self.at_name("write"))
                 && (matches!(self.peek_at(1), Tok::Name(_)) || self.at_ahead(1, "["));
-            if has_access {
-                self.advance();
-            }
-            if self.accept("[") {
-                self.type_()?;
+            let access = if has_access { Some(self.name("access")?) } else { None };
+            let key = if self.accept("[") {
+                let key = self.type_()?;
                 self.expect("]", "table type")?;
                 self.expect(":", "table type")?;
-            } else if matches!(self.peek(), Tok::Name(_)) && self.at_ahead(1, ":") {
+                TypeKey::Of(key)
+            } else if self.at_ahead(1, ":") && matches!(self.peek(), Tok::Name(_)) {
+                let name = self.name("field name")?;
                 self.advance();
-                self.advance();
-            }
-            self.type_()?;
+                TypeKey::Name(name)
+            } else {
+                TypeKey::List
+            };
+            let value = self.type_()?;
+            fields.push(TypeField { access, key, value });
             if !self.accept(",") && !self.accept(";") {
                 break;
             }
         }
-        self.expect_closing("}", opener)
+        self.expect_closing("}", opener)?;
+        Ok(TypeNote { kind: TypeKind::Table(fields), span: opener.span.to(self.previous()) })
     }
 
     /// `(A, name: B, ...C) -> D`, or a parenthesised type.
-    fn function_type(&mut self, allow_pack: bool) -> Res<()> {
+    fn function_type(&mut self, allow_pack: bool, generics: Vec<Generic>) -> Res<TypeNote> {
         let opener = Opener { word: "(", span: self.span() };
         self.expect("(", "function type")?;
-        let mut items = 0;
+        let mut params = Vec::new();
         let mut only_function = false;
         while !self.at(")") {
             if matches!(self.peek(), Tok::Name(_)) && self.at_ahead(1, ":") {
@@ -1371,18 +1454,22 @@ impl Parser {
             }
             let is_name = matches!(self.peek(), Tok::Name(_));
             only_function |= self.at("...") || (is_name && self.at_ahead(1, "..."));
-            self.type_pack_item()?;
-            items += 1;
+            params.push(self.type_pack_item()?);
             if !self.accept(",") {
                 break;
             }
         }
         self.expect_closing(")", opener)?;
         if self.accept("->") {
-            return self.return_type();
+            let returns = Box::new(self.type_pack_item()?);
+            let span = opener.span.to(returns.span);
+            return Ok(TypeNote { kind: TypeKind::Function { generics, params, returns }, span });
         }
-        if allow_pack || (items == 1 && !only_function) {
-            return Ok(());
+        if params.len() == 1 && !only_function {
+            return Ok(params.remove(0));
+        }
+        if allow_pack {
+            return Ok(TypeNote { kind: TypeKind::Pack(params), span: opener.span.to(self.previous()) });
         }
         self.unexpected("'->'", "function type")
     }

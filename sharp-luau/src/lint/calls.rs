@@ -230,6 +230,7 @@ impl Linter<'_> {
 
     /// Reports indexing a value that has no members.
     fn indexed(&mut self, object: &Expr, member: Option<&str>) -> Type {
+        self.leans_on.set(None);
         let ty = self.infer(object);
         if matches!(ty, Type::Nil | Type::Bool | Type::Number | Type::Function) {
             let name = member.map_or("a member".into(), |name| format!("'{name}'"));
@@ -293,7 +294,9 @@ impl Linter<'_> {
             }
             _ => {}
         }
-        let Type::Object(ty, exact) = self.indexed(object, Some(name)) else { return };
+        let Type::Object(ty, exact) = self.indexed(object, Some(name)) else {
+            return self.declared_field(object, name, span);
+        };
         let is_class = self.api.types[ty].is_class;
         let Some(member) = self.api.member(ty, name) else {
             // The members of an enum depend on which one it is.
@@ -337,6 +340,10 @@ impl Linter<'_> {
     /// Checks a value that is assigned to a property of a known type.
     pub(super) fn assigned_value(&mut self, target: &Expr, value: &Expr) {
         const FIXED: [&str; 8] = ["Vector3", "Vector2", "CFrame", "Color3", "BrickColor", "UDim2", "UDim", "Rect"];
+        self.leans_on.set(None);
+        if let ExprKind::Local(id) = target.kind {
+            return self.declared_values(id, value);
+        }
         let ExprKind::Field(object, name, _) = &target.kind else { return };
         let Type::Object(owner, _) = self.infer(object) else { return };
         let (Some(member), given) = (self.api.member(owner, name), self.infer(value)) else { return };
@@ -379,6 +386,7 @@ impl Linter<'_> {
         self.meant_to_fail += u32::from(wants_error);
         call.args.iter().for_each(|arg| self.expr(arg));
         self.meant_to_fail -= u32::from(wants_error);
+        self.declared_params(call);
         if call.method.is_none() {
             if let Some(path) = self.builtin_path(&call.func) {
                 self.builtin_call(&path, call, span);

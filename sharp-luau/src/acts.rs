@@ -282,7 +282,7 @@ impl<'t> Acts<'t> {
                 self.block(body, f);
             }
             StatKind::Return(values) => self.values(values, Use::Leaks, f, u32::MAX),
-            StatKind::Break | StatKind::Continue | StatKind::Type | StatKind::Error => {}
+            StatKind::Break | StatKind::Continue | StatKind::Type(_) | StatKind::Error => {}
         }
     }
 

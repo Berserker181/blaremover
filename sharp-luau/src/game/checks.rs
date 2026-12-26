@@ -340,7 +340,9 @@ fn names_of_owner<'a>(p: &Parsed<'a>, func: &Func, index: At) -> Vec<Name<'a>> {
     let other = if p.code(index + 3).is_empty() { index + 1 } else { index + 3 };
     let mut is_about = p.is_name(index + 1) && word_at(p, other, OWNER);
     let (mut first, mut names) = (index - 1, Vec::new());
-    while first > func.first && first > index - 30 {
+    // pet.Owner.Value == player
+    let is_player = p.name(index + 1) == func.param_name(1) && !matches!(p.code(index + 2), "." | ":" | "[" | "(");
+    while first >= func.first && first > index - 30 {
         let open = if p.code(first) == ")" { p.open_of(first) } else { None };
         if let Some(open) = open {
             for range in p.values(open + 1, first - 1) {
@@ -352,6 +354,10 @@ fn names_of_owner<'a>(p: &Parsed<'a>, func: &Func, index: At) -> Vec<Name<'a>> {
             first = open - 1;
         } else if p.is_name(first) {
             is_about = is_about || p.has(first, OWNER);
+            if is_player && first < index - 1 && !p.is_part(first) {
+                names.push(p.name(first));
+                break;
+            }
             first -= 1;
         } else if matches!(p.code(first), "." | ":") {
             first -= 1;

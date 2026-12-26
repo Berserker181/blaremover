@@ -526,7 +526,7 @@ impl Compiler<'_> {
                     state.continues.push(jump);
                 }
             }
-            StatKind::Type | StatKind::Error => {}
+            StatKind::Type(_) | StatKind::Error => {}
         }
         Ok(())
     }

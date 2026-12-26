@@ -16,7 +16,7 @@ use super::token::Kind;
 use super::util::{self, add, has, has_any, is_money, Map, Set};
 use super::whole::Ask;
 use crate::budget::Steps;
-use crate::picture::{Root, Why};
+use crate::picture::{Root, Sort, Why};
 
 /// The parameters that a value came from, one bit for each.
 pub type Params = u64;
@@ -330,16 +330,16 @@ pub fn trace<'a>(
         checked: find_checks(p, number, false),
         found: Trace::default(),
     };
-    for (position, (name, kind)) in (1..).zip(func.names.iter().copied().zip(func.types.iter().copied())) {
+    for (position, (name, sort)) in (1..).zip(func.names.iter().copied().zip(func.sorts.iter().copied())) {
         tracer.declared.insert(name);
         if position <= skip && name.text != "..." || name.text == "self" {
             continue;
         }
         tracer.chosen.insert(name, bit(position));
-        if !matches!(kind, "boolean" | "Instance" | "Player") && !player_like(name.text) {
-            let text = match kind {
-                "number" => Text::No,
-                "string" => Text::Yes,
+        if !matches!(sort, Sort::Other) && !player_like(name.text) {
+            let text = match sort {
+                Sort::Number => Text::No,
+                Sort::Text => Text::Yes,
                 _ if has(name.text, util::TEXT) => Text::Yes,
                 _ => Text::Maybe,
             };
@@ -1358,7 +1358,9 @@ impl<'a> Tracer<'_, 'a> {
         }
         let picked = self.is_chosen(target - 2);
         if let ("Health", Some(params)) = (name, picked) {
-            self.found.hits.push(Harmed { index, params, key: None });
+            if !self.picks_own(params, index) {
+                self.found.hits.push(Harmed { index, params, key: None });
+            }
         } else if let ("Parent", Some(range)) = (name, range) {
             let key = self.kept_as(target - 2);
             let is_backpack = |at: At| {
@@ -1610,6 +1612,12 @@ impl<'a> Tracer<'_, 'a> {
         }
     }
 
+    /// "if entity.Owner ~= player then return end", for something that was chosen with the same values.
+    fn picks_own(&self, params: Params, index: At) -> bool {
+        let mut chosen = self.chosen.iter().filter(|(_, by)| **by & params != 0);
+        chosen.any(|(name, _)| self.checked.is_owned(self.p, *name, index))
+    }
+
     /// target:Destroy(), target:Kick(), target:TakeDamage(5), or a mark that tells another script to do it.
     fn harm(&mut self, index: At, arguments: &[Range]) {
         let (p, func) = (self.p, self.func);
@@ -1659,7 +1667,9 @@ impl<'a> Tracer<'_, 'a> {
             }
             "TakeDamage" => {
                 if let Some(params) = self.is_chosen(index - 2) {
-                    self.found.hits.push(Harmed { index, params, key: None });
+                    if !self.picks_own(params, index) {
+                        self.found.hits.push(Harmed { index, params, key: None });
+                    }
                 } else if let Some(key) = self.kept_as(index - 2).filter(|key| key.starts_with('&')) {
                     self.found.hits.push(Harmed { index, params: 0, key: Some(key) });
                 }

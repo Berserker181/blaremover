@@ -9,9 +9,11 @@ use std::sync::Arc;
 
 use crate::ast::{Ast, BinOp, Call, Expr, ExprKind, Function, LocalId, Stat, StatKind};
 use crate::budget;
+use crate::diag::Span;
 use crate::lint::roblox;
 use crate::paths::Paths;
 use crate::proofs::Proofs;
+use crate::types::{Meant, Thing, Types};
 
 /// Why a call, a module or a value can't be followed any further. There are no other reasons: what isn't followed has
 /// one of these, so nobody has to guess what "unknown" means.
@@ -95,6 +97,51 @@ pub struct Picture {
     pub paths: Arc<Paths>,
     /// Which texts have to be one of the names that the game knows.
     pub proofs: Arc<Proofs>,
+    /// The places in the text that only say something about types, from top to bottom. Nothing if nobody knows them.
+    pub types: Option<Arc<[Span]>>,
+    /// For each variable, what its type says.
+    pub sorts: Vec<Sort>,
+}
+
+/// What the type of a variable says, as far as the checks of a game want to know. Nobody checks it while the game runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sort {
+    #[default]
+    Unknown,
+    Number,
+    Text,
+    /// What a chat hands to its functions: a `TextChatMessage`.
+    Message,
+    /// True or false, or anything else that Roblox makes, such as a Player or a Vector3. It's neither text nor an amount.
+    Other,
+}
+
+impl Sort {
+    /// For a script with a mistake, by the first word of the type.
+    pub fn of_word(word: &str) -> Self {
+        match word {
+            "number" => Self::Number,
+            "string" => Self::Text,
+            "TextChatMessage" => Self::Message,
+            "boolean" | "Instance" | "Player" => Self::Other,
+            _ => Self::Unknown,
+        }
+    }
+
+    fn all(ast: &Ast) -> Vec<Self> {
+        if ast.types.is_empty() {
+            return Vec::new();
+        }
+        let types = Types::new(ast);
+        let sort = |note: &'_ _| match types.one(&Meant::from(note)) {
+            Some(Thing::Number) => Self::Number,
+            Some(Thing::Text) => Self::Text,
+            Some(Thing::Object("TextChatMessage")) => Self::Message,
+            Some(Thing::Bool | Thing::Object(_)) => Self::Other,
+            _ => Self::Unknown,
+        };
+        ast.locals.iter().map(|local| local.note.as_ref().map_or(Self::Unknown, sort)).collect()
+    }
 }
 
 impl Picture {
@@ -128,7 +175,9 @@ impl Picture {
         calls.sort_unstable_by_key(|call| call.at);
         let all = (0..of.len()).map(|id| roots.of_variable(id)).collect();
         let proofs = Arc::new(Proofs::new(ast, &paths));
-        Self { mentions, roots: all, calls, paths, proofs }
+        budget::between();
+        let types = Some(ast.types.as_slice().into());
+        Self { mentions, roots: all, calls, paths, proofs, types, sorts: Sort::all(ast) }
     }
 }
 

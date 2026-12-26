@@ -7,9 +7,10 @@ use super::facts::{self, Asked, At, Call, File, Key, Listener, Need, Own, Proven
 use super::token::{tokenize, Kind, Token};
 use super::util::{self, has_any, is_money, is_player_name, starts_can, starts_has, Map, Set, Words};
 use crate::budget::{self, Steps};
+use crate::diag::Span;
 use crate::effects;
 use crate::paths::Paths;
-use crate::picture::{Picture, Root, Why};
+use crate::picture::{Picture, Root, Sort, Why};
 use crate::proofs::{Atom, Proof, Proofs};
 
 /// The first and last token of a value.
@@ -98,8 +99,8 @@ pub struct Func<'a> {
     pub params: Vec<&'a str>,
     /// The same, and which variables they are.
     pub names: Vec<Name<'a>>,
-    /// The first word of each parameter's type, or "".
-    pub types: Vec<&'a str>,
+    /// What the type of each parameter says.
+    pub sorts: Vec<Sort>,
     /// The word "function", the first token after the parameters, and "end".
     pub start: At,
     pub first: At,
@@ -163,6 +164,8 @@ pub struct Parsed<'a> {
     /// The paths through each function. Nothing for a script with a mistake.
     pub flow: Arc<Paths>,
     pub proofs: Arc<Proofs>,
+    /// The places of types, which aren't among the tokens.
+    types: Arc<[Span]>,
     /// For each token that is called or a variable, where it comes from.
     roots: Vec<Root>,
     function_named: Names<'a, usize>,
@@ -284,8 +287,21 @@ fn is_closer(code: &str) -> bool {
     matches!(code, ")" | "]" | "}")
 }
 
-/// Leaves out the types in "local a: Type = value :: Type" and "for a: Type in", which say nothing about
-/// what the code does. The types of a function's parameters stay, because they tell what a player can send.
+/// Leaves out everything that only says something about types.
+fn without<'a>(mut all: Vec<Token<'a>>, types: &[Span]) -> Vec<Token<'a>> {
+    let mut left = types.iter().peekable();
+    if !types.is_empty() {
+        all.retain(|token| {
+            let at = token.start() as u32;
+            while left.next_if(|place| place.end <= at).is_some() {}
+            left.peek().is_none_or(|place| at < place.start)
+        });
+    }
+    all
+}
+
+/// The same for a script with a mistake, by the look of it: "local a: Type = value :: Type" and "for a: Type in". The
+/// types of a function's parameters stay, because they tell what a player can send.
 fn without_types(all: Vec<Token<'_>>) -> Vec<Token<'_>> {
     let symbol = |index: usize| -> &str {
         match all.get(index) {
@@ -599,6 +615,14 @@ impl<'a> Parsed<'a> {
         At::try_from(found + 1).ok()
     }
 
+    /// Where a token ends in the text, or the type right behind it.
+    pub fn end_with_type(&self, index: At) -> usize {
+        let end = self.token(index).map_or(0, Token::end);
+        let next = self.token(index + 1).map_or(self.source.len(), Token::start);
+        let types = self.types.iter().map(|place| (place.start as usize, place.end as usize));
+        types.filter(|(from, to)| *from >= end && *to <= next).map(|(_, to)| to).max().unwrap_or(end)
+    }
+
     /// The module that a range stands for, if it is just a name for one.
     pub fn alias_of(&self, range: Range) -> Option<&'a str> {
         self.aliases.get(self.name(range.first)).filter(|_| range.first == range.last).copied()
@@ -606,7 +630,11 @@ impl<'a> Parsed<'a> {
 
     /// Without a picture, the word decides what a name stands for.
     pub fn new(source: &'a str, module: Option<&'a str>, picture: &Picture) -> (Self, File<'a>) {
-        let tokens = without_types(tokenize(source));
+        let tokens = tokenize(source);
+        let tokens = match &picture.types {
+            Some(types) => without(tokens, types),
+            None => without_types(tokens),
+        };
         budget::between();
         let mut known: Map<&str, Words> = Map::default();
         let mut words = Vec::with_capacity(tokens.len());
@@ -647,6 +675,7 @@ impl<'a> Parsed<'a> {
             variables: Vec::new(),
             flow: picture.paths.clone(),
             proofs: picture.proofs.clone(),
+            types: picture.types.clone().unwrap_or_default(),
             roots: Vec::new(),
             function_named: Names::default(),
             which: Map::default(),
@@ -673,7 +702,7 @@ impl<'a> Parsed<'a> {
         parsed.roots = parsed.roots_of(picture);
         budget::between();
         let mut file = File { module, ..File::default() };
-        parsed.find_functions();
+        parsed.find_functions(&picture.sorts);
         parsed.find_names(&mut file);
         parsed.find_bases(&mut file);
         for func in &parsed.functions {
@@ -755,7 +784,7 @@ impl<'a> Parsed<'a> {
         twins
     }
 
-    fn find_functions(&mut self) {
+    fn find_functions(&mut self, sorts: &[Sort]) {
         let size = self.size();
         for index in 1..=size {
             if self.code(index) != "function" || self.code(index - 1) == "." {
@@ -767,7 +796,7 @@ impl<'a> Parsed<'a> {
                 method: false,
                 params: Vec::new(),
                 names: Vec::new(),
-                types: Vec::new(),
+                sorts: Vec::new(),
                 start: index,
                 first: index + 1,
                 last: self.end_of(index),
@@ -820,8 +849,13 @@ impl<'a> Parsed<'a> {
                         expect_name = true;
                     } else if expect_name && (self.is_name(cursor) || value == "...") {
                         func.params.push(value);
-                        func.names.push(self.name(cursor));
-                        func.types.push(if self.code(cursor + 1) == ":" { self.code(cursor + 2) } else { "" });
+                        let name = self.name(cursor);
+                        func.names.push(name);
+                        func.sorts.push(match name.variable.checked_sub(1) {
+                            Some(variable) => sorts.get(variable as usize).copied().unwrap_or_default(),
+                            None if self.code(cursor + 1) == ":" => Sort::of_word(self.code(cursor + 2)),
+                            None => Sort::Unknown,
+                        });
                         expect_name = false;
                     } else if matches!(value, "(" | "{" | "<") {
                         depth += 1;
@@ -875,7 +909,7 @@ impl<'a> Parsed<'a> {
             method: false,
             params: Vec::new(),
             names: Vec::new(),
-            types: Vec::new(),
+            sorts: Vec::new(),
             start: 0,
             first: 1,
             last: size,
