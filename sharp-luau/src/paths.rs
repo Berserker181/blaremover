@@ -493,8 +493,8 @@ impl<'t> Builder<'t> {
                 let on = walk.on();
                 if let Some((after, again)) = walk.loops.last_mut() {
                     if matches!(stat.kind, StatKind::Break) { after } else { again }.push(on);
+                    walk.open(end, Vec::new());
                 }
-                walk.open(end, Vec::new());
             }
             _ => self.plain(walk, stat),
         }

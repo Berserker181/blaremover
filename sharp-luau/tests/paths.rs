@@ -53,6 +53,18 @@ fn each_kind_of_code_has_its_ways() {
     }
 }
 
+/// A script with a mistake is looked at too. "break" outside a loop leads nowhere, so a run goes on after it.
+#[test]
+fn leaving_no_loop_changes_nothing() {
+    for source in ["a() break b()", "a() continue b()", "while x do local function f() a() break b() end end"] {
+        let parsed = parse(source.as_bytes());
+        assert!(!parsed.errors.is_empty(), "{source}");
+        let paths = Paths::new(&parsed.ast);
+        assert_eq!(support::paths_hold(source.len(), &paths), Ok(()), "{source}");
+        assert!(paths.is_reached(source.find("b()").expect("a call") as u32), "{source}");
+    }
+}
+
 /// A function inside another one has ways of its own.
 #[test]
 fn each_function_has_its_own_ways() {

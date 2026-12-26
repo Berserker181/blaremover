@@ -178,7 +178,10 @@ fn damaged_scripts_do_no_harm() {
                         failed.lock().expect("a lock").push(format!("round {round}: {why}, see {}", file.display()));
                     }
                 }
-                std::fs::remove_file(&running).expect("removes");
+                // With fewer rounds than threads, some have nothing to do.
+                if running.exists() {
+                    std::fs::remove_file(&running).expect("removes");
+                }
             };
             std::thread::Builder::new().stack_size(1 << 28).spawn_scoped(scope, work).expect("a thread");
         }
