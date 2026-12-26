@@ -5,11 +5,12 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 use super::facts::{
-    self, At, Back, Call, Cleaned, Does, Facts, File, FileId, Harm, How, Id, Key, Listener, Need, Own, Reader, Record,
-    Step, Store, Text, OWN,
+    self, Asked, At, Back, Call, Cleaned, Does, Facts, File, FileId, Harm, How, Id, Key, Listener, Need, Own, Proven,
+    Reader, Record, Step, Store, Text, OWN,
 };
 use super::known::{call_does, seems_to};
 use super::parse::last_word;
+use super::trace::bit;
 use super::util::{has_any, Set};
 use super::whole::{Ask, Head};
 use super::work;
@@ -97,6 +98,27 @@ impl<'a> Seen<'a> {
 pub fn sounds_like_filter(call: &Call) -> bool {
     let words = ["filter", "censor", "sanitize"];
     has_any(call.name, &words) || call.module.is_some_and(|module| has_any(module, &words))
+}
+
+/// How many functions are asked, one inside the other, whether they only say yes to names of the game.
+const DEEPEST: usize = 8;
+
+/// The best guess for a function that we can't read: "Items.get(id)" finds something under this name.
+fn looks_up_names(call: &Call) -> bool {
+    let is_built_in = call.root == Root::BuiltIn && !call.name.starts_with("FindFirst");
+    let lower = call.name.to_ascii_lowercase();
+    let is_look_up = ["get", "find", "lookup", "fetch", "owns", "has", "exists", "isknown"].iter().any(|word| {
+        lower.strip_prefix(word).is_some_and(|_| {
+            // "Has" and "hasItem", but not "hash" or "getter".
+            call.name[word.len()..].chars().next().is_none_or(|next| next.is_ascii_uppercase() || next == '_')
+        })
+    });
+    // "text:find(word)" and "getFiltered(text)" are about the text, not about a name.
+    let is_about_text = lower.ends_with("async")
+        || lower == "find" && call.colon
+        || matches!(call.receiver, Some("string" | "utf8"))
+        || has_any(call.name, &["text", "string", "filter", "word", "message", "chat", "length", "swear", "profan"]);
+    is_look_up && !is_built_in && !is_about_text
 }
 
 /// What check is missing, and the way there.
@@ -416,8 +438,60 @@ impl<'w, 'a> World<'w, 'a> {
         })
     }
 
+    /// Whether a text is one of the names that the game knows.
+    pub fn is_proven(&self, proven: Option<&Proven<'a>>, file: FileId) -> bool {
+        proven.is_some_and(|proven| self.holds(proven, file, &mut Set::default()))
+    }
+
+    fn holds(&self, proven: &Proven<'a>, file: FileId, visited: &mut Set<(Id, At)>) -> bool {
+        proven.iter().all(|asked| {
+            asked.iter().any(|Asked { call, argument, is_result }| {
+                if *is_result {
+                    self.keeps_to_itself(call, *argument, file)
+                } else {
+                    self.accepts(call, *argument, file, &mut visited.clone())
+                }
+            })
+        })
+    }
+
+    /// Whether nothing of a text comes back out of a call.
+    fn keeps_to_itself(&self, call: &Call<'a>, argument: At, file: FileId) -> bool {
+        let found = self.candidates(call, file);
+        if found.is_empty() || !found.exact {
+            return looks_up_names(call);
+        }
+        found.iter().all(|id| {
+            let record = self.record(*id);
+            let param = argument + shift_of(call, record);
+            record.rest.is_none() && !(1..=64).contains(&param) || record.returns & bit(param) == 0
+        })
+    }
+
+    /// Whether a function only says yes to names that the game knows.
+    fn accepts(&self, call: &Call<'a>, argument: At, file: FileId, visited: &mut Set<(Id, At)>) -> bool {
+        if visited.len() == DEEPEST {
+            return false;
+        }
+        let found = self.candidates(call, file);
+        if found.is_empty() || !found.exact {
+            return looks_up_names(call);
+        }
+        found.iter().all(|id| {
+            let record = self.record(*id);
+            let param = argument + shift_of(call, record);
+            let proven = record.accepts.iter().find(|(at, _)| *at == param).map(|(_, proven)| proven);
+            proven.is_some_and(|proven| {
+                proven.is_empty() || visited.insert((*id, param)) && self.holds(proven, id.file, visited)
+            })
+        })
+    }
+
     fn look(&self, store: &Store<'a>, harm: Harm, file: FileId, reader: &Reader<'a>, seen: &mut Seen<'a>) -> Way {
         let step = Step { file, line: reader.line };
+        if harm == Harm::Text && self.is_proven(reader.proven.as_ref(), file) {
+            return None;
+        }
         let mut found = match &reader.does {
             Does::Harm { harm: other, need, record } if *other == harm => {
                 let is_fine = store.checks.covers(*need)
@@ -578,6 +652,7 @@ impl<'w, 'a> World<'w, 'a> {
                 && (money || !end.keyed)
                 && (!end.maybe || seen.certain)
                 && !self.cleaned(&end.through, file, harm, Some(end.need))
+                && !self.is_proven(end.proven.as_ref(), file)
             {
                 return Some((end.need, vec![Step { file, line: end.line }]));
             }
@@ -587,7 +662,10 @@ impl<'w, 'a> World<'w, 'a> {
         }
         let travels = travels_as(harm);
         for pass in record.passes.iter().filter(|pass| pass.param == param && pass.harm == travels) {
-            if self.cleaned(&pass.through, file, harm, None) || self.all_clean(&pass.fields, safe.as_ref(), file) {
+            if self.cleaned(&pass.through, file, harm, None)
+                || self.all_clean(&pass.fields, safe.as_ref(), file)
+                || self.is_proven(pass.proven.as_ref(), file)
+            {
                 continue;
             }
             // The parts that were filtered stay filtered while the whole table is passed on.
@@ -608,6 +686,7 @@ impl<'w, 'a> World<'w, 'a> {
         for store in record.stores.iter().filter(|store| store.param == param && store.harm == travels) {
             if self.all_clean(&store.fields, safe.as_ref(), file)
                 || self.cleaned(&store.through, file, harm, None)
+                || self.is_proven(store.proven.as_ref(), file)
                 || store.unsure && !self.made_text(&store.through, file)
             {
                 continue;

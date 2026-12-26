@@ -151,6 +151,19 @@ pub struct Call<'a> {
 
 pub type Calls<'a> = Vec<Arc<Call<'a>>>;
 
+/// A function that got a text as this argument.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asked<'a> {
+    pub call: Arc<Call<'a>>,
+    pub argument: At,
+    /// What it gave is used here, and not the text. Otherwise it said yes to the text.
+    pub is_result: bool,
+}
+/// Nothing that the player typed is in a value, if in each of the lists one of the functions only says yes to names that
+/// the game knows, or doesn't hand back what it was given.
+/// With no lists, that is certain. See [`crate::proofs`].
+pub type Proven<'a> = Arc<Vec<Vec<Asked<'a>>>>;
+
 /// How a part of a table was filtered: certainly, or by one of these calls.
 #[derive(Clone, Debug, PartialEq)]
 pub enum How<'a> {
@@ -187,6 +200,7 @@ pub struct End<'a> {
     pub through: Calls<'a>,
     /// Only a problem if the value is certainly text.
     pub maybe: bool,
+    pub proven: Option<Proven<'a>>,
     /// The parts of a table that end up here: action.name is "name", and "*" means all of it.
     pub fields: Vec<&'a str>,
 }
@@ -204,6 +218,7 @@ pub struct Pass<'a> {
     pub certain: bool,
     pub fields: Vec<&'a str>,
     pub cleaned: Option<Cleaned<'a>>,
+    pub proven: Option<Proven<'a>>,
 }
 
 /// A place where a parameter is put away for later.
@@ -219,6 +234,7 @@ pub struct Store<'a> {
     pub through: Calls<'a>,
     pub unsure: bool,
     pub fields: Vec<&'a str>,
+    pub proven: Option<Proven<'a>>,
 }
 
 /// A place where something stored earlier is used again.
@@ -227,6 +243,7 @@ pub struct Reader<'a> {
     pub line: u32,
     pub through: Calls<'a>,
     pub does: Does<'a>,
+    pub proven: Option<Proven<'a>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -275,6 +292,10 @@ pub struct Record<'a> {
     pub slice: bool,
     pub back: Vec<(At, Back<'a>)>,
     pub gives: bool,
+    /// Parameters that are one of the names that the game knows if the function says yes.
+    pub accepts: Vec<(At, Proven<'a>)>,
+    /// Parameters whose text can be in anything that it gives back, one bit for each.
+    pub returns: u64,
 }
 
 impl<'a> File<'a> {

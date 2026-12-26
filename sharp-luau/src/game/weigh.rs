@@ -6,7 +6,7 @@ use std::mem::size_of;
 use std::sync::{Arc, OnceLock};
 
 use super::facts::{
-    Back, Call, Checks, Dispatch, Does, End, File, Given, How, Id, Key, Listener, Pass, Reader, Record, Store,
+    Asked, Back, Call, Checks, Dispatch, Does, End, File, Given, How, Id, Key, Listener, Pass, Reader, Record, Store,
 };
 use super::learn::Learned;
 use super::links::{self, Def, Heard, Module};
@@ -134,13 +134,14 @@ pub(super) use {weigh, weighs_nothing};
 
 weigh!(Call<'_> { key, options, strings } name, module, receiver, colon, own, root, guess, money, shift, line, any, argument, certain);
 weigh!(Checks<'_> { open } bits);
-weigh!(End<'_> { through, fields } harm, param, need, line, keyed, maybe);
-weigh!(Pass<'_> { call, checks, through, fields, cleaned } argument, param, harm, line, certain);
-weigh!(Store<'_> { key, checks, through, fields } key_param, param, harm, line, unsure);
-weigh!(Reader<'_> { through, does } line);
+weigh!(Asked<'_> { call } argument, is_result);
+weigh!(End<'_> { through, fields, proven } harm, param, need, line, keyed, maybe);
+weigh!(Pass<'_> { call, checks, through, fields, cleaned, proven } argument, param, harm, line, certain);
+weigh!(Store<'_> { key, checks, through, fields, proven } key_param, param, harm, line, unsure);
+weigh!(Reader<'_> { through, does, proven } line);
 weigh!(Back<'_> { stored, parts } text, amount, done);
-weigh!(Record<'_> { params, calls, ends, passes, stores, registers, weak_close, weak_paid, back }
-    name, owner, line, method, rest, own, leak_line, stack_line, raw_line, save_line, slice, gives);
+weigh!(Record<'_> { params, calls, ends, passes, stores, registers, weak_close, weak_paid, back, accepts }
+    name, owner, line, method, rest, own, leak_line, stack_line, raw_line, save_line, slice, gives, returns);
 weigh!(File<'_> { records, siblings, twins, requires, extends, cleans, listeners, readers }
     module, script, reduces, watches, whole, hears_players, limited, side);
 weigh!(Given<'_> { to, what });

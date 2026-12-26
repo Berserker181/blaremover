@@ -82,6 +82,9 @@ const CASES: &[Case] = &[
     Case { kind: NAMED, rule: "unfiltered-text", why: &[(1, NAMED)], is_connected: true },
     Case { kind: FUNCTION, rule: "unfiltered-text", why: &[(1, FUNCTION)], is_connected: true },
     Case { kind: FUNCTIONS, rule: "unfiltered-text", why: &[(1, FUNCTIONS)], is_connected: true },
+    // What the function says yes to, and which text it gives back.
+    Case { kind: FUNCTION, rule: "unfiltered-text", why: &[(1, FUNCTION)], is_connected: true },
+    Case { kind: FUNCTION, rule: "unfiltered-text", why: &[(1, FUNCTION)], is_connected: true },
     Case { kind: WHOLE, rule: "unfiltered-text", why: &[(1, WHOLE)], is_connected: true },
     Case { kind: ANY_CASE, rule: "unfiltered-text", why: &[(1, ANY_CASE)], is_connected: true },
     Case { kind: CHILDREN, rule: "unfiltered-text", why: &[(1, CHILDREN)], is_connected: true },

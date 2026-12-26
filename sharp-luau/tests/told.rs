@@ -5,7 +5,7 @@ use sharp_luau::ast::{Expr, ExprKind, StatKind};
 use sharp_luau::diag::Severity;
 use sharp_luau::lint::check;
 use sharp_luau::parser::parse;
-use sharp_luau::told::{tells, Fact};
+use sharp_luau::told::{answers, tells, Fact};
 
 /// "x is a number" and so on, for `if <cond> then end`.
 fn told(cond: &str, answer: bool) -> Vec<String> {
@@ -56,6 +56,9 @@ fn a_condition_tells_the_same_everywhere() {
         ("list[x]", &["list[x] is true", "x is in list"], &["list[x] isn't true", "x isn't in list"]),
         ("list[x] == nil", &["list[x] isn't there", "x isn't in list"], &["list[x] is there", "x is in list"]),
         ("table.find(list, x)", &["x is in list"], &["x isn't in list"]),
+        ("table.find(list, x) ~= nil", &["x is in list"], &["x isn't in list"]),
+        ("nil == table.find(list, x)", &["x isn't in list"], &["x is in list"]),
+        ("f(x) == nil", &[], &[]),
         ("x and y", &["x is true", "y is true"], &[]),
         ("x or y", &[], &["x isn't true", "y isn't true"]),
         ("x > 1 and x < 9", &["x > 1", "x < 9"], &[]),
@@ -70,6 +73,26 @@ fn a_condition_tells_the_same_everywhere() {
     for (cond, yes, no) in cases {
         assert_eq!(told(cond, true), *yes, "yes to {cond}");
         assert_eq!(told(cond, false), *no, "no to {cond}");
+    }
+}
+
+#[test]
+fn a_call_says_yes_or_no() {
+    let cases = [
+        ("f(x)", Some(true), Some(false)),
+        ("not (f(x))", Some(false), Some(true)),
+        ("f(x) == true", Some(true), None),
+        ("f(x) ~= true", None, Some(true)),
+        ("false == f(x)", Some(false), None),
+        ("x:f() ~= nil", Some(true), Some(false)),
+        ("f(x) == 5", None, None),
+        ("x == true", None, None),
+    ];
+    for (cond, yes, no) in cases {
+        let parsed = parse(format!("local x if {cond} then end").as_bytes());
+        let StatKind::If { arms, .. } = &parsed.ast.main.body.stats[1].kind else { panic!("{cond}") };
+        assert_eq!(answers(&arms[0].0, true).map(|(_, yes)| yes), yes, "yes to {cond}");
+        assert_eq!(answers(&arms[0].0, false).map(|(_, yes)| yes), no, "no to {cond}");
     }
 }
 

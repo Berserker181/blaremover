@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use super::checks::{find_checks, Checked};
 use super::facts::{
-    self, At, Back, Bits, Call, Calls, Checks, Cleaned, Does, File, How, Id, Key, Need, Reader, Step, Text, HAS_LIMIT,
-    HAS_OWNER, HAS_SIGN, IS_CLOSED, IS_LISTED, IS_OBJECT, OWN,
+    self, Asked, At, Back, Bits, Call, Calls, Checks, Cleaned, Does, File, How, Id, Key, Need, Proven, Reader, Step,
+    Text, HAS_LIMIT, HAS_OWNER, HAS_SIGN, IS_CLOSED, IS_LISTED, IS_OBJECT, OWN,
 };
 use super::follow::{shift_of, World};
 use super::parse::{is_connect, is_filter_name, not_operand, player_like, Func, Name, Parsed, Range};
@@ -16,11 +16,12 @@ use super::token::Kind;
 use super::util::{self, add, has, has_any, is_money, Map, Set};
 use super::whole::Ask;
 use crate::budget::Steps;
+use crate::picture::{Root, Why};
 
 /// The parameters that a value came from, one bit for each.
 pub type Params = u64;
 
-fn bit(position: At) -> Params {
+pub fn bit(position: At) -> Params {
     u32::try_from(position - 1).ok().and_then(|shift| 1_u64.checked_shl(shift)).unwrap_or(0)
 }
 pub fn each_param(params: Params) -> impl Iterator<Item = At> {
@@ -51,6 +52,9 @@ pub struct Known<'a> {
     pub sent: bool,
     pub done: Option<Bits>,
     pub leak: Option<Step>,
+    /// When every text in it is one of the names that the game knows, if that depends on other scripts. If it is
+    /// certain, there is no text in it.
+    pub proven: Option<Proven<'a>>,
 }
 type Value<'a> = Rc<Known<'a>>;
 
@@ -252,6 +256,14 @@ fn names_text(key: &str) -> bool {
 }
 pub fn getter_key(name: Option<&str>, method: Option<&str>) -> Key {
     format!("(){}.{}", name.unwrap_or(""), method.unwrap_or("")).into()
+}
+
+/// Both have to be so.
+fn together<'a>(one: Proven<'a>, other: Proven<'a>) -> Proven<'a> {
+    if one == other {
+        return one;
+    }
+    Arc::new(one.iter().chain(&*other).cloned().collect())
 }
 
 /// A bracket around a value: can text, or an amount, come back out of it?
@@ -492,6 +504,16 @@ impl<'a> Tracer<'_, 'a> {
     fn hands_back(&self, call: &Call<'a>) -> Vec<(At, Back<'a>)> {
         let world = self.world();
         let found = world.candidates(call, OWN);
+        if !found.exact && call.root == Root::Unclear(Why::Several) {
+            // "local tool = if loud then Shout else Whisper": what one of them hands back can come out.
+            let backs = found.iter().map(|id| world.record(*id));
+            let text = |(param, back): &(At, Back<'a>), shift: At| {
+                (back.text != Text::No).then(|| (param - shift, Back { amount: false, ..back.clone() }))
+            };
+            return backs
+                .flat_map(|record| record.back.iter().filter_map(|back| text(back, shift_of(call, record))))
+                .collect();
+        }
         if !found.exact || found.len() != 1 {
             return Vec::new();
         }
@@ -608,12 +630,16 @@ impl<'a> Tracer<'_, 'a> {
         let literal = opening.map_or_else(Vec::new, |opening| p.arguments(opening));
         // What a getter hands out, such as Mottos.get(player).
         let mut got: Option<(bool, bool, Vec<Key>)> = None;
+        // When each text in it is a name that the game knows, or nothing in it if there is another text.
+        let mut proven: Option<Option<Proven<'a>>> = None;
         // The names and limits of the parts that didn't come from the player.
         let (mut others, mut other_done): (Vec<Name<'a>>, Option<Bits>) = (Vec::new(), None);
         let mut around: Vec<Around> = Vec::new();
         // Arguments that a helper hands back, so what goes in also comes out.
         let mut starts: Vec<(At, Around)> = Vec::new();
         let plain = Around { text: true, unknown: true, amount: true, ..Around::default() };
+        // Up to where a condition goes, as in "if name then 1 else 2". It never brings text into the value.
+        let mut asks_until = 0;
         for index in first..=last {
             while around.last().is_some_and(|bracket| index >= bracket.last) {
                 around.pop();
@@ -641,6 +667,9 @@ impl<'a> Tracer<'_, 'a> {
             if matches!(value, ".." | "tostring" | "format") || p.token(index).is_some_and(|token| token.joined) {
                 joins = true;
             }
+            if is_name && matches!(value, "if" | "elseif") {
+                asks_until = asks_until.max(self.then_of(index, last));
+            }
             if !(is_name || value == "...")
                 || matches!(p.code(index - 1), "." | ":" | "#")
                 || p.in_table(index) && p.code(index + 1) == "="
@@ -648,9 +677,17 @@ impl<'a> Tracer<'_, 'a> {
                 continue;
             }
             let outer = around.last().unwrap_or(&plain);
-            let Some(used) = self.use_of(index, last, outer) else { continue };
+            let asks = Around { text: false, unknown: false, ..outer.clone() };
+            let outer = if index < asks_until { &asks } else { outer };
+            let Some(used) = self.use_of(index, (first, last), outer) else { continue };
             any = true;
-            let Used { known, key, text, amount, field, is_indexed, sent } = used;
+            let Used { known, key, text, amount, field, is_indexed, sent, proven: so } = used;
+            if text != Text::No {
+                proven = Some(match proven {
+                    None => so,
+                    Some(before) => before.zip(so).map(|(before, so)| together(before, so)),
+                });
+            }
             result.stored.extend(outer.stored.iter().flat_map(|stored| stored.iter().cloned()));
             if let Some(asks) = outer.asks.as_ref().filter(|_| amount || text != Text::Yes) {
                 let asks = Arc::new(Call { certain: text == Text::Yes, ..(**asks).clone() });
@@ -722,7 +759,7 @@ impl<'a> Tracer<'_, 'a> {
         result.parts = (!parts.is_empty() && !parts.contains(&"*")).then(|| Rc::new(parts));
         if result.params == 0 {
             (result.names, result.done) = (others, other_done);
-            if let Some((text, amount, stored)) = got {
+            if let Some((text, amount, stored)) = got.clone() {
                 // Only when the player's own input isn't in there too, because that says more.
                 any = true;
                 result.text = result.text.or(if text { Text::Maybe } else { Text::No });
@@ -732,6 +769,7 @@ impl<'a> Tracer<'_, 'a> {
                 result.after.clear();
             }
         }
+        result.proven = proven.flatten().filter(|_| got.is_none());
         if filtered {
             (result.text, result.given) = (Text::No, Text::No);
             (result.amount, result.counts) = (false, false);
@@ -799,8 +837,55 @@ impl<'a> Tracer<'_, 'a> {
         }
     }
 
+    /// Where the condition ends that begins at "if" or "elseif".
+    fn then_of(&self, index: At, last: At) -> At {
+        let (p, mut depth) = (self.p, 0);
+        for at in index + 1..=last {
+            match p.code(at) {
+                "if" if p.is_name(at) => depth += 1,
+                "then" if depth == 0 => return at,
+                "then" => depth -= 1,
+                _ => {}
+            }
+        }
+        index
+    }
+
+    /// The functions that get the value at `index` as an argument, in the value that begins at `first`. Maybe nothing of
+    /// it comes back out.
+    fn goes_into(&self, index: At, first: At) -> Vec<Asked<'a>> {
+        let (p, mut all, mut at) = (self.p, Vec::new(), index);
+        while all.len() < 6 {
+            let open = p.outer_open(at);
+            if open <= first {
+                break;
+            }
+            let is_call = p.code(open) == "(" && p.is_name(open - 1) && !not_operand(p.code(open - 1));
+            if is_call && !p.keeps_text(open - 1) && !self.is_filter(open - 1) {
+                let before = p.arguments(open).iter().take_while(|range| range.last < index).count();
+                all.push(Asked { call: p.call_at(open - 1), argument: before as At + 1, is_result: true });
+            }
+            at = open;
+        }
+        all
+    }
+
+    /// When the variable at `index`, or a field of it, has to be one of the names that the game knows.
+    fn proven_at(&self, index: At, cursor: At, field: Option<&str>) -> Option<Proven<'a>> {
+        let p = self.p;
+        if p.code(cursor + 1) == "[" || field.is_some() && (cursor != index + 2 || p.code(index + 1) != ".") {
+            return None;
+        }
+        let proof = p.proofs.at(p.place_of(index), field)?;
+        // In a function that anybody can call, whoever calls it brings the list. A handler gets it from the player.
+        p.proven(proof, |name| {
+            let position = self.func.names.iter().position(|param| param.variable == name.variable);
+            self.skip == 0 || position.is_none_or(|at| at < self.skip as usize)
+        })
+    }
+
     /// What the name at `index` brings into a value, if it can bring anything.
-    fn use_of(&self, index: At, last: At, outer: &Around<'a>) -> Option<Used<'a>> {
+    fn use_of(&self, index: At, (first, last): (At, At), outer: &Around<'a>) -> Option<Used<'a>> {
         let p = self.p;
         let value = p.code(index);
         let mut known = self.from.get(&p.name(index)).cloned();
@@ -892,12 +977,30 @@ impl<'a> Tracer<'_, 'a> {
             let cleaned = known.cleaned.iter().flat_map(|cleaned| cleaned.iter());
             cleaned.into_iter().any(|(part, how)| *part == field && matches!(how, How::Certain))
         };
-        if known.names.iter().any(|name| self.checked.bits_at(p, *name, index) & IS_LISTED != 0)
+        if p.flow.functions.is_empty()
+            && known.names.iter().any(|name| self.checked.bits_at(p, *name, index) & IS_LISTED != 0)
             || field.is_some_and(is_clean)
             || text == Text::Yes && !outer.text
             || text == Text::Maybe && !outer.unknown
+            // "name and 5" is 5, or no text at all.
+            || p.is_name(finish + 1) && p.code(finish + 1) == "and"
         {
             text = Text::No;
+        }
+        let mut proven = None;
+        if text != Text::No {
+            proven = self.proven_at(index, cursor, field).or_else(|| known.proven.clone());
+            let into = self.goes_into(index, first);
+            if !into.is_empty() {
+                let mut all = proven.map_or_else(|| vec![Vec::new()], |proven| proven.to_vec());
+                all.iter_mut().for_each(|asked| asked.extend(into.iter().cloned()));
+                proven = Some(Arc::new(all));
+            }
+            let is_certain =
+                |proven: &Proven<'a>| proven.is_empty() || !self.is_early && self.world().is_proven(Some(proven), OWN);
+            if proven.as_ref().is_some_and(is_certain) {
+                (text, proven) = (Text::No, None);
+            }
         }
         // "item.Price.Value" is only trustworthy if the item is a real object, not a table made to look like one.
         let sent = last_field == "Value" && known.params != 0;
@@ -910,7 +1013,7 @@ impl<'a> Tracer<'_, 'a> {
         } else if text != Text::No && outer.is_text {
             text = Text::Yes;
         }
-        Some(Used { known, key, text, amount, field, is_indexed, sent })
+        Some(Used { known, key, text, amount, field, is_indexed, sent, proven })
     }
 
     // What happens to the values ----------------------------------------------------------------
@@ -1300,6 +1403,7 @@ impl<'a> Tracer<'_, 'a> {
             whole.amount |= known.amount;
             whole.counts |= known.counts;
             whole.done = None;
+            whole.proven = None;
             parts = before.parts.as_ref().map(|parts| parts.to_vec());
         }
         (whole.names, whole.field, whole.fields) = (vec![holder], true, vec!["*"]);
@@ -1381,6 +1485,7 @@ impl<'a> Tracer<'_, 'a> {
                         sent: false,
                         done: None,
                         leak: None,
+                        proven: None,
                         ..(**known).clone()
                     };
                     self.from.insert(name, Rc::new(known));
@@ -1392,7 +1497,12 @@ impl<'a> Tracer<'_, 'a> {
 
     fn give_back(&mut self, index: At) {
         let (p, func) = (self.p, self.func);
-        let Some(known) = p.first_value(index + 1, func.last).and_then(|range| self.classify(range)) else { return };
+        let known: Vec<_> = p.values(index + 1, func.last).into_iter().map(|range| self.classify(range)).collect();
+        if self.skip == 0 {
+            let typed = known.iter().flatten().filter(|known| known.given != Text::No);
+            self.file.records[self.number].returns |= typed.fold(0, |all, known| all | known.params);
+        }
+        let Some(known) = known.into_iter().next().flatten() else { return };
         let line = p.line(index);
         if self.skip == 0 && p.returns_from.get(&index) == Some(&self.number) {
             if !known.stored.is_empty() {
@@ -1401,7 +1511,7 @@ impl<'a> Tracer<'_, 'a> {
                 let key = getter_key(p.module, name);
                 for stored in &known.stored {
                     let does = Does::Return { key: key.clone() };
-                    let reader = Reader { line, through: known.after.clone(), does };
+                    let reader = Reader { line, through: known.after.clone(), does, proven: known.proven.clone() };
                     self.file.readers.entry(stored).push(Arc::new(reader));
                 }
             }
@@ -1468,6 +1578,9 @@ impl<'a> Tracer<'_, 'a> {
             let (list, last) = (arguments[0].last, arguments[arguments.len() - 1]);
             let place = p.is_name(list).then(|| Key::from(format!("{}[]", p.code(list))).into());
             let known = self.classify(last);
+            if let Some(known) = known.as_ref().filter(|known| known.params != 0) {
+                self.fill(list, known);
+            }
             self.store(index, place, known.as_ref());
         } else if !p.keeps_text(index) {
             let call = p.call_at(index);
@@ -1613,6 +1726,7 @@ struct Used<'a> {
     /// It goes on with a "[" that picks something out of it.
     is_indexed: bool,
     sent: bool,
+    proven: Option<Proven<'a>>,
 }
 
 /// The record of a function in the script that is being read.

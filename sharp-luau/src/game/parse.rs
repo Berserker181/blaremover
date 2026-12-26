@@ -3,13 +3,14 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use super::facts::{self, At, Call, File, Key, Listener, Need, Own, Record};
+use super::facts::{self, Asked, At, Call, File, Key, Listener, Need, Own, Proven, Record};
 use super::token::{tokenize, Kind, Token};
 use super::util::{self, has_any, is_money, is_player_name, starts_can, starts_has, Map, Set, Words};
 use crate::budget::{self, Steps};
 use crate::effects;
 use crate::paths::Paths;
 use crate::picture::{Picture, Root, Why};
+use crate::proofs::{Atom, Proof, Proofs};
 
 /// The first and last token of a value.
 #[derive(Clone, Copy, Debug)]
@@ -161,6 +162,7 @@ pub struct Parsed<'a> {
     variables: Vec<u32>,
     /// The paths through each function. Nothing for a script with a mistake.
     pub flow: Arc<Paths>,
+    pub proofs: Arc<Proofs>,
     /// For each token that is called or a variable, where it comes from.
     roots: Vec<Root>,
     function_named: Names<'a, usize>,
@@ -644,6 +646,7 @@ impl<'a> Parsed<'a> {
             function_at: vec![0; size],
             variables: Vec::new(),
             flow: picture.paths.clone(),
+            proofs: picture.proofs.clone(),
             roots: Vec::new(),
             function_named: Names::default(),
             which: Map::default(),
@@ -690,7 +693,44 @@ impl<'a> Parsed<'a> {
         parsed.find_whole(&mut file);
         parsed.find_facts(&mut file);
         parsed.find_money();
+        parsed.find_accepted(&mut file);
         (parsed, file)
+    }
+
+    /// What a yes from each function says about its parameters.
+    fn find_accepted(&self, file: &mut File<'a>) {
+        for yes in &self.proofs.yes {
+            let number = self.index_of(yes.function).and_then(|at| self.function_at(at));
+            let Some(number) = number else { continue };
+            let names = &self.functions[number].names;
+            let Some(param) = names.iter().position(|name| name.variable == yes.variable + 1) else { continue };
+            if let Some(proven) = self.proven(&yes.proof, |_| true) {
+                file.records[number].accepts.push((param as At + 1, proven));
+            }
+        }
+    }
+
+    /// The calls that a proof needs. `is_ours` says whether what a parameter brings belongs to the game.
+    pub fn proven(&self, proof: &Proof, is_ours: impl Fn(Name<'a>) -> bool) -> Option<Proven<'a>> {
+        let mut all = Vec::new();
+        'conditions: for atoms in proof {
+            let mut calls = Vec::new();
+            for atom in atoms {
+                match atom {
+                    Atom::In(variable) if is_ours(Name { text: "", variable: variable + 1 }) => continue 'conditions,
+                    Atom::In(_) => {}
+                    Atom::Asked { call, argument } => {
+                        let call = self.call_at(self.index_of(*call)?);
+                        calls.push(Asked { call, argument: *argument as At, is_result: false });
+                    }
+                }
+            }
+            if calls.is_empty() {
+                return None;
+            }
+            all.push(calls);
+        }
+        Some(Arc::new(all))
     }
 
     /// The functions that share their name with others.

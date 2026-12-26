@@ -7,7 +7,9 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use super::facts::{Back, Call, Checks, Dispatch, Does, End, File, Given, How, Listener, Pass, Reader, Record, Store};
+use super::facts::{
+    Asked, Back, Call, Checks, Dispatch, Does, End, File, Given, How, Listener, Pass, Reader, Record, Store,
+};
 use super::links::Module;
 use super::util::Set;
 
@@ -57,6 +59,13 @@ impl Hash for Call<'_> {
     }
 }
 
+impl Hash for Asked<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let Self { call, argument, is_result } = self;
+        (call, argument, is_result).hash(state);
+    }
+}
+
 impl Hash for How<'_> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         match self {
@@ -68,29 +77,29 @@ impl Hash for How<'_> {
 
 impl Hash for End<'_> {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        let Self { harm, param, need, line: _, keyed, through, maybe, fields } = self;
-        (harm, param, need, keyed, through, maybe, fields).hash(state);
+        let Self { harm, param, need, line: _, keyed, through, maybe, fields, proven } = self;
+        (harm, param, need, keyed, through, maybe, fields, proven).hash(state);
     }
 }
 
 impl Hash for Pass<'_> {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        let Self { call, argument, param, harm, line: _, checks, through, certain, fields, cleaned } = self;
-        (call, argument, param, harm, checks, through, certain, fields, cleaned).hash(state);
+        let Self { call, argument, param, harm, line: _, checks, through, certain, fields, cleaned, proven } = self;
+        (call, argument, param, harm, checks, through, certain, fields, cleaned, proven).hash(state);
     }
 }
 
 impl Hash for Store<'_> {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        let Self { key, key_param, param, harm, line: _, checks, through, unsure, fields } = self;
-        (key, key_param, param, harm, checks, through, unsure, fields).hash(state);
+        let Self { key, key_param, param, harm, line: _, checks, through, unsure, fields, proven } = self;
+        (key, key_param, param, harm, checks, through, unsure, fields, proven).hash(state);
     }
 }
 
 impl Hash for Reader<'_> {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        let Self { line: _, through, does } = self;
-        through.hash(state);
+        let Self { line: _, through, does, proven } = self;
+        (through, proven).hash(state);
         match does {
             // The record is a position in its script. Whoever needs it adds the function itself.
             Does::Harm { harm, need, record } => (0u8, harm, need, record.is_some()).hash(state),
@@ -133,11 +142,13 @@ impl Hash for Record<'_> {
             slice,
             back,
             gives,
+            accepts,
+            returns,
         } = self;
         (name, owner, params, method, rest, own).hash(state);
         (calls, ends, passes, stores, registers).hash(state);
         [leak_line, stack_line, raw_line, save_line].map(|line| line.is_some()).hash(state);
-        (weak_close, weak_paid, slice, back, gives).hash(state);
+        (weak_close, weak_paid, slice, back, gives, accepts, returns).hash(state);
     }
 }
 

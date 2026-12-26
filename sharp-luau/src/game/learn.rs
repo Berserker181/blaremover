@@ -61,11 +61,17 @@ fn record_flow<'a>(
                 through: known.through.clone(),
                 maybe: sink.maybe,
                 fields: known.fields.clone(),
+                proven: known.proven.clone(),
             });
         }
         for key in &known.stored {
             let does = Does::Harm { harm: Harm::Text, need: Need::Text, record: None };
-            readers.entry(key).push(Arc::new(Reader { line, through: known.after.clone(), does }));
+            readers.entry(key).push(Arc::new(Reader {
+                line,
+                through: known.after.clone(),
+                does,
+                proven: known.proven.clone(),
+            }));
         }
     }
     for sink in &found.amounts {
@@ -80,11 +86,12 @@ fn record_flow<'a>(
                 through: known.through.clone(),
                 maybe: false,
                 fields: known.fields.clone(),
+                proven: None,
             });
         }
         for key in known.stored.iter().filter(|_| !sink.keyed) {
             let does = Does::Harm { harm: Harm::Amount, need, record: None };
-            readers.entry(key).push(Arc::new(Reader { line, through: known.after.clone(), does }));
+            readers.entry(key).push(Arc::new(Reader { line, through: known.after.clone(), does, proven: None }));
         }
     }
     for (harm, list) in [
@@ -107,6 +114,7 @@ fn record_flow<'a>(
                     through: Vec::new(),
                     maybe: false,
                     fields: Vec::new(),
+                    proven: None,
                 });
             }
             let Some(key) = key else { continue };
@@ -118,7 +126,7 @@ fn record_flow<'a>(
             }
             for key in keys {
                 let does = Does::Harm { harm, need, record: Some(number) };
-                readers.entry(&key).push(Arc::new(Reader { line, through: Vec::new(), does }));
+                readers.entry(&key).push(Arc::new(Reader { line, through: Vec::new(), does, proven: None }));
             }
         }
     }
@@ -138,7 +146,12 @@ fn record_flow<'a>(
                 amount: known.amount,
                 checks: pass.checks.clone(),
             };
-            readers.entry(key).push(Arc::new(Reader { line, through: known.after.clone(), does }));
+            readers.entry(key).push(Arc::new(Reader {
+                line,
+                through: known.after.clone(),
+                does,
+                proven: known.proven.clone(),
+            }));
         }
         for param in each_param(known.params) {
             for harm in [Harm::Text, Harm::Amount] {
@@ -155,6 +168,7 @@ fn record_flow<'a>(
                         certain: is_text && known.given == Text::Yes,
                         fields: known.fields.clone(),
                         cleaned: known.cleaned.clone(),
+                        proven: known.proven.clone().filter(|_| is_text),
                     });
                 }
             }
@@ -173,6 +187,7 @@ fn record_flow<'a>(
                 certain: false,
                 fields: Vec::new(),
                 cleaned: None,
+                proven: None,
             });
         }
     }
@@ -201,6 +216,7 @@ fn record_flow<'a>(
                         through: known.through.clone(),
                         unsure: unsure && harm == Harm::Text,
                         fields: known.fields.clone(),
+                        proven: known.proven.clone().filter(|_| harm == Harm::Text),
                     });
                 }
             }
@@ -224,6 +240,7 @@ pub fn stored<'a>(key: &Key, harm: Harm, checks: Checks<'a>) -> Store<'a> {
         through: Vec::new(),
         unsure: false,
         fields: Vec::new(),
+        proven: None,
     }
 }
 

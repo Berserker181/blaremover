@@ -84,6 +84,30 @@ pub fn tells<'t>(cond: &'t Expr, answer: bool, tell: &mut dyn FnMut(&'t Expr, Fa
     }
 }
 
+/// Tells which call said yes, or no, if that follows from the answer to a condition.
+pub fn answers(cond: &Expr, answer: bool) -> Option<(&Call, bool)> {
+    let cond = cond.ungrouped();
+    match &cond.kind {
+        ExprKind::Call(call) => Some((call, answer)),
+        ExprKind::Let(_, value) => answers(value, answer),
+        ExprKind::Unary(UnOp::Not, inner) => answers(inner, !answer),
+        ExprKind::Binary(op @ (BinOp::Eq | BinOp::Ne), a, b) => {
+            let is = answer == (*op == BinOp::Eq);
+            let (a, b) = (a.ungrouped(), b.ungrouped());
+            let (call, other) = if matches!(a.kind, ExprKind::Call(_)) { (a, b) } else { (b, a) };
+            let ExprKind::Call(call) = &call.kind else { return None };
+            match other.kind {
+                ExprKind::Bool(true) if is => Some((call, true)),
+                // Something that is there and isn't "false" is a yes. Functions that look something up give nil for a no.
+                ExprKind::Nil => Some((call, !is)),
+                ExprKind::Bool(false) if is => Some((call, false)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 /// `list[x]` is there, so x is one of its keys.
 fn member<'t>(found: &'t Expr, is: bool, tell: &mut dyn FnMut(&'t Expr, Fact<'t>)) {
     if let ExprKind::Index(list, key) = &found.kind {
@@ -108,6 +132,8 @@ fn equal<'t>(a: &'t Expr, b: &'t Expr, is: bool, tell: &mut dyn FnMut(&'t Expr, 
                 tell(one, Fact::There(!is));
                 member(one, !is, tell);
             }
+            // "table.find" gives a place or nil.
+            (ExprKind::Call(_), ExprKind::Nil) => tells(one, !is, tell),
             _ if one.place().is_some() && !matches!(other.kind, ExprKind::Call(_)) => tell(one, Fact::Equal(other, is)),
             _ => {}
         }

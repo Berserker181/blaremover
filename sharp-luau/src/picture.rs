@@ -11,6 +11,7 @@ use crate::ast::{Ast, BinOp, Call, Expr, ExprKind, Function, LocalId, Stat, Stat
 use crate::budget;
 use crate::lint::roblox;
 use crate::paths::Paths;
+use crate::proofs::Proofs;
 
 /// Why a call, a module or a value can't be followed any further. There are no other reasons: what isn't followed has
 /// one of these, so nobody has to guess what "unknown" means.
@@ -92,6 +93,8 @@ pub struct Picture {
     /// From top to bottom.
     pub calls: Vec<Called>,
     pub paths: Arc<Paths>,
+    /// Which texts have to be one of the names that the game knows.
+    pub proofs: Arc<Proofs>,
 }
 
 impl Picture {
@@ -124,7 +127,8 @@ impl Picture {
             calls.into_iter().map(|call| Called { at: call.name_at(), root: roots.of_function(call) }).collect();
         calls.sort_unstable_by_key(|call| call.at);
         let all = (0..of.len()).map(|id| roots.of_variable(id)).collect();
-        Self { mentions, roots: all, calls, paths }
+        let proofs = Arc::new(Proofs::new(ast, &paths));
+        Self { mentions, roots: all, calls, paths, proofs }
     }
 }
 
