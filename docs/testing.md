@@ -108,6 +108,10 @@ Studio's. It refuses to run while another checker runs.
 | `sharp-luau/tests/told.rs` | What a condition tells after a yes and after a no, each with a twin that tells nothing |
 | `sharp-luau/tests/values.rs` | What a value can be. Each `print(x)` in a script asks, and `--> ` has the answer |
 | `sharp-luau/tests/values_hold.rs` | Random scripts are looked at and then really run: every value that turns up has to be one that was said to be possible there. A script that shows a mistake is made short. `SEED` and `ROUNDS` choose others |
+| `sharp-luau/tests/room.rs` | The closed room: each of its eight conditions, twelve ways to get out, and its limits |
+| `sharp-luau/tests/modules.rs` | What scripts get from the modules that they require, and what makes it unknown |
+| `sharp-luau/tests/games_hold.rs` | The same as `values_hold.rs` for random games with several modules that change each other |
+| `sharp-luau/tests/gains.rs` | One planted mistake for each thing that the interpreter can do, with every setting, and the same code without the mistake. `-- --nocapture` prints the table |
 | `sharp-luau/tests/because.rs` | The reasons for a value: which lines, in which order, with which words |
 | `sharp-luau/tests/effects.rs` | What a function changes and whether it can fail, by hand and with random functions that really run |
 | `sharp-luau/tests/loops.rs` | The five kinds of loops, with loops that look alike and are another kind |
@@ -274,16 +278,19 @@ The numbers are good to compare two versions on one computer. Times differ by so
 notices any change. `sharp-luau/benches/checker.rs` measures the checker, `tests/benchmark.luau` the plugin in
 the stand-in, and the self-test prints times from the real Studio.
 
-Four more ways to look closer:
+Five more ways to look closer:
 
     sharp-luau serve --timings
     cargo run --release --example findings -- --timings < LIST > findings.jsonl
     cargo run --release --example findings -- --reasons < LIST > findings.jsonl
     cargo run --release --example findings -- --loops < LIST > loops.tsv
     cargo bench --bench checker -- lost-lines LIST nevermore --timings
+    cargo bench --bench checker -- modes 2000 balanced calculations
 
 The first prints a table after each check that Studio asks for. `LIST` has the scripts of real projects, as described in
 `sharp-luau/examples/findings.rs`. `--reasons` counts what can't be followed, and why. `--loops` lists all loops with their kind. `lost-lines` loses one line of a real project after the other.
+`modes` measures how much time each setting of the interpreter takes: off, fast, balanced or deep, for a game that has little to work out (`ordinary`) or much (`calculations`). `INTERPRETER=off cargo test --test accuracy -- --nocapture` counts what is found with another setting. Then the saved lists differ, so it fails.
+
 `sharp-luau/tests/memory.rs` counts all memory, and fails if the table misses more than a tenth of it.
 
 **Measure the program for Windows too.** Something that is quick on Linux can be slow there: a value that belongs to a

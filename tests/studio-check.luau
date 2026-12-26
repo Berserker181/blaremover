@@ -247,10 +247,52 @@ elseif marker then
 					end
 				end
 			end
-			assert(table.concat(says, "|") == "1: This table has no 'Bow'|2: 'bow' is nil from here on", table.concat(says, "|"))
+			-- The last one is what the interpreter said when it tried.
+			local WANTED = "1: This table has no 'Bow'|2: 'bow' is nil from here on|3: Luau stops here: attempt to perform arithmetic (mul) on nil and number"
+			assert(table.concat(says, "|") == WANTED, table.concat(says, "|"))
 			made:Destroy()
 			waitFor("its end", function() return not has("failing-line", "ServerScriptService.Prices") end)
 			return nil
+		end)
+		step("a value from another script shows a mistake, which goes away with the correction", function()
+			local RIGHT = "local Config = {\n\tFolder = \"Items\",\n\tStep = 20,\n}\nfunction Config.cost(count: number)\n\tlocal sum = 0\n\tfor index = 1, count do\n\t\tsum += index * Config.Step\n\tend\n\treturn sum\nend\nreturn Config"
+			local config = Instance.new("ModuleScript") :: any
+			config.Name, config.Source, config.Parent = "ShopConfig", RIGHT, s.game
+			-- 20 + 40 + 60 is 120. The name of the module has to be worked out too.
+			local main = newScript("UsesConfig", 'local Config = require(script.Parent["Shop" .. "Config"])\nlocal rows = { [120] = { Coins = 5 } }\nprint(rows[Config.cost(3)].Coins)', s.game)
+			local WHERE = "ServerScriptService.UsesConfig"
+			local function isShown(): any return has("failing-line", WHERE) end
+			waitFor("the script in the list", function() return session.idOf[main] end)
+			task.wait(2)
+			idle()
+			assert(not isShown(), "the right one was called a mistake")
+			config.Source = string.gsub(RIGHT, "Step = 20", "Step = 30")
+			local shown = waitFor("the mistake", isShown)
+			idle()
+			local finding = isShown()
+			assert(finding.line == 3 and string.find(finding.note, "This is nil", 1, true), finding.note)
+			print(`CRC VALUE {finding.where}:{finding.line} {finding.note}`)
+			for _, one in finding.path or {} do
+				if one.says then print(`CRC VALUE because of {one.where}:{one.line}: {one.says}`) end
+			end
+			config.Source = RIGHT
+			local gone = waitFor("its end", function() return not isShown() end)
+			-- Without the interpreter nobody knows what the function gives.
+			config.Source = string.gsub(RIGHT, "Step = 20", "Step = 30")
+			waitFor("the mistake again", isShown)
+			idle()
+			session:setInterpreter("off")
+			config.Source ..= "\n"
+			waitFor("no calculations", function() return not isShown() end)
+			idle()
+			session:setInterpreter("balanced")
+			config.Source ..= "\n"
+			waitFor("the calculations", isShown)
+			main:Destroy()
+			config:Destroy()
+			waitFor("the end of both", function() return not isShown() end)
+			idle()
+			return string.format("shown after %.1f s, gone after %.1f s", shown, gone)
 		end)
 		-- What the program knows about the game.
 		local function known(): any

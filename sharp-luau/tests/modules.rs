@@ -323,3 +323,26 @@ return { double = double }";
     assert!(stops(&[("ReplicatedStorage.Shop", &shop), ("ServerScriptService.Main", &main_text)]).is_empty());
     assert!(with(&[], "Shop.Price = 1 print(rows[Shop.cost(4)].X)").is_empty());
 }
+
+#[test]
+fn the_reasons_name_what_was_worked_out() {
+    let shop =
+        "local Shop = { Step = 30 }\nfunction Shop.cost(count: number)\n\treturn count * Shop.Step\nend\nreturn Shop";
+    let main = "local Shop = require(game.ReplicatedStorage.Shop)\nlocal rows = { [60] = { Coins = 5 } }\nlocal cost = Shop.cost(3)\nprint(rows[cost].Coins)";
+    let found = found(&[("ReplicatedStorage.Shop", shop), ("ServerScriptService.Main", main)]);
+    let [one] = &found[..] else { panic!("{} findings", found.len()) };
+    // The first one is the line itself.
+    let says: Vec<String> = one.path[1..]
+        .iter()
+        .map(|at| format!("{}:{} {}", at.script, at.line, at.says.as_deref().unwrap_or("-")))
+        .collect();
+    assert_eq!(
+        says,
+        [
+            "0:2 'cost' is this function",
+            "1:3 'cost' gives 90 in this call",
+            "1:3 'cost' is 90 from here on",
+            "1:2 This table has no '90'"
+        ]
+    );
+}

@@ -9,6 +9,9 @@ The version is in the plugin under **Help > Copy details for help**. Everything 
 - **More certain mistakes:** a value that is nil on every path, and code behind a condition that never changes.
 - **Mistakes show their reasons.** Below a line that can't work, the panel lists the lines that lead to it: "because of line 3: 'price' is nil from here on". Each one opens the script there, and they are in the report and the question for an AI too.
 - **The checker works out values:** numbers, texts, what is in a table, and what a function gets and returns. That finds mistakes such as `Items.Bow.Name` where a bow has no name, and ends false alarms in code that never runs.
+- **New, and still an experiment: the checker works out safe calculations.** Small pieces such as `string.upper("axe")`, or a function that only calculates, run in the checker's own Luau interpreter, closed off from everything. Your scripts never run.
+- **Values from other scripts count.** If `Config.Items` has no `Bow`, then `Config.Items.Bow.Price` is shown in every script that uses it, and goes away as soon as you correct one of the two.
+- **Settings > Find more mistakes** turns this off, or chooses between Fast, Balanced and Deep.
 - **Joints with a name of your own** no longer give the warning about the new avatars of 2027. Neither do scripts that go by the names of R6 joints, which stay as they are.
 - **A load that is checked in another function** no longer counts as never checked.
 - **Two new hints for `sharp-luau check`:** `ImplicitReturn` (a function returns something on one path and nothing on another) and `ImpossibleCondition` (the answer is always the same).

@@ -217,12 +217,30 @@ The checker works out what a variable or a field can be at each place, without r
 - **One calculator** (`calc.rs`). Every number and text is worked out by the same code that runs scripts, so there is no second set of rules. A test puts in a calculator that always says 42, and every result changes.
 - **It always ends.** A number that grows in a loop loses its limit after three rounds. Functions that call each other are looked at again only if something changed for them, at most eight times, and after that nothing is claimed about them. Tables have up to 64 fields, texts 1,000 signs. The steps count towards the limit that a script has anyway. A thousand functions in a circle take a moment.
 - **The reasons** (`because.rs`). For a mistake, the checker goes back from the line to where the value comes from: "line 3: 'c' is 25 from here on". That is only done once there is something to report. In a finding they are steps of `path` with `says`, and the panel shows them as links. Of a long list it shows the first one and the last five.
-- **What a function does** (`effects.rs`): changes a captured variable, a global, something that it was given, or an object; may wait; may fail; may call a function of a metatable; calls something unknown. No check needs that yet. It is for the next step, which runs small safe pieces in our interpreter. What isn't known counts as an effect.
+- **What a function does** (`effects.rs`): changes a captured variable, a global, something that it was given, or an object; may wait; may fail; may call a function of a metatable; calls something unknown. The closed room below needs it. What isn't known counts as an effect.
 - **Two rules on trial**, which nobody sees: `dead-branch` (a condition that always has the same answer because of a certain value) and `piling-connections` (one more connection each time something runs). The first was right 24 of 24 times in the open projects, in five of them. It needs 30. The second found nothing there.
 
 How we know that it holds: `tests/values_hold.rs` makes random scripts, asks about their variables, and then really runs them.
 
-What it doesn't do: a variable that inner functions change can be anything, except when every change of it is known. Of a module only its name is known, not what it returns: nothing is followed from one script into another. The powers of numbers (`^`) aren't worked out. A table with more than 250 items counts as unknown.
+What it doesn't do: a variable that inner functions change can be anything, except when every change of it is known. The powers of numbers (`^`) aren't worked out. A table with more than 250 items counts as unknown.
+
+## Small pieces that really run (2026-12-26)
+
+Some values can only be known by running code: `string.format("Level%02d", 3)`, or a small function of the script with a loop. The checker gives such pieces to our own Luau interpreter while the person types. It never runs a script, and never loads a module.
+
+- **The closed room** (`room.rs`) is the only way in. One function, `Room::decide`, asks for eight things, and all of them have to hold: every operation is on the list, it is certainly the function that it seems to be, every value that goes in is known, it has no effect on anything outside, it can't wait, it stays inside its limits, no hidden function of a metatable can run, and the comparison with official Luau agreed often enough about all that it uses. If one doesn't hold, the piece doesn't run, and the value stays unknown.
+- **What isn't there.** The room has no game, files, network, `require`, `getfenv`, `loadstring`, tasks or random numbers. It isn't that they are forbidden: the room is empty, and only what `ALLOWED` lists is put in.
+- **Limits.** Steps, memory, the length of texts, the number of values and how deep calls go, for each piece and for a script. After too much the answer is "unknown". A check that is stopped stops the room too.
+- **Which functions** (`room/pieces.rs`): small ones, with everything they use. A function of another script is cut out as text and looked at anew.
+- **Answers:** a value, "this always fails" with Luau's own message, "this may fail", or why it was refused. Each different question is asked once.
+- **From one script to another** (`gives.rs`, `game/given.rs`). Each script says what it gives: constants, tables, small functions. It also says what it does with the modules that it requires. Then all of this is joined, without running anything: if any script may write to a field, or gives the module to code that nobody knows, the value is unknown for everybody. The names of modules can be worked out too: `Modules["Shop" .. "Data"]`.
+- **After an edit** the scripts that read something which changed are looked at again, and no others. A print of all that a script reads decides that.
+- **Switches.** `if Config.Debug then` never makes code count as "never runs", because people change such values.
+- **It only adds.** Without the room every value is as it was before. Settings: Off, Fast (Luau's own functions), Balanced (functions of scripts and what modules give, three modules far) and Deep (sixteen far, with higher limits).
+
+How we know that it holds: `tests/room.rs` tries each of the eight things and twelve ways out, `values_hold.rs` and `games_hold.rs` make random scripts and games and really run them, and a room that always says 42 changes the results.
+
+What it doesn't do: inside one script, a table that inner functions use is only followed if nobody can change it. A module that is chosen in a loop or by what the player does stays unknown. A function that asks for another function of its module's table (`Shop.a` calls `Shop.b`) doesn't run. A piece that only may fail is not reported.
 
 ## The panel (2026-12-25)
 
@@ -268,6 +286,7 @@ What it doesn't do: a variable that inner functions change can be anything, exce
 - `src/Paths.luau`, `src/Cleaner.luau`: names of places in the game, and cleaning up
 - `sharp-luau/src/paths.rs`: the ways through each function. `told.rs` is what a condition says, `flow.rs` what a variable can be at each place, and `loops.rs` the five kinds of loops
 - `sharp-luau/src/possible.rs`: the values that `flow.rs` works with. `calc.rs` calculates, `acts.rs` lists what each function does with tables, `because.rs` finds the reasons, and `effects.rs` says what a function changes
+- `sharp-luau/src/room.rs`: the closed room for small pieces of code. `room/pieces.rs` finds out what a function is made of, `gives.rs` what a script gives to others, and `game/given.rs` joins that
 - `sharp-luau/src/game/passed.rs`: which checks are on every path to a place
 - `sharp-luau/src/server.rs`: answers the plugin. `server/snapshot.rs` is what it knows about a game, and `server/playtests.rs` carries the news of playtests
 - `sharp-luau/src/studio.rs`: puts the plugin into Studio

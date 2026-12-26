@@ -445,7 +445,7 @@ impl<'t> Because<'t> {
                 _ => None,
             },
             ExprKind::Field(..) | ExprKind::Index(..) => {
-                let (object, name) = named(expr)?;
+                let (object, name) = self.named(expr)?;
                 from(item(self.table(object, far - 1)?, &name)?)
             }
             ExprKind::Call(call) => {
@@ -459,11 +459,23 @@ impl<'t> Because<'t> {
         }
     }
 
+    /// The object and the name of a field, if it is always the same name.
+    fn named<'e>(&self, expr: &'e Expr) -> Option<(&'e Expr, Key)> {
+        match &expr.kind {
+            ExprKind::Field(object, name, _) => Some((object, Key::Text(name.as_bytes().into()))),
+            ExprKind::Index(object, key) => Some((object, self.known(key)?.key()?)),
+            _ => None,
+        }
+    }
+
     fn field(&self, expr: &Expr, found: &mut Found) {
         if self.flow.value(expr).is_none_or(Value::is_any) || !found.is_new(4, expr.span.end) {
             return;
         }
-        let Some((object, name)) = named(expr) else { return };
+        let Some((object, name)) = self.named(expr) else { return };
+        if let ExprKind::Index(_, key) = &expr.kind {
+            self.value(key, found);
+        }
         if let Some(What::Import(import)) = self.flow.value(object).map(|value| &value.what) {
             return self.given_by_module(expr, &name, import, found);
         }
@@ -481,7 +493,7 @@ impl<'t> Because<'t> {
                         && expr.span.end <= one.end
                 });
             is_before
-                && named(target).is_some_and(|(object, other)| {
+                && self.named(target).is_some_and(|(object, other)| {
                     other == name && self.table(object, 10).is_some_and(|other| std::ptr::eq(other, table))
                 })
         });
@@ -523,19 +535,6 @@ impl Because<'_> {
         if !found.reasons.contains(&reason) {
             found.reasons.push(reason);
         }
-    }
-}
-
-/// The object and the name of a field, if the script writes it down.
-fn named(expr: &Expr) -> Option<(&Expr, Key)> {
-    match &expr.kind {
-        ExprKind::Field(object, name, _) => Some((object, Key::Text(name.as_bytes().into()))),
-        ExprKind::Index(object, key) => match &key.kind {
-            ExprKind::Str(text) => Some((object, Key::Text(text.clone()))),
-            ExprKind::Number(number) => Some((object, Key::number(*number)?)),
-            _ => None,
-        },
-        _ => None,
     }
 }
 

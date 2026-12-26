@@ -173,6 +173,7 @@ Windows may warn that it doesn't know who made the program, because it isn't sig
 | Take a fix back | Click **Undo last fix**, or press Ctrl+Z in Studio |
 | Stop seeing a kind of problem | Click **Turn this check off** under it. **Settings** has a link to turn it on again |
 | Make the text bigger | **Settings > Text size**. The panel's colours follow Studio's own light or dark theme |
+| Find more mistakes, or save time | **Settings > Find more mistakes** (an experiment). It works out safe calculations, and never runs your scripts |
 | Know what a button does | Rest the mouse on it. **Help** explains the labels and the search |
 | Work with keys | Choose your own in **File > Customize Shortcuts**: check, search, next and previous problem, undo and redo |
 | Use the same settings on another computer | **Settings > Copy my settings**, then paste them there |

@@ -134,7 +134,12 @@ pub fn link(
         }
         let which: Vec<usize> = looks.iter().map(|look| look.at).collect();
         if !which.is_empty() {
-            for (at, new) in which.into_iter().zip(look(looks)?) {
+            let Some(made) = look(looks) else {
+                // Nobody looked at them, so the next time isn't the same as this one.
+                which.into_iter().for_each(|at| slots[at].given = None);
+                return None;
+            };
+            for (at, new) in which.into_iter().zip(made) {
                 if new.print == 0 {
                     slots[at].given = None;
                 }
@@ -575,5 +580,42 @@ impl Weigh for Gift {
             Self::Function(snippet) => snippet.inside(seen),
             Self::Some(_) | Self::Number(_) | Self::Module(_) => 0,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{gives, parser};
+
+    /// A check that is stopped here goes on where it was the next time.
+    #[test]
+    fn a_stopped_look_is_done_again() {
+        let sources = ["return { Speed = 16 }", "local M = require(script.Parent.M)\nprint(M.Speed.X.Y)"];
+        let offers: Vec<Offer> = sources
+            .iter()
+            .enumerate()
+            .map(|(at, source)| {
+                let parsed = parser::parse(source.as_bytes());
+                parsed.flow_in_game(Imports::default());
+                gives::offer(source.as_bytes(), &parsed, at)
+            })
+            .collect();
+        let paths = ["Workspace.M", "Workspace.Main"];
+        let givers: Vec<Giver> =
+            (0..2).map(|at| Giver { number: at, path: Some(paths[at]), offer: &offers[at] }).collect();
+        let mut slots: Vec<Slot> = (0..2).map(|_| Slot::default()).collect();
+        let budget = Budget::default();
+        let mut looked = Vec::new();
+        for is_stopped in [true, false, false] {
+            let mut changed = Vec::new();
+            let done = link(&givers, &mut slots, &mut changed, &budget, |looks| {
+                looked.extend(looks.iter().map(|look| look.at));
+                let made = looks.iter().map(|look| Linked { print: look.print, result: None }).collect();
+                (!is_stopped).then_some(made)
+            });
+            assert_eq!(done.is_none(), is_stopped);
+        }
+        assert_eq!(looked, [1, 1], "once for the one that was stopped, once for the next, and then never again");
     }
 }
