@@ -76,6 +76,11 @@ fn a_function_shows_what_it_returns_and_what_it_gets() {
         &["2: 'f' returns 1", "3: 'f' returns 2", "5: 'a' is between 1 and 2 from here on"],
     );
     says("local function f(x, y)\n\tprint(y)\nend\nf(1)", &["4: This call gives nothing for 'y'"]);
+    // The calls that give a value come first.
+    says(
+        "local function f(x)\n\tprint(x)\nend\nf()\nf()\nf()\nf(5)",
+        &["7: 'x' is 5 in this call", "4: This call gives nothing for 'x'", "5: This call gives nothing for 'x'"],
+    );
     says("local function f(x)\n\tprint(x)\nend\nf(1)\nf(2)", &["4: 'x' is 1 in this call", "5: 'x' is 2 in this call"]);
 }
 

@@ -259,9 +259,16 @@ impl<'t> Because<'t> {
         let calls = self.calls.iter().filter(|(variable, call)| {
             self.details.callee[*variable] == Some(function.id) && self.paths.is_reached(call.span.start)
         });
+        let mut calls: Vec<_> = calls
+            .filter_map(|(_, expr)| match &expr.kind {
+                ExprKind::Call(call) => Some((expr, call)),
+                _ => None,
+            })
+            .collect();
+        // Only some of them are shown. Those that give a value say more.
+        calls.sort_by_key(|(_, call)| call.args.len() <= place);
         let mut all = Some(Value::NONE);
-        for (count, (_, expr)) in calls.enumerate() {
-            let ExprKind::Call(call) = &expr.kind else { continue };
+        for (count, (expr, call)) in calls.into_iter().enumerate() {
             let known = match call.args.get(place) {
                 Some(arg) => self.known(arg),
                 None if call.args.last().is_some_and(Expr::is_multi) => None,

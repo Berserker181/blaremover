@@ -16,7 +16,7 @@ builds the plugin and runs every test that doesn't need Studio. It is the same a
 | `conformance` | Luau's official scripts. `--only "calls gc"` runs some of them | 2 s |
 | `agreement` | Our interpreter against official Luau: 20,000 expressions, 127 examples, 331,252 results at special numbers, and 100,000 random cases. `--rounds N --seed N` | 10 s, and 2 min to build Luau once |
 | `sequences` | Random work in one to three made-up windows: edits, new names, moves, models, undo, circles, broken text, restarts, late and lost messages. After each part, what the program says after checking only the changes has to be the same as from a program that was just started. 10,000 sequences. `--rounds N --seed N` | 2 min |
-| `random` | 1,000 such sequences, random clicks and edits in the plugin, random changes in the labelled games, 60,000 damaged scripts, and 15,000 damaged official ones. `--rounds N --seed N` | 2 min |
+| `random` | 1,000 such sequences, 10,000 random scripts and 30,000 random functions that really run in our interpreter, random clicks and edits in the plugin, random changes in the labelled games, 60,000 damaged scripts, and 15,000 damaged official ones. `--rounds N --seed N` | 2 min |
 | `accuracy` | How often each rule is right and what it misses: labelled examples and games, and 40 public projects that are downloaded once. See [tests/accuracy](../tests/accuracy/README.md) | 10 s, the first time some minutes |
 | `bench` | Times and memory. `--large` goes up to 20,000 scripts, `--compare FILE` compares with an earlier `bench.json`, and fails if something takes more than double | 1 min |
 | `overnight` | Constant garbage collection, new random numbers and edits, again and again. `--hours 8` | as long as you say |
@@ -106,6 +106,10 @@ Studio's. It refuses to run while another checker runs.
 | `sharp-luau/tests/tree.rs` | The syntax tree: where each variable is written and read, what each kind of code does, and in which order. `support/tree.rs` checks that a tree holds together, for every script of the tests and for every damaged one of `robustness.rs` |
 | `sharp-luau/tests/paths.rs` | The ways through a function: each kind of statement has a small map. `support/paths.rs` checks that a map holds together, for every script of the tests and for the damaged ones |
 | `sharp-luau/tests/told.rs` | What a condition tells after a yes and after a no, each with a twin that tells nothing |
+| `sharp-luau/tests/values.rs` | What a value can be. Each `print(x)` in a script asks, and `--> ` has the answer |
+| `sharp-luau/tests/values_hold.rs` | Random scripts are looked at and then really run: every value that turns up has to be one that was said to be possible there. A script that shows a mistake is made short. `SEED` and `ROUNDS` choose others |
+| `sharp-luau/tests/because.rs` | The reasons for a value: which lines, in which order, with which words |
+| `sharp-luau/tests/effects.rs` | What a function changes and whether it can fail, by hand and with random functions that really run |
 | `sharp-luau/tests/loops.rs` | The five kinds of loops, with loops that look alike and are another kind |
 | `sharp-luau/tests/work.rs` | How much a check does: scripts read, functions followed, and steps. The numbers have to be exactly the same |
 | `sharp-luau/tests/memory.rs` | That the table of `--timings` finds at least nine tenths of the memory |

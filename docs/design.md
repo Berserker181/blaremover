@@ -206,7 +206,23 @@ Until now a check counted wherever it was in a function, and "can this line be r
 
 On the 35 public projects with 5,379 scripts this adds three findings and ends one, and reading the code says that all four are right. Of their `while` and `repeat` loops, 13 never wait and never end, 543 wait in every round, 3 in some rounds, 654 can end, and 5 call something unknown. A complete check of them takes about an eighth longer than before.
 
-What it doesn't do: it doesn't compare amounts (`x > 5` and then `x < 3` is not noticed), and it doesn't follow what is in a table. A condition with an unknown answer always leaves both ways open.
+A condition with an unknown answer always leaves both ways open. Amounts and tables came later: see the next part.
+
+## What a value can be (2026-12-26)
+
+The checker works out what a variable or a field can be at each place, without running anything. "Anything" is always allowed as an answer. Everything else has to hold in every run.
+
+- **The values** (`possible.rs`): nothing, nil, true, false, a number between two limits, one of up to eight texts, a table with known fields, one of the script's functions, an object of a class, or several of these. A value that can't happen makes the place one that no run comes to.
+- **What is followed:** calculations, texts put together, `and` and `or`, conditions such as `x > 5`, tables and their fields, two names for one table, what a function of the script is given, and everything that it returns. As soon as a table goes to code that isn't known, what was known about it is forgotten.
+- **One calculator** (`calc.rs`). Every number and text is worked out by the same code that runs scripts, so there is no second set of rules. A test puts in a calculator that always says 42, and every result changes.
+- **It always ends.** A number that grows in a loop loses its limit after three rounds. Functions that call each other are looked at again only if something changed for them, at most eight times, and after that nothing is claimed about them. Tables have up to 64 fields, texts 1,000 signs. The steps count towards the limit that a script has anyway. A thousand functions in a circle take a moment.
+- **The reasons** (`because.rs`). For a mistake, the checker goes back from the line to where the value comes from: "line 3: 'c' is 25 from here on". That is only done once there is something to report. In a finding they are steps of `path` with `says`, and the panel shows them as links. Of a long list it shows the first one and the last five.
+- **What a function does** (`effects.rs`): changes a captured variable, a global, something that it was given, or an object; may wait; may fail; may call a function of a metatable; calls something unknown. No check needs that yet. It is for the next step, which runs small safe pieces in our interpreter. What isn't known counts as an effect.
+- **Two rules on trial**, which nobody sees: `dead-branch` (a condition that always has the same answer because of a certain value) and `piling-connections` (one more connection each time something runs). The first was right 20 of 20 times in the open projects, which are too few, and all in three projects. The second found nothing there.
+
+How we know that it holds: `tests/values_hold.rs` makes random scripts, asks about their variables, and then really runs them.
+
+What it doesn't do: a variable that inner functions change can be anything, except when every change of it is known. Nothing is followed from one script into another. The powers of numbers (`^`) aren't worked out. A table with more than 250 items counts as unknown.
 
 ## The panel (2026-12-25)
 
@@ -251,6 +267,7 @@ What it doesn't do: it doesn't compare amounts (`x > 5` and then `x < 3` is not 
 - `src/Look.luau`: colours from Studio's theme, text sizes and motion
 - `src/Paths.luau`, `src/Cleaner.luau`: names of places in the game, and cleaning up
 - `sharp-luau/src/paths.rs`: the ways through each function. `told.rs` is what a condition says, `flow.rs` what a variable can be at each place, and `loops.rs` the five kinds of loops
+- `sharp-luau/src/possible.rs`: the values that `flow.rs` works with. `calc.rs` calculates, `acts.rs` lists what each function does with tables, `because.rs` finds the reasons, and `effects.rs` says what a function changes
 - `sharp-luau/src/game/passed.rs`: which checks are on every path to a place
 - `sharp-luau/src/server.rs`: answers the plugin. `server/snapshot.rs` is what it knows about a game, and `server/playtests.rs` carries the news of playtests
 - `sharp-luau/src/studio.rs`: puts the plugin into Studio

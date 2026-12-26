@@ -7,6 +7,8 @@ The version is in the plugin under **Help > Copy details for help**. Everything 
 - **A check has to be on every path.** A check that only runs in one branch, or before the value changes, no longer counts for the dangerous line below.
 - **Frozen loops are judged by what can really happen.** A loop is only called a freeze if it never waits and never ends. If it calls something the checker can't see, nothing is claimed.
 - **More certain mistakes:** a value that is nil on every path, and code behind a condition that never changes.
+- **Mistakes show their reasons.** Below a line that can't work, the panel lists the lines that lead to it: "because of line 3: 'price' is nil from here on". Each one opens the script there, and they are in the report and the question for an AI too.
+- **The checker works out values:** numbers, texts, what is in a table, and what a function gets and returns. That finds mistakes such as `Items.Bow.Name` where a bow has no name, and ends false alarms in code that never runs.
 - **Joints with a name of your own** no longer give the warning about the new avatars of 2027.
 - **Two new hints for `sharp-luau check`:** `ImplicitReturn` (a function returns something on one path and nothing on another) and `ImpossibleCondition` (the answer is always the same).
 - **Two variables with the same name** are no longer mixed up. A parameter called `shop` isn't the module of that name, and of two functions called `give` the right one is followed. That finds problems that were missed, and ends some false alarms.

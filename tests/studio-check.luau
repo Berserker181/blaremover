@@ -236,6 +236,22 @@ elseif marker then
 			waitFor("their end", function() return not has("client-amount", "ServerScriptService.Sometimes") end)
 			return nil
 		end)
+		step("a mistake says which lines lead to it", function()
+			local made = newScript("Prices", "local prices = { Sword = 100 }\nlocal bow = prices.Bow\nprint(bow * 2)", s.game)
+			waitFor("the mistake", function() return has("failing-line", "ServerScriptService.Prices") end)
+			local says = {}
+			for _, finding in session.findings do
+				if finding.where == "ServerScriptService.Prices" then
+					for _, one in finding.path or {} do
+						if one.says then table.insert(says, `{one.line}: {one.says}`) end
+					end
+				end
+			end
+			assert(table.concat(says, "|") == "1: This table has no 'Bow'|2: 'bow' is nil from here on", table.concat(says, "|"))
+			made:Destroy()
+			waitFor("its end", function() return not has("failing-line", "ServerScriptService.Prices") end)
+			return nil
+		end)
 		-- What the program knows about the game.
 		local function known(): any
 			local HttpService = game:GetService("HttpService")
