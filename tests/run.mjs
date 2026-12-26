@@ -1,5 +1,5 @@
 // Runs one kind of test and says exactly what was tested and what was not.
-// Usage: node tests/run.mjs <quick|full|studio|conformance|agreement|sequences|random|accuracy|bench|overnight|ci> [options]
+// Usage: node tests/run.mjs <quick|full|studio|conformance|agreement|programs|sequences|random|accuracy|bench|overnight|ci> [options]
 // docs/testing.md explains each one. Reports and the output of every step go to test-results/.
 //
 // The status is 0 only if everything that was asked for ran and passed, 1 if something failed, and 3 if nothing failed
@@ -26,8 +26,8 @@ const { positionals, values: options } = parseArgs({
 	allowPositionals: true,
 	options: {
 		only: { type: "string" }, // conformance: the scripts to run
-		rounds: { type: "string" }, // random: how many damaged scripts; agreement: how many random cases; sequences: how many
-		seed: { type: "string" }, // random, agreement, sequences: the first one
+		rounds: { type: "string" }, // random: how many damaged scripts; agreement, programs: how many random cases; sequences: how many
+		seed: { type: "string" }, // random, agreement, programs, sequences: the first one
 		save: { type: "boolean", default: false }, // agreement: record again what official Luau gives for the examples
 		hours: { type: "string", default: "8" }, // overnight
 		large: { type: "boolean", default: false }, // bench: also 10,000 and 20,000 scripts
@@ -225,6 +225,9 @@ async function agreement(name, stages, args = []) {
 }
 
 const randomAgreement = (rounds, seed) => agreement(`random cases ${seed} to ${seed + rounds - 1} against official Luau`, ["random"], ["--seed", `${seed}`, "--rounds", `${rounds}`]);
+const randomPrograms = (rounds, seed) => agreement(`random programs ${seed} to ${seed + rounds - 1} against official Luau`, ["programs"], ["--seed", `${seed}`, "--rounds", `${rounds}`]);
+/** One program does as much as ten expressions. */
+const programsFor = (rounds) => Math.ceil(rounds / 10);
 
 async function allAgreement() {
 	const rounds = Number(options.rounds ?? 100_000);
@@ -235,6 +238,7 @@ async function allAgreement() {
 		await agreement("numbers at which something changes", ["boundaries"]);
 	}
 	await randomAgreement(rounds, seed);
+	await randomPrograms(programsFor(rounds), seed);
 }
 
 const accuracy = () =>
@@ -594,6 +598,7 @@ async function overnight() {
 		console.log(`\nRound ${round}, seed ${seed}`);
 		await random(rounds, seed);
 		await randomAgreement(rounds, seed);
+		await randomPrograms(programsFor(rounds), seed);
 		seed += rounds;
 		await cargoTest(`all Rust tests, round ${round}`, ["--", "--nocapture"], { ignored: HAVE_THEIR_OWN_STEP });
 		if (program) {
@@ -611,6 +616,7 @@ const suites = {
 	studio,
 	conformance: () => conformance(),
 	agreement: allAgreement,
+	programs: () => randomPrograms(Number(options.rounds ?? 40_000), Number(options.seed ?? Math.floor(Date.now() / 1000))),
 	random: () => random(Number(options.rounds ?? 60_000), Number(options.seed ?? Math.floor(Date.now() / 1000))),
 	sequences: () => sequences(Number(options.rounds ?? 10_000), Number(options.seed ?? Math.floor(Date.now() / 1000))),
 	accuracy: wholeAccuracy,

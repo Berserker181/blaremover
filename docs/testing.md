@@ -14,7 +14,8 @@ builds the plugin and runs every test that doesn't need Studio. It is the same a
 | `full` | Every test, the self-test in the stand-in, Luau's official scripts, and whether the Windows program is up to date | 1 min |
 | `studio` | Makes the self-test for the real Studio, waits for you to open it, and counts its steps. Windows only | 3 min |
 | `conformance` | Luau's official scripts. `--only "calls gc"` runs some of them | 2 s |
-| `agreement` | Our interpreter against official Luau: 20,000 expressions, 127 examples, 331,252 results at special numbers, and 100,000 random cases. `--rounds N --seed N` | 10 s, and 2 min to build Luau once |
+| `agreement` | Our interpreter against official Luau: 20,000 expressions, 155 examples, 331,252 results at special numbers, 100,000 random expressions, and 10,000 random programs. `--rounds N --seed N` | 1 min, and 2 min to build Luau once |
+| `programs` | Only the random programs of `agreement`, and more of them: 40,000. `--rounds N --seed N` | 1 min |
 | `sequences` | Random work in one to three made-up windows: edits, new names, moves, models, undo, circles, broken text, restarts, late and lost messages. After each part, what the program says after checking only the changes has to be the same as from a program that was just started. 10,000 sequences. `--rounds N --seed N` | 2 min |
 | `random` | 1,000 such sequences, 10,000 random scripts and 30,000 random functions that really run in our interpreter, random clicks and edits in the plugin, random changes in the labelled games, 60,000 damaged scripts, and 15,000 damaged official ones. `--rounds N --seed N` | 2 min |
 | `accuracy` | How often each rule is right and what it misses: labelled examples and games, and 55 public projects that are downloaded once. See [tests/accuracy](../tests/accuracy/README.md) | 10 s, the first time some minutes |
@@ -67,6 +68,10 @@ is tried anyway. When it starts to pass, or fails in another way, the run fails,
 runs the same scripts in both and compares every result, error and side effect, with Luau's optimization off and on. It
 needs a checkout of Luau in the version of `tests/luau.json`, without changes, and builds it. `LUAU_CONFORMANCE` says where
 it is, as above. Without it, the run is `INCOMPLETE`. Use a `--seed` that nobody used before after correcting something.
+
+The random programs (`tests/agreement/programs.mjs`) take turns with ten subjects: coroutines, protected calls, weak
+tables, memory, several returns, the order in which things happen, metamethods, iteration, numbers and buffers. Each one
+runs in its own coroutine, so it can yield anywhere, and logs what it does. An error has to come from the same line.
 
 A new difference is made as small as possible, grouped with its likes, and kept in `test-results/failures/`. The report has
 how often each operation was used, and names what was used rarely or not at all. When you correct something:

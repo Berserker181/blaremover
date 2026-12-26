@@ -2,7 +2,7 @@
 // docs/testing.md explains it, and what "the same" means here.
 //
 // Usage: node tests/agreement/compare.mjs --luau PROGRAM --ours PROGRAM --report FILE [--failures FOLDER] <stage> ...
-// Stages: original | edges | boundaries | random (with --seed and --rounds)
+// Stages: original | edges | boundaries | random | programs (the last two with --seed and --rounds)
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -10,6 +10,7 @@ import { cpus, tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { makeCase, operations, simpler, text } from "./cases.mjs";
+import { AREAS, makeProgram } from "./programs.mjs";
 
 const here = import.meta.dirname;
 const read = (name) => readFileSync(join(here, name), "utf8");
@@ -32,11 +33,11 @@ const EXPLAINED = [
 		kind: "platform",
 		reason: "C++ leaves open in which order `f(check(1), check(2))` checks its arguments. GCC starts at the last one and Clang at the first. Ours starts at the first.",
 		explains(official, ours) {
-			const names = /(?:invalid|missing) argument #(\d) to '(pow|fmod|atan2|ldexp)' \([^)]*\)/;
-			const [a, b] = [names.exec(official), names.exec(ours)];
-			// The text's length is in front of it, so that differs too.
-			const rest = (line) => line.replace(names, "").replace(/string \d+/, "string");
-			return Boolean(a && b) && a[1] === "2" && b[1] === "1" && a[2] === b[2] && rest(official) === rest(ours);
+			const message = /(?:invalid|missing) argument #(\d) to '(pow|fmod|atan2|ldexp|lshift|rshift)' \([^)]*\)/g;
+			const [a, b] = [[...official.matchAll(message)], [...ours.matchAll(message)]];
+			// The length of a text is in front of it, so that differs too.
+			const rest = (line) => line.replace(message, "$2").replace(/string \d+/g, "string");
+			return a.length > 0 && rest(official) === rest(ours) && a.every(([text, number], index) => text === b[index][0] || (number === "2" && b[index][1] === "1"));
 		},
 	},
 	{
@@ -134,12 +135,20 @@ export class Comparison {
 	}
 
 	/** The smallest version of a case that still differs at this level. */
-	async shrink(whole, level) {
+	async shrink(whole, level, file = caseFile) {
 		const levels = LEVELS.filter((entry) => entry.level === level);
 		const differs = async (cases) => {
-			const { sides } = await this.script(caseFile(cases.map((it, index) => [index, it])), { levels });
+			const { sides } = await this.script(file(cases.map((it, index) => [index, it])), { levels });
 			const [{ official, ours }] = sides;
-			if (official.problem || ours.problem || official.lines.length !== cases.length) return -1;
+			if (official.problem || ours.problem || official.lines.length !== cases.length) {
+				// One that isn't Luau any more, such as a `break` without its loop, spoils a script. The others still count.
+				if (cases.length === 1) return -1;
+				const half = cases.length >> 1;
+				const first = await differs(cases.slice(0, half));
+				if (first >= 0) return first;
+				const second = await differs(cases.slice(half));
+				return second < 0 ? -1 : half + second;
+			}
 			return official.lines.findIndex((line, index) => line !== ours.lines[index] && !explanation(line, ours.lines[index] ?? ""));
 		};
 		let best = whole;
@@ -155,13 +164,16 @@ export class Comparison {
 
 export const caseFile = (cases) => prelude + cases.map(([number, it]) => `C(${number}, function() ${text(it)} end)\n`).join("");
 
+/** What a kind of random case is made from, and how many of them go into one script. */
+const EXPRESSIONS = { stage: "random", make: makeCase, file: caseFile, batch: 5000, failure: "agreement" };
+const programFile = (cases) => prelude + read("programs.luau") + cases.map(([number, it]) => `P(${number}, function() ${text(it)} end)\n`).join("");
+const PROGRAMS = { stage: "programs", make: makeProgram, file: programFile, batch: 1000, failure: "program" };
+
 // Stages ----------------------------------------------------------------------------------------------------------------
 
-const BATCH = 5000;
-
 /** Random cases, from number `seed` on. */
-export async function random(comparison, { seed, rounds, failures }) {
-	const batches = Array.from({ length: Math.ceil(rounds / BATCH) }, (_, index) => ({ first: seed + index * BATCH, count: Math.min(BATCH, rounds - index * BATCH) }));
+export async function random(comparison, { seed, rounds, failures }, { stage, make, file, batch, failure } = EXPRESSIONS) {
+	const batches = Array.from({ length: Math.ceil(rounds / batch) }, (_, index) => ({ first: seed + index * batch, count: Math.min(batch, rounds - index * batch) }));
 	const uses = new Map();
 	const explained = new Map();
 	const found = [];
@@ -169,9 +181,9 @@ export async function random(comparison, { seed, rounds, failures }) {
 	let officialItself = 0;
 	await together(
 		batches.map(({ first, count }) => async () => {
-			const cases = Array.from({ length: count }, (_, index) => [first + index, makeCase(first + index)]);
+			const cases = Array.from({ length: count }, (_, index) => [first + index, make(first + index)]);
 			for (const [, it] of cases) for (const operation of new Set([...operations(it), ...functionsIn(text(it))])) uses.set(operation, (uses.get(operation) ?? 0) + 1);
-			const { sides, other } = await comparison.script(caseFile(cases), { extra: true });
+			const { sides, other } = await comparison.script(file(cases), { extra: true });
 			const level1 = sides.find(({ level }) => level === 1).official;
 			officialItself += level1.lines.filter((line, index) => line !== other.lines[index] || line !== sides[0].official.lines[index]).length;
 			for (const { level, official, ours } of sides) {
@@ -194,7 +206,7 @@ export async function random(comparison, { seed, rounds, failures }) {
 	const shown = found.slice(0, 200);
 	await together(
 		shown.map((entry) => async () => {
-			const small = await comparison.shrink(entry.it, entry.level);
+			const small = await comparison.shrink(entry.it, entry.level, file);
 			Object.assign(entry, { smallest: text(small), operations: [...operations(small)].sort(), what: kindOfDifference(entry.official, entry.ours) });
 		}),
 	);
@@ -203,7 +215,7 @@ export async function random(comparison, { seed, rounds, failures }) {
 	if (failures) {
 		groups.forEach(({ name, count, smallest, cases }, index) => {
 			mkdirSync(failures, { recursive: true });
-			writeFileSync(join(failures, `agreement-${index + 1}.luau`), `-- ${name} (${count} cases)\n-- Again: node tests/run.mjs agreement --rounds 1 --seed ${cases[0]}\n${prelude}C(${cases[0]}, function() ${smallest} end)\n`);
+			writeFileSync(join(failures, `${failure}-${index + 1}.luau`), `-- ${name} (${count} cases)\n-- Again: node tests/run.mjs ${stage === "random" ? "agreement" : stage} --rounds 1 --seed ${cases[0]}\n${file([[cases[0], smallest]])}`);
 		});
 	}
 	const comparisons = rounds * LEVELS.length;
@@ -220,6 +232,9 @@ export async function random(comparison, { seed, rounds, failures }) {
 		problems,
 	};
 }
+
+/** Whole programs, from number `seed` on. */
+export const programs = (comparison, options) => random(comparison, options, PROGRAMS);
 
 /** The 20,000 expressions of the first comparison, made again from the same seeds. */
 async function original(comparison) {
@@ -288,7 +303,7 @@ async function edges(comparison, { save }) {
 			comparisons++;
 			if (line === ours.lines[index]) return;
 			const about = known.get(line.split("\t")[0]);
-			if (about?.ours === ours.lines[index]) return void needed.add(about.name);
+			if (about && about.ours === ours.lines[index]) return void needed.add(about.name);
 			differences++;
 			examples.push({ level, official: line, ours: ours.lines[index] });
 		});
@@ -322,7 +337,7 @@ async function main() {
 	});
 	const comparison = new Comparison(options);
 	const [seed, rounds] = [Number(options.seed), Number(options.rounds)];
-	const work = { original, edges, boundaries, random };
+	const work = { original, edges, boundaries, random, programs };
 	const report = {};
 	try {
 		for (const stage of stages) {
@@ -335,6 +350,7 @@ async function main() {
 			for (const { name, count, smallest, cases } of result.groups?.slice(0, 20) ?? []) console.log(`  ${count} x ${name}\n      ${smallest.slice(0, 300)}   (case ${cases[0]})`);
 			for (const example of result.groups ? [] : (result.examples ?? []).slice(0, 10)) console.log(`  ${JSON.stringify(example).slice(0, 600)}`);
 		}
+		if (report.programs) console.log(`programs about each subject: ${AREAS.map((area) => `${area} ${report.programs.operations[area] ?? 0}`).join(", ")}`);
 		if (report.random && rounds >= 20_000) {
 			report.random.untested = await untested(comparison, report.random.operations);
 			const rare = Object.entries(report.random.operations).filter(([, count]) => count < 100);

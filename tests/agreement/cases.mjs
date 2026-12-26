@@ -4,7 +4,7 @@
 // it down to the smallest one that still shows the difference.
 
 /** splitmix32: neighbouring seeds give unrelated numbers. */
-class Random {
+export class Random {
 	constructor(seed) {
 		this.state = seed >>> 0;
 	}
@@ -27,8 +27,9 @@ class Random {
 }
 
 // A node has a kind (what it can be replaced by), the operation it stands for, and its text with nodes in between.
-const node = (kind, op, ...parts) => ({ kind, op, parts });
-export const text = (it) => (typeof it === "string" ? it : it.parts.map(text).join(""));
+export const node = (kind, op, ...parts) => ({ kind, op, parts });
+// With `join`, that stands between the parts that aren't empty.
+export const text = (it) => (typeof it === "string" ? it : it.join ? it.parts.map(text).filter(Boolean).join(it.join) : it.parts.map(text).join(""));
 export const children = (it) => it.parts.filter((part) => typeof part !== "string");
 
 /** The names of all operations in a case. */
@@ -85,7 +86,7 @@ const PACKS = ["b", "B", "h", ">H", "<i4", ">I4", "<i3", ">i7", "i8", "j", "T", 
 const PATTERN_PARTS = [".", "%a", "%d", "%w", "%s", "%p", "%x", "%l", "%u", "%c", "%A", "%.", "a", "b", "0", "1", "x", "[abc]", "[^a-c]", "[%d.]", "[]]", "[a-]", "%z"];
 const LISTS = ["string.split", "table.clone", "table.create", "table.move", "table.pack", "table.insert", "table.remove", "table.sort"];
 
-class Maker {
+export class Maker {
 	constructor(random) {
 		this.random = random;
 		this.events = 0;
@@ -439,6 +440,10 @@ const SIMPLEST = {
 	list: ["({1})"],
 	whole: ["1"],
 	noted: ["1", "nil"],
+	// Parts of a whole program (programs.mjs), which can simply be gone.
+	statement: [""],
+	end: [""],
+	argument: [""],
 };
 
 /** All copies of a case in which one part is simpler, the smallest first. */

@@ -10,6 +10,7 @@ import { certainty, interval, judge, percent, readLabels, shares } from "./accur
 import { conformanceTotals, countTests, scriptsHash, slower, studioTotals } from "./count.mjs";
 import { makeCase, operations, simpler, text } from "./agreement/cases.mjs";
 import { Comparison, explanation, group, kindOfDifference, random } from "./agreement/compare.mjs";
+import { AREAS, makeProgram } from "./agreement/programs.mjs";
 import { ENOUGH, list, verified } from "./agreement/allowed.mjs";
 import { exeProblem, sha256, sourceHash } from "./exe.mjs";
 import { changes, releaseProblem, version } from "./release.mjs";
@@ -62,6 +63,15 @@ test("a random case depends only on its number, and has simpler versions", () =>
 	}
 });
 
+test("makes the same random programs from the same numbers, about each subject in turn, and simpler ones of them", () => {
+	for (let number = 1; number <= 200; number++) {
+		const whole = makeProgram(number);
+		assert.equal(text(whole), text(makeProgram(number)));
+		assert.ok(operations(whole).has(AREAS[number % AREAS.length]), text(whole));
+		for (const small of simpler(whole)) assert.ok(text(small).length < text(whole).length);
+	}
+});
+
 test("names what differs between two interpreters", () => {
 	const line = (count, done, ...rest) => ["1", count, done, ...rest].join("\t");
 	const number = (bits, shown) => `number ${bits} ${shown}`;
@@ -82,6 +92,9 @@ test("names what differs between two interpreters", () => {
 test("excuses only the order in which C++ checks two arguments", () => {
 	const line = (argument, name = "pow", events = "|e1") => `7\t2\tfalse\tstring 7${argument} ./s.luau:9: invalid argument #${argument} to '${name}' (number expected, got nil)\t${events}`;
 	assert.equal(explanation(line(2), line(1))?.id, "argument order");
+	const twice = (first, second) => `${line(first)} ${line(second)}`;
+	assert.equal(explanation(twice(2, 2), twice(1, 2))?.id, "argument order");
+	assert.equal(explanation(twice(2, 1), twice(1, 2)), undefined);
 	for (const [official, ours] of [[line(1), line(2)], [line(2), line(1, "fmod")], [line(2, "max"), line(1, "max")], [line(2), line(1, "pow", "|e2")], [line(2), "7\t1\ttrue\t|"]]) assert.equal(explanation(official, ours), undefined);
 });
 

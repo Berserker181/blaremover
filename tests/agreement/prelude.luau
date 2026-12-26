@@ -21,7 +21,7 @@ local function show(value: any): string
 	if kind == "number" then
 		return `number {bits(value)} {tostring(value)}`
 	elseif kind == "string" then
-		local text = string.gsub(value, "([eEnN]: )" .. ADDRESS, "%1ADDRESS")
+		local text = string.gsub(value, "([eEnNdDrR]: )" .. ADDRESS, "%1ADDRESS")
 		return `string {#value} ` .. string.gsub(text, "[^%w%p ]", function(byte)
 			return string.format("\\%03d", string.byte(byte))
 		end)
