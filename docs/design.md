@@ -212,17 +212,17 @@ A condition with an unknown answer always leaves both ways open. Amounts and tab
 
 The checker works out what a variable or a field can be at each place, without running anything. "Anything" is always allowed as an answer. Everything else has to hold in every run.
 
-- **The values** (`possible.rs`): nothing, nil, true, false, a number between two limits, one of up to eight texts, a table with known fields, one of the script's functions, an object of a class, or several of these. A value that can't happen makes the place one that no run comes to.
+- **The values** (`possible.rs`): nothing, nil, true, false, a number between two limits, one of up to eight texts, a table with known fields, one of the script's functions, an object of a class, what a module with a certain name returns, or several of these. A value that can't happen makes the place one that no run comes to.
 - **What is followed:** calculations, texts put together, `and` and `or`, conditions such as `x > 5`, tables and their fields, two names for one table, what a function of the script is given, and everything that it returns. As soon as a table goes to code that isn't known, what was known about it is forgotten.
 - **One calculator** (`calc.rs`). Every number and text is worked out by the same code that runs scripts, so there is no second set of rules. A test puts in a calculator that always says 42, and every result changes.
 - **It always ends.** A number that grows in a loop loses its limit after three rounds. Functions that call each other are looked at again only if something changed for them, at most eight times, and after that nothing is claimed about them. Tables have up to 64 fields, texts 1,000 signs. The steps count towards the limit that a script has anyway. A thousand functions in a circle take a moment.
 - **The reasons** (`because.rs`). For a mistake, the checker goes back from the line to where the value comes from: "line 3: 'c' is 25 from here on". That is only done once there is something to report. In a finding they are steps of `path` with `says`, and the panel shows them as links. Of a long list it shows the first one and the last five.
 - **What a function does** (`effects.rs`): changes a captured variable, a global, something that it was given, or an object; may wait; may fail; may call a function of a metatable; calls something unknown. No check needs that yet. It is for the next step, which runs small safe pieces in our interpreter. What isn't known counts as an effect.
-- **Two rules on trial**, which nobody sees: `dead-branch` (a condition that always has the same answer because of a certain value) and `piling-connections` (one more connection each time something runs). The first was right 20 of 20 times in the open projects, which are too few, and all in three projects. The second found nothing there.
+- **Two rules on trial**, which nobody sees: `dead-branch` (a condition that always has the same answer because of a certain value) and `piling-connections` (one more connection each time something runs). The first was right 24 of 24 times in the open projects, in five of them. It needs 30. The second found nothing there.
 
 How we know that it holds: `tests/values_hold.rs` makes random scripts, asks about their variables, and then really runs them.
 
-What it doesn't do: a variable that inner functions change can be anything, except when every change of it is known. Nothing is followed from one script into another. The powers of numbers (`^`) aren't worked out. A table with more than 250 items counts as unknown.
+What it doesn't do: a variable that inner functions change can be anything, except when every change of it is known. Of a module only its name is known, not what it returns: nothing is followed from one script into another. The powers of numbers (`^`) aren't worked out. A table with more than 250 items counts as unknown.
 
 ## The panel (2026-12-25)
 

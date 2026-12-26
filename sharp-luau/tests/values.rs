@@ -87,8 +87,8 @@ fn a_table_that_others_can_reach_is_not_known() {
 fn dividing_by_what_may_be_zero_can_give_anything() {
     holds(&[
         "for i = -1, 1 do\n\tlocal a = 1 / i\n\tprint(a) --> a number\nend",
-        // Zero times infinity is no number, and that isn't equal to itself.
-        "for i = -1, 1 do\n\tlocal a = i * math.huge\n\tif a ~= a then\n\t\tprint(a) --> a number\n\tend\nend",
+        // Zero times infinity is no number, so it is neither below 5 nor above it.
+        "for i = -1, 1 do\n\tlocal a = i * math.huge\n\tif a < 5 then\n\t\tf()\n\telseif a >= 5 then\n\t\tf()\n\telse\n\t\tprint(a) --> not a number (nan)\n\tend\nend",
     ]);
 }
 
@@ -181,6 +181,22 @@ fn objects_have_a_class() {
     holds(&[
         "local a\na = Instance.new('Part')\nprint(a) --> a Part",
         "local a\na = game:GetService('Players')\nprint(a) --> a Players",
+    ]);
+}
+
+#[test]
+fn a_module_is_known_by_its_name() {
+    holds(&[
+        "local Shop = require(script.Parent.Shop)\nprint(Shop) --> what the module Shop returns\nlocal price = Shop.price\nprint(price) --> anything",
+        "local Shop = require(game.ReplicatedStorage:WaitForChild('Shop'))\nlocal other = Shop\nreturn function()\n\tprint(other) --> what the module Shop returns\nend",
+        "local a = require('./Shop')\nprint(a) --> what the module Shop returns\nlocal b = require(123)\nprint(b) --> what the module 123 returns",
+        "local a = require(script.Shop)\nif f() then a = require(script.Bank) end\nprint(a) --> anything",
+        "local a = require(script.Shop)\nif f() then a = nil end\nprint(a) --> anything",
+        // Nobody knows which one.
+        "local a = require(f())\nprint(a) --> anything\nlocal b = require(script[f()])\nprint(b) --> anything",
+        // Another function of that name.
+        "local function require() return 1 end\nlocal a = require(script.Shop)\nprint(a) --> 1",
+        "require = f\nlocal a = require(script.Shop)\nprint(a) --> anything",
     ]);
 }
 

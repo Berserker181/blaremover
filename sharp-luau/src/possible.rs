@@ -261,6 +261,8 @@ pub enum What {
     Function(u32),
     /// An object of this class, or also of a class that is made from it.
     Object(Rc<str>, bool),
+    /// What the module of this name returns. That can be of any kind.
+    Module(Rc<str>),
 }
 
 impl What {
@@ -272,6 +274,7 @@ impl What {
             Self::Site(_) | Self::Fresh(_) | Self::Fixed(_) => TABLE,
             Self::Function(_) => FUNCTION,
             Self::Object(..) => OTHER,
+            Self::Module(_) => ANY,
         }
     }
     /// For two of the same kind.
@@ -674,6 +677,9 @@ impl Value {
     pub fn describe(&self) -> String {
         if self.is_none() {
             return "nothing".into();
+        }
+        if let What::Module(name) = &self.what {
+            return format!("what the module {name} returns");
         }
         let all = [
             (NILS, "nil"),

@@ -1247,6 +1247,9 @@ impl<'t, 'p> Walk<'t, 'p> {
                     ("tostring", [value]) => self.value(value, state, lost).shown(&self.calc),
                     ("type" | "typeof", [_, ..]) => Value::kinds(TEXT),
                     ("tick" | "time", _) => Value::kinds(NUMBER),
+                    ("require", [module]) => {
+                        module_name(module).map_or(Value::ALL, |name| Value::new(What::Module(name)))
+                    }
                     ("tonumber", [_, ..]) => Value::kinds(NUMBER | NIL),
                     _ => Value::ALL,
                 }
@@ -1381,4 +1384,26 @@ impl<'t, 'p> Walk<'t, 'p> {
 /// Only the function that declares it gives it values, so nobody can do that in the meantime.
 fn is_own(local: &Local) -> bool {
     local.writes.iter().all(|place| place.function == local.home)
+}
+
+/// The name of the module in `require(script.Parent.Shop)`, if it is written there.
+fn module_name(module: &Expr) -> Option<Rc<str>> {
+    let of_text = |text: &[u8]| {
+        let name = std::str::from_utf8(text).ok()?.rsplit('/').next()?;
+        (!name.is_empty()).then(|| name.into())
+    };
+    match &module.kind {
+        ExprKind::Field(_, name, _) => Some(name.clone()),
+        ExprKind::Str(text) => of_text(text),
+        ExprKind::Number(number) => Some(crate::number::format(*number).into()),
+        ExprKind::Call(call) => match (&call.method, call.args.first().map(|arg| &arg.kind)) {
+            (Some((method, _)), Some(ExprKind::Str(text)))
+                if matches!(&**method, "FindFirstChild" | "WaitForChild") =>
+            {
+                of_text(text)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
 }
