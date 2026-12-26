@@ -1698,7 +1698,12 @@ impl<'t, 'p> Walk<'t, 'p> {
         if inputs.is_none() && !self.is_detailed {
             return None;
         }
-        let known: Option<Vec<Input>> = piece.known.iter().map(|id| self.input(&self.fixed[*id], state, 0)).collect();
+        let input = |id: &LocalId| {
+            let value = &self.fixed[*id];
+            // The rest of a table doesn't matter for a function that only reads some of it.
+            self.input(value, state, 0).or_else(|| self.part(value, &piece.fields_of(*id)?, state))
+        };
+        let known: Option<Vec<Input>> = piece.known.iter().map(input).collect();
         if known.is_none() && !self.is_detailed {
             return None;
         }
@@ -1801,6 +1806,22 @@ impl<'t, 'p> Walk<'t, 'p> {
         let fields: Option<Vec<_>> =
             there.map(|(key, value)| Some((key.clone(), self.input(value, state, depth + 1)?))).collect();
         Some(Input::Table(same, fields?.into()))
+    }
+
+    /// A table that only has these fields.
+    fn part(&self, value: &Value, names: &[&str], state: &State) -> Option<Input> {
+        let shape = if value.is(TABLE) { self.shape(value, state)? } else { return None };
+        let mut fields = Vec::new();
+        for name in names {
+            let key = Key::Text(name.as_bytes().into());
+            match shape.fields.iter().find(|(other, _)| *other == key) {
+                Some((_, value)) if value.is(NILS) => {}
+                Some((_, value)) => fields.push((key, self.input(value, state, 1)?)),
+                None if shape.rest.is(NILS) => {}
+                None => return None,
+            }
+        }
+        Some(Input::Table(None, fields.into()))
     }
 
     /// The value for something that a module gives. Every table and every function is only made once.

@@ -479,6 +479,8 @@ async function bench() {
 	for (const kind of ["size", "edit", "fix"]) for (const size of kind === "fix" ? [2000] : sizes) await run([kind, `${size}`]);
 	const large = sizes.filter((size) => size === 2000 || size === 10000);
 	for (const kind of ["change inside a function", "change that others notice"]) for (const size of large) await run(["edit", `${size}`, kind]);
+	for (const kind of ["ordinary", "calculations"])
+		for (const size of large) for (const mode of ["off", "fast", "balanced", "deep"]) await run(["modes", `${size}`, mode, kind]);
 	for (const size of large) await run(["fix-now", `${size}`]);
 	for (const size of [1000, 5000]) await run(["copies", `${size}`]);
 	for (const shape of SHAPES) for (const size of sizes) await run(["shape", `${size}`, shape]);

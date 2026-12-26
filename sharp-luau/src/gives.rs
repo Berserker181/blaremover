@@ -77,6 +77,29 @@ pub enum Gift {
 impl Gift {
     pub const ANYTHING: Self = Self::Some(ANY);
 
+    /// Tells the functions of a module what is in its table. This is what the module gives in the end.
+    pub fn with_own(self) -> Self {
+        match &self {
+            Self::Table(all) if all.has_readers => self.with(all),
+            _ => self,
+        }
+    }
+
+    fn with(&self, all: &Gifts) -> Self {
+        match self {
+            Self::Table(gifts) if gifts.has_readers => {
+                let field = |(name, field): &(Name, Field)| {
+                    (name.clone(), Field { gift: field.gift.with(all), place: field.place })
+                };
+                Self::Table(Gifts::new(gifts.fields.iter().map(field).collect(), gifts.is_open, gifts.place).into())
+            }
+            Self::Function(snippet) if snippet.own.is_some() => {
+                snippet.with(all).map_or(Self::Some(FUNCTION), |snippet| Self::Function(snippet.into()))
+            }
+            _ => self.clone(),
+        }
+    }
+
     /// Whether it says more than "anything".
     pub fn is_known(&self) -> bool {
         !matches!(self, Self::Some(ANY) | Self::Module(_))
@@ -104,6 +127,8 @@ pub struct Gifts {
     pub place: Place,
     /// Another module is somewhere in there.
     pub has_modules: bool,
+    /// So is a function that reads the table of its module.
+    pub has_readers: bool,
     /// Two that are the same have the same one.
     pub print: u64,
 }
@@ -139,7 +164,12 @@ impl Gifts {
             _ => false,
         };
         let has_modules = fields.iter().any(|(_, field)| is_module(&field.gift));
-        Self { fields, is_open, place, has_modules, print: hasher.finish() }
+        let has_readers = fields.iter().any(|(_, field)| match &field.gift {
+            Gift::Function(snippet) => snippet.own.is_some(),
+            Gift::Table(gifts) => gifts.has_readers,
+            _ => false,
+        });
+        Self { fields, is_open, place, has_modules, has_readers, print: hasher.finish() }
     }
     pub fn get(&self, name: &Name) -> Option<&Field> {
         self.fields.binary_search_by(|(other, _)| other.cmp(name)).ok().map(|at| &self.fields[at].1)
@@ -153,6 +183,9 @@ pub struct Snippet {
     pub source: Box<str>,
     /// What the constants are.
     pub known: Vec<(Box<str>, Gift)>,
+    /// The table that the module gives, if the function reads something in it, and the names of that. Others can change
+    /// it, so what is in it is only known after a look at all scripts: see [`Gift::with_own`].
+    pub own: Option<(Box<str>, Vec<Name>)>,
     pub script: usize,
     /// Where each part of the source begins, and in which line of the module that is.
     pub lines: Vec<(u32, u32)>,
@@ -160,6 +193,19 @@ pub struct Snippet {
 }
 
 impl Snippet {
+    fn with(&self, all: &Gifts) -> Option<Self> {
+        let (table, names) = self.own.as_ref()?;
+        // One that isn't there could be put there by somebody.
+        let field = |name: &Name| Some((name.clone(), all.get(name).filter(|field| is_constant(&field.gift))?.clone()));
+        let fields = Gifts::new(names.iter().map(field).collect::<Option<_>>()?, false, all.place);
+        let mut hasher = DefaultHasher::new();
+        (self.print, fields.print).hash(&mut hasher);
+        let mut known = self.known.clone();
+        known.push((table.clone(), Gift::Table(fields.into())));
+        let (source, lines) = (self.source.clone(), self.lines.clone());
+        Some(Self { source, known, own: None, script: self.script, lines, print: hasher.finish() })
+    }
+
     /// The line of the module that this place of the source comes from.
     pub fn line(&self, at: u32) -> Option<u32> {
         let (start, line) = self.lines.iter().rev().find(|(start, _)| *start <= at)?;
@@ -324,7 +370,12 @@ pub fn offer(source: &[u8], parsed: &Parsed, script: usize) -> Offer {
     let mut look = Look::new(ast, Some(parsed.flow()));
     look.all();
     let gift = look.own_node().map(|node| {
-        let make = Make { source, ast, flow: parsed.flow(), lines: LineMap::new(source), script, functions: None };
+        let table = match returned(ast).map(|expr| &expr.kind) {
+            Some(ExprKind::Local(id)) => Some(*id),
+            _ => None,
+        };
+        let lines = LineMap::new(source);
+        let make = Make { source, ast, flow: parsed.flow(), lines, script, table, functions: None };
         make.all(&node)
     });
     Offer {
@@ -1017,6 +1068,8 @@ struct Make<'t> {
     flow: &'t Flow,
     lines: LineMap,
     script: usize,
+    /// The variable with the table that the module gives, if there is one.
+    table: Option<LocalId>,
     functions: Option<(Functions<'t>, Doing<'t>)>,
 }
 
@@ -1098,15 +1151,22 @@ impl<'t> Make<'t> {
         let mut names: HashSet<&str> = HashSet::new();
         let mut source = String::new();
         let mut known = Vec::new();
+        let mut own = None;
         for local in &piece.known {
             let name = &*self.ast.locals[*local].name;
             // Two variables with one name would be one here.
             if !names.insert(name) {
                 return None;
             }
-            let value = self.flow.always(*local)?.clone();
-            let gift = self.constant(&value.given())?;
             source += &format!("local {name}\n");
+            if self.table == Some(*local) {
+                let fields = piece.fields_of(*local)?;
+                own = Some((name.into(), fields.into_iter().map(|name| Name::Text(name.into())).collect()));
+                continue;
+            }
+            let value = self.flow.always(*local)?.clone();
+            let value = value.given();
+            let gift = self.constant(&value).or_else(|| self.part(&value, &piece.fields_of(*local)?))?;
             known.push((name.into(), gift));
         }
         let mut lines = Vec::new();
@@ -1135,11 +1195,28 @@ impl<'t> Make<'t> {
             source += &format!("return {}", self.ast.locals[*local].name);
         }
         let mut hasher = DefaultHasher::new();
-        (&source, &lines, self.script).hash(&mut hasher);
+        (&source, &lines, self.script, &own).hash(&mut hasher);
         for (_, gift) in &known {
             gift.write(&mut hasher);
         }
-        Some(Snippet { source: source.into(), known, script: self.script, lines, print: hasher.finish() })
+        Some(Snippet { source: source.into(), known, own, script: self.script, lines, print: hasher.finish() })
+    }
+
+    /// A table that only has these fields, for a function that needs no others.
+    fn part(&mut self, value: &Value, names: &[&str]) -> Option<Gift> {
+        let What::Fixed(shape) = &value.what else { return None };
+        if !value.is(TABLE) || !shape.rest.is(NILS) {
+            return None;
+        }
+        let place = Place { script: self.script, line: 0, text: 0 };
+        let mut fields = Vec::new();
+        for name in names {
+            let key = crate::possible::Key::Text(name.as_bytes().into());
+            if let Some((_, value)) = shape.fields.iter().find(|(other, _)| *other == key) {
+                fields.push((Name::Text((*name).into()), Field { gift: self.constant(value)?, place }));
+            }
+        }
+        Some(Gift::Table(Gifts::new(fields, false, place).into()))
     }
 
     /// The same as [`Self::known`], if there is exactly one such value.

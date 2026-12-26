@@ -179,6 +179,59 @@ fn edit(n: usize, kind: &str) {
     );
 }
 
+/// A module with constants and pure functions, that uses those of the module before it.
+fn calculating(number: usize, price: usize) -> String {
+    let before = number.max(2) - 1;
+    format!(
+        "local Before = require(script.Parent.Module{before})\nlocal Shop = {{ Price = {price}, Tax = 0.5, Names = {{ \"Axe\", \"Bow\" }} }}\n\
+         local STEP = Shop.Price // 7 + 2\n\
+         function Shop.cost(count: number)\n\tlocal sum = 0\n\tfor index = 1, count do\n\t\tsum += index * STEP\n\tend\n\treturn math.floor(sum * (1 + Shop.Tax))\nend\n\
+         function Shop.label(name: string)\n\treturn string.upper(name) .. \":\" .. string.format(\"%05d\", STEP)\nend\n\
+         local TOTAL = Shop.cost(5) + Before.Price * 2\nlocal LABEL = Shop.label(\"axe\") .. #Shop.Names\n\
+         print(TOTAL, LABEL, Before.Price + Shop.Price, #LABEL)\n{}",
+        module(number).replace(&format!("return Module{number}"), "return Shop")
+    )
+}
+
+/// The first check and the ones after small edits, with each setting of the interpreter: how much time does it cost?
+fn modes(n: usize, mode: &str, kind: &str) {
+    let mut game = game(n);
+    let text = |number, round: usize| match kind {
+        "ordinary" => module(number) + &format!("\n-- {round}"),
+        // The modules that read the price have to be looked at again too.
+        "calculations" => calculating(number, 100 + round),
+        _ => panic!("unknown: {kind}"),
+    };
+    for (index, (_, source)) in game.iter_mut().enumerate() {
+        *source = text(index + 1, 0);
+    }
+    let server = Server::default();
+    let name = open(&server, &game);
+    let check = || {
+        let empty = || Json::List(Vec::new());
+        let body = [("check", name.clone()), ("numbers", empty()), ("items", empty()), ("interpreter", mode.into())];
+        ask(&server, "/check", &map(body))
+    };
+    let count = |answer: &Json, what: &str| {
+        answer.get("work").and_then(|work| work.get(what)).and_then(Json::index).expect("a number")
+    };
+    let (first, answer) = measure(1, |_| check());
+    let worked_out = count(&answer, "workedOut");
+    let (times, last) = measure_all(40, |round| {
+        let at = (n / 2 + round * 7) % n;
+        game[at].1 = text(at + 1, round + 1);
+        send(&server, &name, &game[at..=at], at + 1);
+        check()
+    });
+    println!(
+        "{{\"name\":\"{mode}, {kind}\",\"n\":{n},\"first_ms\":{first:.1},\"ms\":{:.1},\"p95_ms\":{:.1},\"worked_out\":{worked_out},\"checked\":{},\"peak_mb\":{}}}",
+        times[times.len() / 2],
+        times[times.len() * 95 / 100],
+        count(&last, "checked"),
+        shown(memory("VmHWM")),
+    );
+}
+
 /// Many scripts with the same text come into a small game that was checked before, as a pasted model full of copies.
 fn copies(n: usize) {
     let text = "local part = script.Parent\npart.Touched:Connect(function(hit)\n\tprint(hit.Name)\nend)\n".repeat(10);
@@ -432,6 +485,9 @@ fn main() {
         match args.first().map(String::as_str) {
             Some("size") => size(number()),
             Some("edit") => edit(number(), args.get(2).map_or("edit", String::as_str)),
+            Some("modes") => {
+                modes(number(), args.get(2).expect("which setting"), args.get(3).map_or("ordinary", String::as_str))
+            }
             Some("copies") => copies(number()),
             Some("lost-lines") => lost_lines(&args[1], &args[2]),
             Some("fix-now") => fix_now(number()),
@@ -441,7 +497,7 @@ fn main() {
             Some("soak") => soak(number() as u64),
             _ => {
                 eprintln!(
-                    "Usage: size N | edit N [KIND] | copies N | lost-lines LIST PROJECT | fix N | fix-now N | shape N WHICH | growth N WHAT | soak SECONDS, and --timings after `lost-lines`"
+                    "Usage: size N | edit N [KIND] | modes N SETTING [KIND] | copies N | lost-lines LIST PROJECT | fix N | fix-now N | shape N WHICH | growth N WHAT | soak SECONDS, and --timings after `lost-lines`"
                 );
                 std::process::exit(2);
             }

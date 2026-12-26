@@ -90,6 +90,26 @@ impl<'t> Functions<'t> {
     }
 }
 
+impl<'t> Piece<'t> {
+    /// The fields that it reads of a table from outside, if it does nothing else with that table.
+    pub fn fields_of(&self, table: LocalId) -> Option<Vec<&'t str>> {
+        let (mut uses, mut names) = (0, Vec::new());
+        for (_, function) in &self.functions {
+            function.body.walk(&mut |_| {}, &mut |expr| match &expr.kind {
+                ExprKind::Local(id) if *id == table => uses += 1,
+                ExprKind::Field(object, name, _) if matches!(object.kind, ExprKind::Local(id) if id == table) => {
+                    names.push(&**name);
+                }
+                _ => {}
+            });
+        }
+        let is_all = uses == names.len();
+        names.sort_unstable();
+        names.dedup();
+        is_all.then_some(names)
+    }
+}
+
 struct Look<'t, 'f> {
     of: &'f Functions<'t>,
     piece: Piece<'t>,

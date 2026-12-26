@@ -163,13 +163,18 @@ enum Read<'g> {
     Unknown,
 }
 
+/// What somebody does with a part of a module.
+type Touched<'g> = (&'g [Option<Name>], Act);
+/// The number of a module, a part of it, and what somebody does there. Without the last one it is only read.
+type Step<'g> = (usize, &'g [Option<Name>], Option<Act>);
+
 /// Everything that is known about the game before the first look.
 struct All<'g> {
     givers: &'g [Giver<'g>],
     /// For each script, what each of its needs means.
     meant: Vec<Arc<[Meant]>>,
     /// What all scripts together do with a module.
-    touches: Vec<Vec<(&'g [Option<Name>], Act)>>,
+    touches: Vec<Vec<Touched<'g>>>,
     /// What all scripts read of a module.
     reads: Vec<Vec<&'g [Option<Name>]>>,
     /// The names that somebody writes, if somebody has modules without a name.
@@ -209,7 +214,7 @@ impl<'g> All<'g> {
 
     /// Brings what each script does with a module to that module, also if it got it from another one.
     fn collect(&mut self) {
-        let mut open: Vec<(usize, &'g [Option<Name>], Option<Act>)> = Vec::new();
+        let mut open: Vec<Step<'g>> = Vec::new();
         for (giver, meant) in self.givers.iter().zip(&self.meant) {
             for (need, path, act) in &giver.offer.touches {
                 open.extend(meant[*need].maybe.iter().map(|module| (*module, &path[..], Some(*act))));
@@ -237,8 +242,8 @@ impl<'g> All<'g> {
         self.follow(open);
     }
 
-    fn follow(&mut self, mut open: Vec<(usize, &'g [Option<Name>], Option<Act>)>) {
-        let mut seen: Set<(usize, &[Option<Name>], Option<Act>)> = Set::default();
+    fn follow(&mut self, mut open: Vec<Step<'g>>) {
+        let mut seen: Set<Step<'_>> = Set::default();
         while let Some(one @ (module, path, act)) = open.pop() {
             if !seen.insert(one) {
                 continue;
@@ -298,7 +303,7 @@ impl<'g> All<'g> {
             return None;
         }
         let gift = self.touched(gift, &self.touches[at], &self.reads[at], at, gifts, 0);
-        (gift != Gift::ANYTHING).then_some(gift)
+        (gift != Gift::ANYTHING).then(|| gift.with_own())
     }
 
     fn touched(
@@ -549,9 +554,9 @@ weigh!(Linked { result } print);
 weigh!(Result { mistakes, gift });
 weigh!(Offer { gift, needs, touches, reads, writes } is_loader, is_wild);
 weigh!(Need { steps, at } base, is_certain);
-weigh!(Gifts { fields } is_open, place, has_modules, print);
+weigh!(Gifts { fields } is_open, place, has_modules, has_readers, print);
 weigh!(Field { gift } place);
-weigh!(Snippet { source, known, lines } script, print);
+weigh!(Snippet { source, known, own, lines } script, print);
 weighs_nothing!(Act, Place);
 
 impl Weigh for Name {

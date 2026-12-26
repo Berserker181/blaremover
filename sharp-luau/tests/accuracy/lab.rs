@@ -3,9 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use sharp_luau::budget::{self, Budget};
 use sharp_luau::game::side::Runs;
 use sharp_luau::game::{check_with_all, rules, Finding, Script};
+use sharp_luau::room::Mode;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Truth {
@@ -188,7 +191,9 @@ pub fn find(game: &Game) -> Vec<Finding> {
             Script { name: path.rsplit('.').next(), path: Some(path), source, runs }
         })
         .collect();
-    check_with_all(&scripts, &[])
+    // Without it the saved lists have to be right, with it one can see what each setting finds.
+    let mode = std::env::var("INTERPRETER").map_or(Mode::default(), |name| Mode::named(&name).expect("a setting"));
+    budget::within(&Arc::new(Budget::with_mode(mode)), || check_with_all(&scripts, &[])).expect("nobody stops it")
 }
 
 /// Compares the findings of a game with its labels.

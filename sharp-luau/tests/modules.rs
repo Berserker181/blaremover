@@ -270,7 +270,56 @@ fn names_of_modules_are_worked_out_too() {
         let main = format!("local NAME = 'Con' .. string.lower('FIG')\nprint(require({name}).Speed.X.Y)");
         assert_eq!(stops(&[CONFIG, ("ServerScriptService.Main", &main)]), [format!("Main:2 {NUMBER}")], "{name}");
     }
-    let main =
-        format!("local NAME = 'Config' NAME = script.Name\nprint(require(game.ReplicatedStorage[NAME]).Speed.X.Y)");
-    assert!(stops(&[CONFIG, ("ServerScriptService.Main", &main)]).is_empty());
+    let main = "local NAME = 'Config' NAME = script.Name\nprint(require(game.ReplicatedStorage[NAME]).Speed.X.Y)";
+    assert!(stops(&[CONFIG, ("ServerScriptService.Main", main)]).is_empty());
+}
+
+#[test]
+fn functions_can_read_the_table_of_their_module() {
+    let shop = "local Shop = { Price = 20 * 5, Tax = 0.5, Name = script.Name, Deep = { Rate = 2 } }
+function Shop.cost(count: number)
+\treturn count * Shop.Price * Shop.Deep.Rate
+end
+function Shop.other(count: number)
+\treturn #Shop.Name * count * Shop.Missing
+end
+return Shop";
+    let main = "local Shop = require(game.ReplicatedStorage.Shop)\nlocal rows = { [600] = { X = 1 } }\n";
+    let with = |others: &[(&str, &str)], line: &str| {
+        let main = format!("{main}{line}");
+        let mut all = vec![("ReplicatedStorage.Shop", shop), ("ServerScriptService.Main", &*main)];
+        all.extend(others);
+        stops(&all)
+    };
+    let bad = ["Main:3 This is nil, so getting 'X' from it fails"];
+    assert_eq!(with(&[], "print(rows[Shop.cost(4)].X)"), bad);
+    assert!(with(&[], "print(rows[Shop.cost(3)].X)").is_empty());
+    assert!(with(&[], "print(rows[Shop.other(3)].X)").is_empty());
+    // Somebody else can change what the function reads.
+    for writes in
+        ["Shop.Price = 5", "Shop.Deep.Rate = 5", "Shop[script.Name] = 5", "print(Shop.Deep) script.Parent.F(Shop)"]
+    {
+        let other = format!("local Shop = require(game.ReplicatedStorage.Shop)\n{writes}");
+        let found = with(&[("ServerScriptService.Other", &other)], "print(rows[Shop.cost(4)].X)");
+        assert!(found.is_empty(), "{writes}: {found:?}");
+    }
+    let other = "local Shop = require(game.ReplicatedStorage.Shop)\nShop.Tax = 5";
+    assert_eq!(with(&[("ServerScriptService.Other", other)], "print(rows[Shop.cost(4)].X)"), bad);
+    // The same for other tables from outside, in this script and from another one.
+    let text = "local RATES = { Two = 2, Name = script.Name }
+local function double(x: number) return x * RATES.Two end
+local rows = { [600] = 1 }
+print(rows[double(300)] + 1, rows[double(4)] + 1)
+return { double = double }";
+    let main_text = "local Rates = require(game.ReplicatedStorage.Rates)\nlocal rows = { [600] = 1 }\nprint(rows[Rates.double(3)] + 1)";
+    assert_eq!(
+        stops(&[("ReplicatedStorage.Rates", text), ("ServerScriptService.Main", main_text)]),
+        ["Rates:4 This is nil, and calculating with it fails", "Main:3 This is nil, and calculating with it fails"]
+    );
+    // So can the module itself, and the script that asks.
+    let shop =
+        shop.replace("return Shop", "function Shop.set(to) Shop.Price = to end\nreturn Shop").replace("\n\t\n", "\n");
+    let main_text = format!("{main}print(rows[Shop.cost(4)].X)");
+    assert!(stops(&[("ReplicatedStorage.Shop", &shop), ("ServerScriptService.Main", &main_text)]).is_empty());
+    assert!(with(&[], "Shop.Price = 1 print(rows[Shop.cost(4)].X)").is_empty());
 }
