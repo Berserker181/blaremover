@@ -7,6 +7,7 @@ use super::facts::{self, At, Call, File, Key, Listener, Need, Own, Record};
 use super::token::{tokenize, Kind, Token};
 use super::util::{self, has_any, is_money, is_player_name, starts_can, starts_has, Map, Set, Words};
 use crate::budget::{self, Steps};
+use crate::effects;
 use crate::paths::Paths;
 use crate::picture::{Picture, Root, Why};
 
@@ -1383,11 +1384,7 @@ impl<'a> Parsed<'a> {
     }
 
     pub fn is_pause(&self, index: At) -> bool {
-        let name = self.code(index);
-        self.is_name(index)
-            && self.code(index + 1) == "("
-            && (matches!(name, "wait" | "Wait" | "WaitForChild" | "yield" | "InvokeServer" | "InvokeClient")
-                || name.ends_with("Async"))
+        self.is_name(index) && self.code(index + 1) == "(" && effects::pauses(self.code(index))
     }
 
     /// The bracket that surrounds a token.

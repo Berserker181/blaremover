@@ -72,6 +72,27 @@ fn a_value_can_be_one_of_several() {
 }
 
 #[test]
+fn a_table_that_others_can_reach_is_not_known() {
+    holds(&[
+        // The table in the table goes away with it.
+        "local u = { x = 1 }\nlocal t = { a = u }\ng(t)\nlocal b = u.x\nprint(b) --> anything",
+        // "old" is the table of the round before, not the one that was just made at the same place.
+        "local old\nwhile f() do\n\tlocal t = { a = 1 }\n\tif old then\n\t\tlocal b = old.a\n\t\tprint(b) --> anything\n\tend\n\tt.a = 2\n\told = t\nend",
+        // It comes back twice: by itself, and in the other one.
+        "local function make()\n\tlocal t = { a = 1 }\n\treturn t, { t }\nend\nlocal one, box = make()\nbox[1].a = 5\nlocal b = one.a\nprint(b) --> anything",
+    ]);
+}
+
+#[test]
+fn dividing_by_what_may_be_zero_can_give_anything() {
+    holds(&[
+        "for i = -1, 1 do\n\tlocal a = 1 / i\n\tprint(a) --> a number\nend",
+        // Zero times infinity is no number, and that isn't equal to itself.
+        "for i = -1, 1 do\n\tlocal a = i * math.huge\n\tif a ~= a then\n\t\tprint(a) --> a number\n\tend\nend",
+    ]);
+}
+
+#[test]
 fn conditions_limit_numbers() {
     holds(&[
         "return function(x)\n\tif x > 5 then\n\t\tprint(x) --> above 5\n\t\tif x < 3 then\n\t\t\tprint(x) --> never here\n\t\tend\n\tend\nend",

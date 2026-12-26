@@ -359,7 +359,7 @@ fn script(seed: u64) -> String {
         depth: 0,
         loops: 0,
         room: 60,
-        has_tables: seed % 2 == 0,
+        has_tables: seed.is_multiple_of(2),
     };
     for name in ["v0", "w0"] {
         let value = writer.value(1);

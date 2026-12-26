@@ -6,6 +6,7 @@
 
 mod calls;
 mod infer;
+mod piling;
 pub(crate) mod roblox;
 
 use std::cell::OnceCell;
@@ -104,10 +105,14 @@ pub fn errors_in(source: &[u8], parsed: &Parsed) -> Vec<Diagnostic> {
     found
 }
 
-/// What a check of a game shows: the errors, and the code that never runs.
+/// What a check of a game shows: the errors, the code that never runs, and the connections that pile up.
 pub fn mistakes_in(source: &[u8], parsed: &Parsed) -> Vec<Diagnostic> {
     let mut found = find(source, parsed, true);
     found.retain(|d| d.severity == Severity::Error || d.rule == "ImpossibleCondition");
+    if parsed.errors.is_empty() {
+        found.extend(piling::find(parsed));
+        found.sort_by_key(|d| d.span.start);
+    }
     found
 }
 

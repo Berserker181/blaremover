@@ -480,6 +480,16 @@ pub const RULES: &[Rule] = &[
         todo: "Look at what the condition should ask. If the code isn't needed any more, you can delete it.",
     },
     Rule {
+        name: "piling-connections",
+        sure: Certainty::Likely,
+        since: "2.2.0",
+        on: false,
+        label: Label::Bug,
+        title: "Connections pile up",
+        why: "This connects to the same event again each time it runs, and the old connections stay. Then one event runs the function many times, and the game gets slower.",
+        todo: "Connect once, outside of what runs again. Or keep the connection in a variable, and call Disconnect on it first.",
+    },
+    Rule {
         name: "no-spawn",
         sure: Certainty::Sure,
         since: "0.1.0",

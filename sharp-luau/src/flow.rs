@@ -968,8 +968,8 @@ impl<'t, 'p> Walk<'t, 'p> {
             let together = changes[change..].iter().take_while(same).count();
             self.change(change..change + together, state);
             if let Some(found) = found.as_mut().filter(|_| self.is_detailed) {
-                for number in change..change + together {
-                    let value = self.get(state, changes[number].variable);
+                for (number, one) in changes.iter().enumerate().skip(change).take(together) {
+                    let value = self.get(state, one.variable);
                     if !value.is_any() {
                         found.changes.push((number as u32, value));
                     }

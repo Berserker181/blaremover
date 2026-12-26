@@ -70,7 +70,7 @@ fn the_plugin_gets_the_same_fields() {
         map([("id", id.into()), ("name", name.into()), ("path", name.into()), ("source", source.into())])
     };
     let sign = "local S = {}\nfunction S.put(words)\n\tworkspace.Sign.Label.Text = words\nend\nreturn S";
-    let say = "local S = require(script.Parent.Sign)\nscript.Say.OnServerEvent:Connect(function(player, words)\n\tS.put(words)\nend)\nscript.Name.OnServerEvent:Connect(function(player, words)\n\tlocal safe = game:GetService(\"TextService\"):FilterStringAsync(words, player.UserId)\n\tprint(safe:GetChatForUserAsync(1))\nend)\nlocal x = nil + 1";
+    let say = "local S = require(script.Parent.Sign)\nscript.Say.OnServerEvent:Connect(function(player, words)\n\tS.put(words)\nend)\nscript.Name.OnServerEvent:Connect(function(player, words)\n\tlocal safe = game:GetService(\"TextService\"):FilterStringAsync(words, player.UserId)\n\tprint(safe:GetChatForUserAsync(1))\nend)\nlocal n = nil\nlocal x = n + 1";
     let scripts = Json::List(vec![script(1, "Sign", sign), script(2, "Say", say)]);
     let mut all = Names::new();
     let mut note = |path: &str, answer: &Json| fields(answer, &format!("{path} "), &mut all);

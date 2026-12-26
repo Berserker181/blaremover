@@ -122,7 +122,9 @@ fn nil_is_only_certain_if_every_path_leaves_it() {
         "local x\nf(function() x = {} end)\nprint(x.a)",
         "local x\nlocal function show() print(x.a) end\nx = {}\nshow()",
         "local x = {}\nf(function()\n\tx = nil\n\tprint(x.a)\nend)",
-        "local x\nif f() then x = 1 elseif f() then x = 2 else error('no') end\nprint(x.a)",
+        "local x\nif f() then x = {} elseif f() then x = f() else error('no') end\nprint(x.a)",
+        // A number has no fields either, whichever of the two it is.
+        "local x\nif f() then x = 1 elseif f() then x = 2 else error('no') end\nprint(x.a) -- FAILS",
         "local x\nif f() then x = nil elseif f() then x = nil else return end\nprint(x.a) -- FAILS",
         "local a, b = 1\nb = b\nprint(b.c) -- FAILS",
         "local a, b = nil, {}\na, b = b, a\nprint(a.c)\nprint(b.c) -- FAILS",

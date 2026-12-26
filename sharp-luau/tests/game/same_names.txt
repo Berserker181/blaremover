@@ -194,7 +194,7 @@ local function run(give)
 	script.Buy.OnServerEvent:Connect(function(player, n) give(player, n) end)
 end
 run(print)
-give(1, 1)
+give(owner, 1)
 === a new variable with the name of a parameter
 by word: nothing
 by meaning: nothing

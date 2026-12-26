@@ -15,6 +15,7 @@ mod known;
 mod learn;
 mod links;
 mod parse;
+pub(crate) use parse::is_frame_event;
 mod passed;
 pub mod reasons;
 pub mod rules;
@@ -291,6 +292,7 @@ fn mistakes(source: &str, tree: &parser::Parsed) -> Vec<Mistake> {
         let rule = match error.rule {
             "Syntax" => "broken-script",
             "ImpossibleCondition" => "dead-branch",
+            "PilingConnections" => "piling-connections",
             _ => "failing-line",
         };
         let because = error.because.into_iter().map(|reason| (lines.line(reason.at), reason.says)).collect();

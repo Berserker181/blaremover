@@ -21,6 +21,7 @@ pub mod calc;
 mod code;
 mod compile;
 pub mod diag;
+pub mod effects;
 pub mod flow;
 pub mod game;
 pub mod heap;
