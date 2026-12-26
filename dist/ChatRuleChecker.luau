@@ -1488,7 +1488,9 @@ end
 function Ways.look(ways: { Way }, targetOf: (number) -> Instance?, lineOf: (number, number) -> string, step: () -> ()): { any }
 	local items = {}
 	local said: { [string]: boolean } = {}
+	-- What is found out about a name once. In a large game each of these goes through everything.
 	local stored: { [string]: boolean } = {}
+	local elsewhere: { [string]: string } = {}
 	for _, way in ways do
 		step()
 		local target = targetOf(way.script)
@@ -1518,10 +1520,11 @@ function Ways.look(ways: { Way }, targetOf: (number) -> Instance?, lineOf: (numb
 		if meant then
 			note ..= ` Did you mean "{Paths.clean(meant)}"?`
 		else
-			local other = workspace:FindFirstChild(name, true)
-			if other then
-				note ..= ` There is one in {Paths.of(other.Parent or workspace)}.`
+			if not elsewhere[name] then
+				local other = workspace:FindFirstChild(name, true)
+				elsewhere[name] = if other then ` There is one in {Paths.of(other.Parent or workspace)}.` else ""
 			end
+			note ..= elsewhere[name]
 		end
 		table.insert(items, { rule = "missing-thing", where = way.where, script = way.script, text = way.text, line = way.line, code = lineOf(way.script, way.line), note = note })
 	end

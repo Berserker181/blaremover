@@ -750,6 +750,22 @@ elseif marker then
 				-- It takes 0.2 and 0.6 s. A version that needed 7 s passed every other test.
 				assert(took < size[2] / 2000 + 1, `checking {session.scripts} scripts took {took} s`)
 				assert(work.milliseconds < size[2] / 20 + 50, `the program took {work.milliseconds} ms for one edit`)
+				-- The new setting. A Model has no "Touched", so here every script has a wrong name: more can't happen.
+				session:setLooksForNames(true)
+				started = os.clock()
+				session:update({}, newBreather(SECONDS_PER_QUIET_STEP))
+				local turnedOn = os.clock() - started
+				started = os.clock()
+				session:update({}, newBreather(SECONDS_PER_QUIET_STEP))
+				local again = os.clock() - started
+				local missing = 0
+				for _, finding in session.findings do
+					if finding.rule == "missing-thing" then missing += 1 end
+				end
+				session:setLooksForNames(false)
+				print(string.format("CRC NAMES %d scripts: %d wrong names in %d ms, a quiet look %d ms", session.scripts, missing, turnedOn * 1000, again * 1000))
+				assert(missing >= size[2], `only {missing} wrong names in {session.scripts} scripts`)
+				assert(turnedOn < size[2] / 1000 + 1, `looking for names took {turnedOn} s`)
 				folder:Destroy()
 				task.wait(1)
 				settingsStore.values.watch = true
