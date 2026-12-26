@@ -108,10 +108,16 @@ fn comparison(expr: &Expr, wanted: BinOp) -> Option<(&Expr, &Expr)> {
 }
 
 impl Linter<'_> {
-    fn object(&self, name: &str) -> Type {
-        // Properties that hold an enum item are listed with the enum's name.
-        let name =
-            if self.api.enums.contains_key(name) && !self.api.types.contains_key(name) { "EnumItem" } else { name };
+    /// A type as Roblox's lists name it.
+    pub(super) fn object(&self, name: &str) -> Type {
+        let name = match name.trim_end_matches('?') {
+            "number" => return Type::Number,
+            "string" => return Type::Str,
+            "boolean" => return Type::Bool,
+            list if list.starts_with('{') => return Type::Table,
+            item if item.starts_with("Enum.") => "EnumItem",
+            name => name,
+        };
         self.api.types.get_key_value(name).map_or(Type::Unknown, |(name, _)| Type::Object(name, false))
     }
 
@@ -130,6 +136,11 @@ impl Linter<'_> {
             ExprKind::Group(inner) => self.infer(inner),
             ExprKind::Local(id) => match self.facts[*id].ty {
                 Type::Unknown => self.type_here(expr),
+                Type::Object(class, false) => match self.type_here(expr) {
+                    // After "if one:IsA('Model')" it is more than an Instance.
+                    Type::Object(here, is_exact) if self.api.inherits(here, class) => Type::Object(here, is_exact),
+                    _ => Type::Object(class, false),
+                },
                 ty => ty,
             },
             ExprKind::Global(name) if self.is_builtin(name) => match &**name {
@@ -144,7 +155,10 @@ impl Linter<'_> {
                 Type::Unknown => self.type_here(expr),
                 ty => ty,
             },
-            ExprKind::Index(..) => self.type_here(expr),
+            ExprKind::Index(list, _) => match self.items(list) {
+                Type::Unknown => self.type_here(expr),
+                ty => ty,
+            },
             ExprKind::Call(call) => match self.infer_call(call) {
                 Type::Unknown => self.type_here(expr),
                 ty => ty,
@@ -207,6 +221,60 @@ impl Linter<'_> {
         let Type::Object(ty, _) = self.infer(object) else { return Type::Unknown };
         let member = self.api.member(ty, name).and_then(|member| member.result.filter(|_| !member.is_method()));
         member.map_or(Type::Unknown, |result| self.object(result))
+    }
+
+    /// What is in a list that a method of Roblox gives back, such as "Players:GetPlayers()".
+    fn items(&self, list: &Expr) -> Type {
+        let ExprKind::Call(call) = &list.ungrouped().kind else { return Type::Unknown };
+        let Some((method, _)) = &call.method else { return Type::Unknown };
+        let Type::Object(ty, _) = self.infer(&call.func) else { return Type::Unknown };
+        let result = self.api.member(ty, method).filter(|member| member.is_method()).and_then(|member| member.result);
+        let item = result.and_then(|list| list.strip_prefix('{')?.strip_suffix('}'));
+        item.map_or(Type::Unknown, |item| self.object(item))
+    }
+
+    /// Notes what the variables of a loop are, if it goes through such a list.
+    pub(super) fn listed(&mut self, vars: &[LocalId], values: &[Expr]) {
+        let [value] = values else { return };
+        let list = match &value.kind {
+            ExprKind::Call(call) if call.method.is_none() => {
+                match (self.builtin_path(&call.func).as_deref(), &*call.args) {
+                    (Some("pairs" | "ipairs"), [list]) => list,
+                    _ => return,
+                }
+            }
+            _ => value,
+        };
+        let item = self.items(list);
+        if item != Type::Unknown {
+            self.note_facts(vars, [Type::Number, item]);
+        }
+    }
+
+    /// Notes what the parameters of a function are that an event calls.
+    pub(super) fn given_by_event(&mut self, call: &Call) {
+        let (Some((method, _)), Some(ExprKind::Function(func))) =
+            (&call.method, call.args.first().map(|arg| &arg.kind))
+        else {
+            return;
+        };
+        let ExprKind::Field(object, event, _) = &call.func.ungrouped().kind else { return };
+        if !matches!(&**method, "Connect" | "Once" | "ConnectParallel") {
+            return;
+        }
+        let Type::Object(ty, _) = self.infer(object) else { return };
+        if let Some(event) = self.api.member(ty, event) {
+            let given: Vec<_> = event.gives.split(',').map(|ty| self.object(ty)).collect();
+            self.note_facts(&func.params, given);
+        }
+    }
+
+    fn note_facts(&mut self, vars: &[LocalId], types: impl IntoIterator<Item = Type>) {
+        for (var, ty) in vars.iter().zip(types) {
+            if self.meant[*var].is_none() && !self.ast.locals[*var].assigned() {
+                self.facts[*var].ty = ty;
+            }
+        }
     }
 
     fn infer_call(&self, call: &Call) -> Type {

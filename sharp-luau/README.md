@@ -68,9 +68,10 @@ Scripts run this way cannot reach files, the network or other programs.
 - Syntax that Luau only has as an experiment, such as `class`, is refused.
 - It interprets code and has no machine code generation, so it is slower.
 
-`check` knows Roblox's classes, services, enums and data types from
-[Roblox's engine reference](https://github.com/Roblox/creator-docs). To renew
-that list: `python3 tools/roblox-data.py PATH/TO/creator-docs data/roblox.txt`.
+`check` knows Roblox's classes, services, enums and data types from two lists of Roblox:
+[its engine reference](https://github.com/Roblox/creator-docs) and the API dump of the same version of Studio. The first
+lines of `data/roblox.txt` say which version. To renew it, see `tools/roblox-data.py`: it stops if the two lists don't
+agree and `tools/roblox-corrections.txt` doesn't say which one is right, and shows what is new, gone or outdated.
 The type of a value is often unknown without running a script, so `check`
 finds many mistakes, not all.
 

@@ -677,6 +677,7 @@ impl<'a> Linter<'a> {
                     self.iterated(value);
                 }
                 self.note_items(vars, values);
+                self.listed(vars, values);
                 let depth = self.scope.len();
                 self.declare_all(vars);
                 self.conditional(body);

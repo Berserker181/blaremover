@@ -21,6 +21,7 @@ fn told(cond: &str, answer: bool) -> Vec<String> {
             Fact::True(yes) => format!("{} true", is(yes)),
             Fact::There(yes) => format!("{} there", is(yes)),
             Fact::Type(name, yes) => format!("{} a {name}", is(yes)),
+            Fact::IsA(class) => format!("is one of {class}"),
             Fact::Equal(other, yes) => format!("{} {}", is(yes), text(other)),
             Fact::Below { limit, or_equal, or_nan } => {
                 format!("<{} {}{}", if or_equal { "=" } else { "" }, text(limit), if or_nan { " or nan" } else { "" })
@@ -46,6 +47,10 @@ fn a_condition_tells_the_same_everywhere() {
         ("nil ~= x", &["x is there"], &["x isn't there"]),
         ("typeof(x) == 'number'", &["x is a number"], &["x isn't a number"]),
         ("'string' ~= type(x)", &["x isn't a string"], &["x is a string"]),
+        ("x:IsA('Model')", &["x is one of Model"], &[]),
+        ("not x:IsA('Model')", &[], &["x is one of Model"]),
+        ("x:IsA(y)", &[], &[]),
+        ("x.IsA('Model')", &[], &[]),
         ("x == 5", &["x is 5"], &["x isn't 5"]),
         ("'a' == x", &["x is 'a'"], &["x isn't 'a'"]),
         ("x == y", &["x is y", "y is x"], &["x isn't y", "y isn't x"]),

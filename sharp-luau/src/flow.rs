@@ -19,6 +19,7 @@ use crate::calc::Calc;
 use crate::diag::Span;
 use crate::effects::{self, Doing, Effects};
 use crate::gives::{Field, Gift, Imports, Name};
+use crate::lint::roblox::api;
 use crate::paths::{Change, Code, Given, Paths};
 use crate::possible::*;
 use crate::room::{
@@ -1210,6 +1211,15 @@ impl<'t, 'p> Walk<'t, 'p> {
                     (true, _) => value.only(kinds),
                     (false, true) => value.only(!kinds),
                     (false, false) => value,
+                }
+            }
+            Fact::IsA(class) => {
+                let is_class = |name: &str| api().types.get(name).is_some_and(|ty| ty.is_class);
+                match &value.what {
+                    _ if !value.can(OTHER) || !is_class(class) => value,
+                    What::Object(known, _) if api().inherits(known, class) => value.only(OTHER),
+                    What::Object(known, _) if !api().inherits(class, known) => value,
+                    _ => Value::new(What::Object(class.into(), false)),
                 }
             }
             Fact::Equal(other, yes) => {

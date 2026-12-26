@@ -14,6 +14,8 @@ pub enum Fact<'t> {
     There(bool),
     /// What "type" or "typeof" says.
     Type(&'t str, bool),
+    /// `x:IsA("Model")` said yes.
+    IsA(&'t str),
     /// It equals another value of the script, which is never `nil` written down: that is [`Self::There`].
     Equal(&'t Expr, bool),
     Below {
@@ -73,6 +75,13 @@ pub fn tells<'t>(cond: &'t Expr, answer: bool, tell: &mut dyn FnMut(&'t Expr, Fa
             if let (Some("find"), [list, value]) = (library(call, "table"), &call.args[..]) {
                 if value.place().is_some() {
                     tell(value, Fact::Listed(list, answer));
+                }
+            }
+            if let (Some((name, _)), [Expr { kind: ExprKind::Str(class), .. }], true) =
+                (&call.method, &call.args[..], answer)
+            {
+                if let ("IsA", Some(_), Ok(class)) = (&**name, call.func.place(), std::str::from_utf8(class)) {
+                    tell(&call.func, Fact::IsA(class));
                 }
             }
         }

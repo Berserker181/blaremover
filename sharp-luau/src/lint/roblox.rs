@@ -16,8 +16,8 @@ pub struct Api {
     pub libraries: Names<Names<Deprecated>>,
     pub enums: Names<Names<()>>,
     pub types: Names<Type>,
-    /// The names of all methods of all types.
-    pub methods: Names<()>,
+    /// The names of all methods of all types, and whether Roblox describes them.
+    pub methods: Names<bool>,
 }
 
 pub struct Type {
@@ -26,6 +26,8 @@ pub struct Type {
     pub children: Vec<&'static str>,
     pub creatable: bool,
     pub service: bool,
+    /// Roblox's documentation has it. Few people know the others, so nobody means one of those by another name.
+    pub described: bool,
     pub members: Names<Member>,
 }
 
@@ -41,8 +43,10 @@ pub enum MemberKind {
 #[derive(Clone, Copy, Debug)]
 pub struct Member {
     pub kind: MemberKind,
-    /// The type of a property, or of a method's result.
+    /// The type of a property, or of a method's result. "{Player}" is a list of players.
     pub result: Option<&'static str>,
+    /// The types of what an event gives, with commas between them. Nothing for one that isn't known.
+    pub gives: &'static str,
     pub deprecated: Deprecated,
 }
 
@@ -85,6 +89,7 @@ fn parse(data: &'static str) -> Api {
                     children: Vec::new(),
                     creatable: is_class && !flags.contains('N'),
                     service: flags.contains('S'),
+                    described: !flags.contains('U'),
                     members: words.filter_map(parse_member).collect(),
                 };
                 api.types.insert(name, ty);
@@ -92,8 +97,11 @@ fn parse(data: &'static str) -> Api {
             _ => {}
         }
     }
-    let methods = api.types.values().flat_map(|ty| ty.members.iter()).filter(|(_, member)| member.is_method());
-    api.methods = methods.map(|(name, _)| (*name, ())).collect();
+    for ty in api.types.values() {
+        for (name, _) in ty.members.iter().filter(|(_, member)| member.is_method()) {
+            *api.methods.entry(name).or_default() |= ty.described;
+        }
+    }
     let parents: Vec<_> = api.types.iter().filter_map(|(name, ty)| Some((*name, ty.parent?))).collect();
     for (name, parent) in parents {
         if let Some(parent) = api.types.get_mut(parent) {
@@ -113,8 +121,12 @@ fn parse_member(text: &'static str) -> Option<(&'static str, Member)> {
     };
     let (text, deprecated) = split_deprecated(&text[1..]);
     let (name, result) = text.split_once('=').map_or((text, None), |(name, result)| (name, Some(result)));
-    let result = if kind == MemberKind::Event { Some("RBXScriptSignal") } else { result };
-    Some((name, Member { kind, result, deprecated }))
+    let (result, gives) = match kind {
+        MemberKind::Event => (Some("RBXScriptSignal"), result.unwrap_or_default()),
+        // Whether it can be nil makes no difference yet.
+        _ => (result.map(|result| result.trim_end_matches('?')), ""),
+    };
+    Some((name, Member { kind, result, gives, deprecated }))
 }
 
 impl Api {

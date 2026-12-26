@@ -484,7 +484,7 @@ fn shaken(name: &str, scripts: &[(String, String)], rounds: usize, seed: usize) 
     let scripts: Vec<(&str, &str)> = scripts.iter().map(|(path, source)| (&**path, &**source)).collect();
     let mut game = Followed::new(&scripts);
     let first = game.items.clone();
-    let mut random = Random(seed as u64 * 0x9e37_79b9_7f4a_7c15 + 1);
+    let mut random = Random((seed as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) + 1);
     let (mut gone, mut steps) = (Vec::new(), vec!["start".to_owned()]);
     let (mut reused, mut all) = (0, 0);
     for _ in 0..rounds {

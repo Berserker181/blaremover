@@ -298,3 +298,11 @@ test("the text of a release is the part about its version", () => {
 	assert.equal(changes(text, "1.0.0"), null);
 	assert.equal(changes(text, "2.1"), null);
 });
+
+test("the list of Roblox's names is made well", (t) => {
+	const script = join(root, "sharp-luau/tools/roblox_data_test.py");
+	const python = ["python3", "python"].find((name) => spawnSync(name, ["-c", "pass"]).status === 0);
+	if (!python) return t.skip("there is no Python here");
+	const { status, stderr } = run(["-B", script], {}, python);
+	assert.equal(status, 0, stderr);
+});

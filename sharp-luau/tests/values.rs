@@ -108,6 +108,21 @@ fn conditions_limit_numbers() {
 }
 
 #[test]
+fn is_a_tells_the_class() {
+    holds(&[
+        "return function(x)\n\tif x:IsA('Model') then\n\t\tprint(x) --> a Model\n\tend\n\tprint(x) --> anything\nend",
+        "return function(x)\n\tif not x:IsA('Model') then return end\n\tprint(x) --> a Model\nend",
+        "return function(x)\n\tif x:IsA('Part') and x:IsA('BasePart') then\n\t\tprint(x) --> a Part\n\tend\nend",
+        "return function(x)\n\tif x:IsA('BasePart') and x:IsA('Part') then\n\t\tprint(x) --> a Part\n\tend\nend",
+        // Nobody knows such a class, so it may be an object that the script made up.
+        "return function(x)\n\tif x:IsA('Weapon') then\n\t\tprint(x) --> anything\n\tend\nend",
+        "return function(x)\n\tif x:IsA('KeyCode') then\n\t\tprint(x) --> anything\n\tend\nend",
+        "local x = {}\nif x:IsA('Model') then\n\tprint(x) --> a table\nend",
+        "return function(x)\n\tif x:IsA('Model') then\n\t\tx = f()\n\t\tprint(x) --> anything\n\tend\nend",
+    ]);
+}
+
+#[test]
 fn loops_come_to_an_end() {
     holds(&[
         "local n = 0\nwhile f() do\n\tn += 1\nend\nprint(n) --> at least 0",

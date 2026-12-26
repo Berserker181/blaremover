@@ -384,6 +384,7 @@ impl Linter<'_> {
         // expect(function() return position * nil end).to.throw()
         let wants_error = matches!(&call.func.kind, ExprKind::Global(name) if &**name == "expect");
         self.meant_to_fail += u32::from(wants_error);
+        self.given_by_event(call);
         call.args.iter().for_each(|arg| self.expr(arg));
         self.meant_to_fail -= u32::from(wants_error);
         self.declared_params(call);
@@ -438,6 +439,9 @@ impl Linter<'_> {
         let first = call.args.first();
         match &**name {
             "GetService" | "FindService" if matches!(ty, Type::Object("DataModel", _)) => self.service(first),
+            // An item of an enum can be asked for its enum.
+            "IsA" if matches!(ty, Type::Object("EnumItem", _)) => {}
+            "IsA" if ty == Type::Unknown && literal(first).is_some_and(|name| self.is_enum(name)) => {}
             _ if TAKES_CLASS.contains(&&**name) => self.class_name(first, matches!(ty, Type::Object(..))),
             "Connect" | "Once" | "ConnectParallel" => self.callback(first, name, ty != Type::Unknown),
             "format" if ty == Type::Str => {
@@ -515,7 +519,8 @@ impl Linter<'_> {
                 let plural = hint.trim_end_matches('s') == name.trim_end_matches('s');
                 !plural && hint.get(..3) == name.get(..3) && super::roblox::distance(name, hint, 1) == Some(1)
             };
-            if let Some(hint) = self.api.methods.keys().copied().filter(likely).min() {
+            let described = self.api.methods.iter().filter(|(_, described)| **described).map(|(name, _)| *name);
+            if let Some(hint) = described.filter(likely).min() {
                 self.warn("UnknownMember", span, format!("Is '{name}' a misspelling of '{hint}'?"));
             }
         }
@@ -527,13 +532,17 @@ impl Linter<'_> {
         if self.api.types.get(&*text).is_some_and(|ty| ty.service) {
             return;
         }
-        let services = self.api.types.iter().filter(|(_, ty)| ty.service).map(|(name, _)| *name);
+        let services = self.api.types.iter().filter(|(_, ty)| ty.service && ty.described).map(|(name, _)| *name);
         match closest(&text, services) {
             Some(hint) => {
                 self.error("UnknownType", expr.span, format!("There is no service '{text}'; did you mean '{hint}'?"))
             }
             None => self.warn("UnknownType", expr.span, format!("Roblox's reference lists no service '{text}'")),
         }
+    }
+
+    fn is_enum(&self, name: &[u8]) -> bool {
+        std::str::from_utf8(name).is_ok_and(|name| self.api.enums.contains_key(name))
     }
 
     fn class_name(&mut self, name: Option<&Expr>, certain: bool) {
@@ -545,7 +554,7 @@ impl Linter<'_> {
         if self.api.types.get(&*text).is_some_and(|ty| ty.is_class) {
             return;
         }
-        let classes = self.api.types.iter().filter(|(_, ty)| ty.is_class).map(|(name, _)| *name);
+        let classes = self.api.types.iter().filter(|(_, ty)| ty.is_class && ty.described).map(|(name, _)| *name);
         let hint = closest(&text, classes);
         if certain || hint.is_some() {
             self.warn("UnknownType", expr.span, format!("There is no class '{text}'{}", did_you_mean(hint)));

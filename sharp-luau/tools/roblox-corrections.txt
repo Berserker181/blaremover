@@ -1,0 +1,26 @@
+# Where Roblox's two lists of its API don't agree, or both leave something out. tools/roblox-data.py reads this, and
+# stops if there is a difference without a line here, or a line that nothing needs any more. Tabs between the fields:
+#   what     class, enum, item, member, parent, flag, kind, outdated, read-only, type or name. "only docs" means that only
+#            the documentation has it, and "only dump" that only the API dump has it
+#   where    the name, with * for any text
+#   take     docs, dump, or neither
+#   reason
+class only dump	*	dump	Roblox hasn't described it yet. A script that uses it isn't wrong.
+enum only dump	*	dump	Roblox hasn't described it yet. A script that uses it isn't wrong.
+item only dump	*	dump	New, and not described yet.
+member only dump	*	dump	Not described yet, but scripts and plugins may use it.
+enum only docs	FileMode	neither	For Roblox's own command line tool Lute, not for scripts in a game.
+enum only docs	FileSystemWalkMode	neither	For Roblox's own command line tool Lute, not for scripts in a game.
+type	Humanoid.Status*	dump	Both a class and an enum are called Status. The documentation doesn't say which one it means.
+name	*	neither	Has a space or a quotation mark in its name, so "object.name" can't mean it.
+
+# What neither of them says. "add" is a line for the data itself, or one member of a type or class.
+add	G Delay!task.delay	dump	An old spelling that still works. Roblox's own type definitions have most of these.
+add	G ElapsedTime!elapsedTime	dump	The same.
+add	G Game!game	dump	The same.
+add	G Spawn!task.spawn	dump	The same.
+add	G Stats!stats	dump	The same.
+add	G Version!version	dump	The same.
+add	G Wait!task.wait	dump	The same.
+add	G Workspace!workspace	dump	The same.
+add	EnumItem :IsA=boolean	dump	Works in games, and the type definitions of Luau's language server have it.
