@@ -4,11 +4,14 @@ use std::fmt::Write as _;
 use std::io::{IsTerminal as _, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
+use sharp_luau::budget::{self, Budget};
 use sharp_luau::diag::{render, Diagnostic, LineMap, Severity};
 use sharp_luau::game::timings;
 use sharp_luau::json::{map, Json};
 use sharp_luau::lint;
+use sharp_luau::room::Mode;
 use sharp_luau::server::{self, Server};
 use sharp_luau::stdlib::enable_require;
 use sharp_luau::studio;
@@ -19,7 +22,7 @@ Checks Roblox games for the Studio plugin, finds errors in Luau scripts, and
 runs plain Luau scripts.
 
 Usage:
-  sharp-luau check [--json] [--strict] [--errors] PATH...
+  sharp-luau check [--json] [--strict] [--errors] [--interpreter MODE] PATH...
   sharp-luau run [--steps N] [--memory MEGABYTES] [--no-optimize] FILE [ARGUMENT...]
   sharp-luau rules
   sharp-luau serve [--port N] [--timings]
@@ -35,6 +38,10 @@ check   Looks for mistakes without running anything. PATH is a script, a folder
           --json     print one JSON object per problem and line
           --strict   exit with 1 for warnings too
           --errors   leave out warnings
+          --interpreter
+                     what small safe pieces may be worked out: off, fast (sums and
+                     Luau's own functions), balanced (functions of the script too,
+                     the default), or deep (with higher limits)
 run     Runs a script. It has the language and its libraries, but no `game`.
           --steps    stop after this many loop rounds and calls (default no limit)
           --memory   the most memory that values may use (default 1024)
@@ -146,9 +153,15 @@ fn serve(port: u16) -> Outcome {
 
 fn check(args: &[String]) -> Outcome {
     let (mut json, mut strict, mut errors_only) = (false, false, false);
+    let mut mode = None;
     let mut paths = Vec::new();
-    for arg in args {
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--interpreter" => {
+                let name = args.next().map_or("", String::as_str);
+                mode = Some(Mode::named(name).ok_or("--interpreter needs off, fast, balanced or deep")?);
+            }
             "--json" => json = true,
             "--strict" => strict = true,
             "--errors" => errors_only = true,
@@ -171,11 +184,13 @@ fn check(args: &[String]) -> Outcome {
             files.push(path);
         }
     }
+    let budget = Arc::new(Budget::with_mode(mode.unwrap_or_default()));
     let (mut errors, mut warnings) = (0, 0);
     for file in &files {
         let source = read(file)?;
         let name = if file.as_os_str() == "-" { "stdin".into() } else { file.display().to_string() };
-        let mut found = lint::check(&source);
+        let found = budget::within(&budget, || lint::check(&source));
+        let mut found = found.map_err(|over| format!("{name}: {over:?}"))?;
         found.retain(|d| !errors_only || d.severity == Severity::Error);
         let lines = LineMap::new(&source);
         let mut out = String::new();
@@ -196,6 +211,15 @@ fn check(args: &[String]) -> Outcome {
     let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
     let files = count(files.len(), "file");
     eprintln!("{}, {} in {files}", count(errors, "error"), count(warnings, "warning"));
+    if mode.is_some() {
+        let counts = budget.counts();
+        eprintln!(
+            "The interpreter tried {} pieces: {} gave a value, {} always fail",
+            counts.known + counts.failed,
+            counts.known,
+            counts.failed
+        );
+    }
     Ok(errors == 0 && !(strict && warnings > 0))
 }
 

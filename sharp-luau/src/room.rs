@@ -172,6 +172,13 @@ pub fn is_allowed(function: &str) -> bool {
     ALLOWED.binary_search_by(|(name, _)| (*name).cmp(function)).is_ok()
 }
 
+/// The full name of a function that a room has, such as "string.rep". Functions without a library have "" there.
+pub fn allowed(library: &str, function: &str) -> Option<&'static str> {
+    let dot = if library.is_empty() { "" } else { "." };
+    let wanted = || library.bytes().chain(dot.bytes()).chain(function.bytes());
+    ALLOWED.binary_search_by(|(name, _)| name.bytes().cmp(wanted())).ok().map(|at| ALLOWED[at].0)
+}
+
 /// Whether a room can do this at all: one of its functions, or an operation.
 pub fn is_known(name: &str) -> bool {
     OPERATIONS.contains(&name) || is_allowed(name)

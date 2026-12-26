@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
 use crate::because::Reason;
-use crate::flow::{Details, Flow};
+use crate::flow::Flow;
 use crate::lint::roblox::api;
 use crate::parser::Parsed;
 use crate::possible::*;
@@ -106,7 +106,6 @@ pub struct Doing<'t> {
 struct Look<'t> {
     ast: &'t Ast,
     flow: &'t Flow,
-    details: Details<'t>,
     /// The function of each variable that never stands for anything else.
     named: HashMap<LocalId, FunctionId>,
     /// All that a variable gets. Nothing for a part of what a call returns, or for what a loop gives.
@@ -244,15 +243,8 @@ impl Edge {
 
 impl<'t> Look<'t> {
     fn new(ast: &'t Ast, flow: &'t Flow) -> Self {
-        let mut look = Self {
-            ast,
-            flow,
-            details: flow.details(ast),
-            named: HashMap::new(),
-            gets: HashMap::new(),
-            replaced: HashSet::new(),
-            is_plain: true,
-        };
+        let mut look =
+            Self { ast, flow, named: HashMap::new(), gets: HashMap::new(), replaced: HashSet::new(), is_plain: true };
         let mut functions: Vec<(LocalId, FunctionId)> = Vec::new();
         ast.main.body.each_stat(&mut |stat| match &stat.kind {
             StatKind::Local { vars, values } => look.assign(vars.iter().map(|id| Some(*id)), values),
@@ -634,7 +626,7 @@ impl<'t> Look<'t> {
     /// The function of this script that an expression certainly is.
     fn known_function(&self, expr: &Expr) -> Option<FunctionId> {
         match &expr.ungrouped().kind {
-            ExprKind::Local(id) => self.named.get(id).copied().or_else(|| self.details.callee[*id]),
+            ExprKind::Local(id) => self.named.get(id).copied().or_else(|| self.flow.callee(*id)),
             ExprKind::Function(func) => Some(func.id),
             _ => None,
         }

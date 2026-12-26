@@ -21,7 +21,7 @@ use crate::effects::{self, Doing, Effects};
 use crate::paths::{Change, Code, Given, Paths};
 use crate::possible::*;
 use crate::room::{
-    is_allowed, Ask, Counts, Evaluation, Failure, Functions, Input, Mode, Operator, Outcome, Piece, Room, Same, Work,
+    allowed, Ask, Counts, Evaluation, Failure, Functions, Input, Mode, Operator, Outcome, Piece, Room, Same, Work,
 };
 use crate::told::{tells, Fact};
 
@@ -174,6 +174,7 @@ pub struct Flow {
     fields: HashMap<u32, Value>,
     /// The variables whose declaration writes down what they are, and which nobody changes.
     fixed: Vec<bool>,
+    callee: Rc<[Option<FunctionId>]>,
     /// Calls that always stop with an error, by the interpreter.
     failures: Vec<(Span, Failure)>,
     /// Where calls end whose results the interpreter worked out.
@@ -259,9 +260,9 @@ impl Flow {
             }
         }
         let reached_by_form = paths.reached.clone();
-        let (fixed, help) = (walk.written.clone(), walk.help.clone());
+        let (fixed, callee, help) = (walk.written.clone(), walk.acts.callee.as_slice().into(), walk.help.clone());
         let paths = Arc::new(Paths { reached, open, ..paths.clone() });
-        Self { paths, reached_by_form, reads, fields, fixed, failures, worked_out, counts, help }
+        Self { paths, reached_by_form, reads, fields, fixed, callee, failures, worked_out, counts, help }
     }
 
     /// The same with everything that is only needed to explain a value. Nobody needs that for most scripts.
@@ -359,6 +360,11 @@ impl Flow {
     /// The same in words.
     pub fn describe(&self, expr: &Expr) -> String {
         self.value(expr).unwrap_or(&Value::ALL).describe()
+    }
+
+    /// The function that a variable always stands for, if it is only ever called.
+    pub(crate) fn callee(&self, variable: LocalId) -> Option<FunctionId> {
+        self.callee[variable]
     }
 
     /// Whether the declaration of this variable says what it is, and nobody changes that.
@@ -1396,21 +1402,17 @@ impl<'t, 'p> Walk<'t, 'p> {
         if self.help.mode == Mode::Off {
             return None;
         }
-        let mut name = None;
-        match (&call.method, &call.func.kind) {
-            (None, ExprKind::Local(_)) if self.help.mode >= Mode::Balanced => {}
-            (Some((method, _)), _) => name = Some((format!("string.{method}"), "string")),
-            (None, ExprKind::Global(function)) => name = Some((function.to_string(), &**function)),
+        let (name, root) = match (&call.method, &call.func.kind) {
+            (None, ExprKind::Local(_)) if self.help.mode >= Mode::Balanced => return self.call_piece(call, state),
+            (Some((method, _)), _) => (allowed("string", method), "string"),
+            (None, ExprKind::Global(function)) => (allowed("", function), &**function),
             (None, ExprKind::Field(library, function, _)) => match &library.kind {
-                ExprKind::Global(library) => name = Some((format!("{library}.{function}"), &**library)),
+                ExprKind::Global(library) => (allowed(library, function), &**library),
                 _ => return None,
             },
             _ => return None,
-        }
-        let Some((name, root)) = name else { return self.call_piece(call, state) };
-        if !is_allowed(&name) || matches!(&*name, "pairs" | "ipairs") {
-            return None;
-        }
+        };
+        let name = name.filter(|name| !matches!(*name, "pairs" | "ipairs"))?;
         let mut lost = Vec::new();
         let mut effects = 0;
         let mut inputs = Some(Vec::new());
@@ -1431,9 +1433,9 @@ impl<'t, 'p> Walk<'t, 'p> {
             return None;
         }
         let is_certain = self.functions().is_builtin(root);
-        let ask = Ask { work: Work::Library(&name), inputs: inputs.as_deref(), is_certain, effects };
+        let ask = Ask { work: Work::Library(name), inputs: inputs.as_deref(), is_certain, effects };
         let outcome = self.room.borrow_mut().ask(&ask);
-        self.note(call, &name, &outcome);
+        self.note(call, name, &outcome);
         Some(outcome)
     }
 
@@ -1472,24 +1474,27 @@ impl<'t, 'p> Walk<'t, 'p> {
         // The variables aren't known before the functions had their turns.
         let What::Function(id) = self.value(&call.func, state, &mut Vec::new()).what else { return None };
         let id = id as usize;
+        let find = || {
+            let piece = self.functions().piece(id)?;
+            // Nobody has to look at the arguments for one that will be refused.
+            let can_run = piece.operations.iter().all(|name| crate::room::is_known(name));
+            (can_run || self.is_detailed).then(|| Rc::new(piece))
+        };
+        let piece = self.pieces.borrow_mut().entry(id).or_insert_with(find).clone()?;
         let mut effects = 0;
         let inputs = self.inputs(&call.args, state, true, &mut effects)?;
         if inputs.is_none() && !self.is_detailed {
             return None;
         }
-        let piece =
-            self.pieces.borrow_mut().entry(id).or_insert_with(|| self.functions().piece(id).map(Rc::new)).clone()?;
-        let Some(done) = &self.help.effects else {
-            if piece.operations.iter().all(|name| crate::room::is_known(name)) {
-                self.wants_functions.set(true);
-            }
-            return None;
-        };
-        effects |= done[id];
         let known: Option<Vec<Input>> = piece.known.iter().map(|id| self.input(&self.fixed[*id], state, 0)).collect();
         if known.is_none() && !self.is_detailed {
             return None;
         }
+        let Some(done) = &self.help.effects else {
+            self.wants_functions.set(true);
+            return None;
+        };
+        effects |= done[id];
         let work = Work::Function(&piece, &self.ast.locals, known.as_deref());
         let ask = Ask { work, inputs: inputs.as_deref(), is_certain: true, effects };
         let outcome = self.room.borrow_mut().ask(&ask);

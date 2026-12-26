@@ -71,10 +71,10 @@ pub struct Acts<'t> {
 /// Whether this may be a call of a function that a closed room has.
 fn is_library(call: &Call) -> bool {
     match (&call.method, &call.func.kind) {
-        (Some((name, _)), _) => crate::room::is_allowed(&format!("string.{name}")),
-        (None, ExprKind::Global(name)) => crate::room::is_allowed(name),
+        (Some((name, _)), _) => crate::room::allowed("string", name).is_some(),
+        (None, ExprKind::Global(name)) => crate::room::allowed("", name).is_some(),
         (None, ExprKind::Field(library, name, _)) => {
-            matches!(&library.kind, ExprKind::Global(library) if crate::room::is_allowed(&format!("{library}.{name}")))
+            matches!(&library.kind, ExprKind::Global(library) if crate::room::allowed(library, name).is_some())
         }
         _ => false,
     }
